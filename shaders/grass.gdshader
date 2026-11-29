@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled;
+#include "res://shaders/bend.gdshaderinc"
 // The ground beside the highway, and under the hills and swells that roll away from it (they use this shader too, so
 // there is no seam): a gravel edge along the pavement, kept grass (or sand, or snow) near the road, and, farther out, the
 // country's own ground: patchwork fields (style 0), desert soil and scrub (1), forest floor (2), dunes and a beach (3),
@@ -39,6 +40,7 @@ float pnoise(vec2 p, float per) {
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vcol = COLOR;
+	bend_road(VERTEX, NORMAL, TANGENT, MODEL_MATRIX);
 }
 
 void fragment() {

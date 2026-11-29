@@ -309,6 +309,26 @@ const ROUTES := [
 ]
 
 
+## How long a highway is, city to city (m): 40 km, and the last five 75 km.
+const ROUTE_KM := 40.0
+const LONG_ROUTE_KM := 75.0
+const LONG_ROUTES := 5
+
+
+var route_km_test := 0.0   # --route-km= (a test aid): every highway this long
+
+
+func route_km(r := -1) -> float:
+	if route_km_test > 0.0:
+		return route_km_test
+	var i := route if r < 0 else r
+	return LONG_ROUTE_KM if i >= ROUTES.size() - LONG_ROUTES else ROUTE_KM
+
+
+func route_length(r := -1) -> float:
+	return route_km(r) * 1000.0
+
+
 func route_info(i: int) -> Dictionary:
 	var r: Dictionary = ROUTES[clampi(i, 0, ROUTES.size() - 1)].duplicate()
 	r["from"] = CITIES[i].name

@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://shaders/bend.gdshaderinc"
 // Plain material for the right-hand guardrail, its posts and the roadside
 // markers, which leave a gap where a fuel stop's exit lane leaves the
 // highway. Every piece is a separate short box whose UV.x holds the z of its
@@ -18,6 +19,7 @@ void vertex() {
 	if (c.x > 4.0 && ((c.z < cut_a.x && c.z > cut_a.y) || (c.z < cut_b.x && c.z > cut_b.y))) {
 		VERTEX = vec3(0.0, -50.0, 0.0);
 	}
+	bend_road(VERTEX, NORMAL, TANGENT, MODEL_MATRIX);
 }
 
 void fragment() {

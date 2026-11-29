@@ -1525,7 +1525,7 @@ func _build_help() -> void:
 	var h := "[b][color=#f5b52e]"
 	how.text = (h + "CONTROLS" + e + "\n"
 		+ "• " + w + "Gas" + e + " on the right, " + w + "brake" + e + " on the left.\n"
-		+ "• " + w + "Steer" + e + " like a real car: it keeps going the way it points, so straighten up yourself. Change the steering method in Settings › Controls.\n\n"
+		+ "• " + w + "Steer" + e + " like a real car: it keeps going the way it points, so straighten up yourself and steer round the bends. Change the steering method in Settings › Controls.\n\n"
 		+ h + "SCORING" + e + "\n"
 		+ "• Pass cars close to score: inside 1 m is a " + w + "near miss" + e + ", inside 35 cm a " + w + "razor pass" + e + ", and changing lanes right beside a car a " + w + "close cut" + e + ". Each one builds your multiplier, so keep the chain going.\n"
 		+ "• Going faster than 120 km/h (75 mph) earns a speed bonus.\n\n"
@@ -1649,15 +1649,15 @@ func render_map() -> void:
 	wm.queue_redraw()
 	var i: int = wm.selected
 	var r := Data.route_info(i)
-	_map.route.text = "%s  %s → %s" % [r.name, String(r.from).to_upper(), String(r.to).to_upper()]
+	_map.route.text = "%s  %s → %s · %d KM" % [r.name, String(r.from).to_upper(), String(r.to).to_upper(), roundi(Data.route_km(i))]
 	var nxt: String = Data.CITIES[i + 2].name if i + 2 < Data.CITIES.size() else ""
 	var done: bool = wm.unlocked > i + 1 or (i == Data.ROUTES.size() - 1 and Save.data.get("route_done", false))
 	if done:
-		_map.info.text = "Cleared. Drive it again for a better score; it never ends."
+		_map.info.text = "Cleared. Drive it again for a better score: %d km of bends to %s." % [roundi(Data.route_km(i)), r.to]
 	elif nxt != "":
-		_map.info.text = "Beat the final boss, %s (boss 4), to open the highway on to %s." % [Data.BOSSES[3].name, nxt]
+		_map.info.text = "%d km of bends to %s. Beat the final boss, %s, whose race finishes at the city, to open the highway on to %s." % [roundi(Data.route_km(i)), r.to, Data.BOSSES[3].name, nxt]
 	else:
-		_map.info.text = "The last highway. Beat %s here to conquer the map." % Data.BOSSES[3].name
+		_map.info.text = "The last highway, %d km long. Beat %s here to conquer the map." % [roundi(Data.route_km(i)), Data.BOSSES[3].name]
 	_map.land.text = String(r.land.title)
 	_map.best.text = Fmt.num(int(wm.best.get(str(i), 0)))
 	_map.skill.text = Data.route_difficulty(i)
@@ -3089,7 +3089,7 @@ func _build_settings() -> void:
 	_option_row(pc, "steer_mode", "Steering method", "Stick, swipe, on-screen wheel, left/right buttons or tilting the phone.")
 	_slider_row(pc, "steer_sens", "set", "save")
 	_option_row(pc, "steer_feel", "Steering response", "Relaxed, Standard or Sharp: how quickly the car answers. Try Sharp if it still feels slow.")
-	_option_row(pc, "assist", "Steering assist", "On: the car straightens up to the road when you let go. Off: it keeps its heading, like a real car.")
+	_option_row(pc, "assist", "Steering assist", "On: let go and the car straightens up to the road and follows its bends. Off: it keeps its heading, like a real car, so you steer it round the bends.")
 	_option_row(pc, "tilt_invert", "Tilt direction", "Flip tilt steering if it feels backwards (tilt only).")
 	_group(pc, "Dead zones")
 	pc.add_child(_wrap("How far a control has to move before the car starts to steer: bigger ignores small wobbles, smaller answers sooner. The one you are steering with is highlighted. Defaults: tilt 0.9°, stick 3.5%, wheel 3%, swipe 0%.", 17, MUTED))

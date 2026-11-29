@@ -87,12 +87,13 @@ static func shape_cmd(cmd: float, gain: float) -> float:
 ## `quick` are the car's agility (CarStats): the gain of the steering about the
 ## middle (see shape_cmd) and how much faster (or slower) than the reference car
 ## the wheels, the nose and the direction of travel follow it at speed.
-static func drive(p: Object, dt: float, v: float, grip: float, auth: float, wheelbase: float, cmd: float, assist: bool, gain := 1.0, quick := 1.0) -> void:
+static func drive(p: Object, dt: float, v: float, grip: float, auth: float, wheelbase: float, cmd: float, assist: bool, gain := 1.0, quick := 1.0, bend := 0.0) -> void:
 	var sp := span(grip, auth, wheelbase, v)
 	var want := shape_cmd(cmd, gain) * sp
 	if absf(cmd) < 0.001 and assist and v > 3.0:
-		# steering assist: ease the nose back parallel to the road
-		want = clampf(atan(-p.yaw * 1.6 * wheelbase / maxf(v, 0.5)), -sp * 0.5, sp * 0.5)
+		# steering assist: ease the nose back parallel to the road, and turn with the road where it bends (`bend`: the
+		# rate the road turns at this speed, rad/s; see RoadCurve)
+		want = clampf(atan((-p.yaw * 1.6 + bend) * wheelbase / maxf(v, 0.5)), -sp * 0.5, sp * 0.5)
 	if v < 0.2:
 		want = p.steer if absf(cmd) < 0.001 else clampf(cmd, -1.0, 1.0) * LOCK  # parked: the wheels turn but the car does not
 	var k := blend(v)

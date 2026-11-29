@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://shaders/bend.gdshaderinc"
 // Four-lane carriageway surface. Everything is computed from world position so
 // the mesh can stay under the player while the road scrolls by. All noise is
 // periodic over the scroll period so the surface never jumps when it wraps.
@@ -42,6 +43,7 @@ float line_mask(float d, float half_w, float aa) {
 
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	bend_road(VERTEX, NORMAL, TANGENT, MODEL_MATRIX);
 }
 
 void fragment() {

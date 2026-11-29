@@ -18,6 +18,11 @@ Save="*res://scripts/save.gd"
 
 [shader_globals]
 
+road_bend={
+"type": "sampler2D",
+"value": "res://shaders/road_bend_default.png"
+}
+
 env_studio={
 "type": "float",
 "value": 0.0

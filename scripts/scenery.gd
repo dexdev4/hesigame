@@ -44,10 +44,22 @@ var _rock_mat: StandardMaterial3D
 var _oncoming: Array = []   # {model, x, z, v}
 var _t := 0.0
 
+# the highway's bends (RoadCurve, RoadBend): the scenery is built straight and bent on screen
+var road: RoadCurve = RoadCurve.straight()
+var bend_tab := PackedFloat32Array()   # this frame's bend table (game.gd moves the cars with it)
+var rigid: Array = []                  # what is moved whole (cars, text), not bent in a shader
+var _far: Node3D
+var _bend_queue: Array = []            # nodes added since the last look, to be made to bend
+var _was_flat := false
+var bend_flat := true   # this frame's stretch of road is straight (nothing needs moving)
+var _dest := ""        # the city at the end of the highway (the gantries count down to it)...
+var _dest_z := 0.0     # ...and where it is along the road
+
 var M := {}  # shared materials
 
 
 func _ready() -> void:
+	RoadBend.setup()   # (before any of the scenery's shaders: they read the bend table)
 	M.concrete = CarModel.mat(Color("#a9a59c"), 0.0, 0.9)
 	M.concrete_dark = CarModel.mat(Color("#7f7c75"), 0.0, 0.9)
 	M.steel = CarModel.mat(Color("#b9bfc5"), 0.0, 0.35, 0.6)
@@ -127,11 +139,57 @@ func _ready() -> void:
 	_build_sea()
 	_build_km_sign()
 	_build_gantry()
-	_add_slot(1300.0, 420.0, 2, _setup_sign_gantry)
+	_add_slot(GANTRY_PERIOD, GANTRY_OFFSET, 2, _setup_sign_gantry)
 	_add_slot(2100.0, 1150.0, 2, _setup_overpass)
 	_add_slot(900.0, 260.0, 2, _setup_billboard)
 	_add_slot(350.0, 90.0, 3, _setup_farm)
 	_add_slot(2600.0, 700.0, 2, _setup_speed_sign)
+	RoadBend.setup()
+	RoadBend.convert_tree(self, rigid)
+	get_tree().node_added.connect(_on_node_added)
+	road.table(0.0, bend_tab)
+
+
+func _on_node_added(n: Node) -> void:
+	if n is GeometryInstance3D or n is CarModel:
+		_bend_queue.append(n)
+
+
+## Make what was added to the scenery since the last call bend (or move whole). Called before every frame is drawn.
+func flush_bend() -> void:
+	if _bend_queue.is_empty():
+		return
+	for n in _bend_queue:
+		if is_instance_valid(n) and (n as Node).is_inside_tree() and is_ancestor_of(n) and not _under_rigid(n):
+			RoadBend.convert_tree(n, rigid)
+	_bend_queue.clear()
+	var keep: Array = []
+	var seen := {}
+	for r in rigid:
+		if is_instance_valid(r) and (r as Node).is_inside_tree() and not seen.has(r):
+			seen[r] = true
+			keep.append(r)
+	rigid = keep
+
+
+func _under_rigid(n: Node) -> bool:
+	var p := n.get_parent()
+	while p and p != self:
+		if p is CarModel or p.has_meta("no_bend"):
+			return true
+		p = p.get_parent()
+	return false
+
+
+## The bends of the highway about to be driven (or a straight road).
+func set_road(rc: RoadCurve, dest := "", dest_z := 0.0) -> void:
+	road = rc
+	_was_flat = false
+	_dest = dest
+	_dest_z = dest_z
+	for sl in _slots:   # (dressed afresh: the signs give the way to this highway's city)
+		for n in sl.pool:
+			(n as Node3D).set_meta("k", -1000000)
 
 
 # ---------------------------------------------------------------- fuel stops
@@ -525,6 +583,7 @@ func set_biome(land: Dictionary) -> void:
 		(sw as Node3D).scale.y = relief
 	if _rocks_holder:
 		_rocks_holder.scale.y = relief
+	RoadBend.sync_all()
 
 
 ## Rolling country beyond the fields on both sides: low hills with darker woods along their crests, one seamless
@@ -702,6 +761,7 @@ func set_night(k: float) -> void:
 		_pools.visible = k > 0.02
 	for m in _road_mats:
 		(m as ShaderMaterial).set_shader_parameter("stud_glow", lerpf(0.5, 3.0, k))
+	RoadBend.sync_all()   # (the bending stand-ins of the lamps and signs take the night's settings)
 
 
 ## The time of day on the horizon: mountains and clouds take its colours.
@@ -746,12 +806,12 @@ func _far_mesh(L: Array) -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = L[6]
-	var steps := 90
+	var steps := 150
 	var phase := rng.randf() * 10.0
 	var prev_top := Vector3.ZERO
 	var prev_bot := Vector3.ZERO
 	for i in steps + 1:
-		var a := deg_to_rad(lerpf(-120.0, 120.0, float(i) / steps))
+		var a := deg_to_rad(lerpf(-180.0, 180.0, float(i) / steps))   # (all the way round: the road turns)
 		var f := 0.5 + 0.3 * sin(a * 7.0 + phase) + 0.2 * sin(a * 17.0 + phase * 2.0)
 		if bool(L[7]):  # mesas: flat tops and steep sides
 			f = clampf(f * 2.3 - 0.6, 0.0, 1.0) * 0.85 + 0.12 * sin(a * 31.0 + phase)
@@ -791,6 +851,8 @@ func _set_far(kind: String) -> void:
 ## Mountains and clouds on the horizon. They stay at a fixed distance.
 func _build_far() -> void:
 	var far := Node3D.new()
+	far.set_meta("no_bend", true)   # (it stays at the horizon, and turns as the road does: update_view)
+	_far = far
 	add_child(far)
 	var shader: Shader = load("res://shaders/far.gdshader")
 	for i in 2:
@@ -825,8 +887,8 @@ func _build_far() -> void:
 	q.size = Vector2(1, 1)
 	var rng2 := RandomNumberGenerator.new()
 	rng2.seed = 99
-	for i in 20:
-		var a := deg_to_rad(rng2.randf_range(-75.0, 75.0))
+	for i in 34:
+		var a := deg_to_rad(rng2.randf_range(-180.0, 180.0))
 		var r := rng2.randf_range(430.0, 820.0)
 		var base := Vector3(sin(a) * r, rng2.randf_range(105.0, 200.0), -cos(a) * r)
 		var w := rng2.randf_range(105.0, 200.0)
@@ -903,6 +965,10 @@ const GANTRY_EDGE := 0.55    # from a panel's edge to its lettering
 const GANTRY_GAP := 0.9      # between a name and its distance
 
 
+const GANTRY_PERIOD := 1300.0
+const GANTRY_OFFSET := 420.0
+
+
 func _setup_sign_gantry(n: Node3D, k: int) -> void:
 	_clear(n)
 	var exit_no := 10 + posmod(k * 7, 89)
@@ -911,6 +977,14 @@ func _setup_sign_gantry(n: Node3D, k: int) -> void:
 	var c: String = PLACES[posmod(k * 11 + 5, PLACES.size())]
 	var db := "%d km" % (12 + posmod(k * 13, 60))
 	var dc := "%d km" % (40 + posmod(k * 17, 90))
+	var to_city := (_dest_z - (k * GANTRY_PERIOD + GANTRY_OFFSET)) / 1000.0
+	if _dest != "" and to_city >= 2.0:
+		# the second line is the highway's own city, counting down; the town on the first line comes before it
+		c = _dest
+		dc = "%d km" % roundi(to_city)
+		db = "%d km" % clampi(roundi(to_city * 0.4), 1, maxi(1, roundi(to_city) - 3))
+		if b == c or a == c:
+			b = PLACES[posmod(k * 5 + 7, PLACES.size())]
 	var parts := {M.steel_dark: [], M.white: [], M.sign: []}
 	for x in [Data.RAIL + 1.0, -Data.RAIL - 0.9]:
 		parts[M.steel_dark].append([Vector3(x, 4.0, 0), Vector3(0.45, 8.0, 0.45)])
@@ -1173,6 +1247,12 @@ func _update_oncoming(base_z: float, dt: float) -> void:
 ## base_z: the player's travelled distance. finish_z < 0 hides the gantry.
 func update_view(base_z: float, finish_z: float, dt := 0.016) -> void:
 	_t += dt
+	var flat := road.table(base_z, bend_tab)
+	if not (flat and _was_flat):
+		RoadBend.upload(bend_tab)   # (a straight stretch's table is the same every frame)
+	_was_flat = flat
+	bend_flat = flat
+	_far.rotation.y = road.heading(base_z)   # (the mountains stay put while the road turns: they swing round the other way)
 	var scroll := fmod(base_z, SCROLL_PERIOD)
 	for m in _road_mats:
 		m.set_shader_parameter("scroll", scroll)

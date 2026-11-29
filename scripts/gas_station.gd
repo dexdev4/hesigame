@@ -210,6 +210,7 @@ static func _grades() -> Array:
 func set_info(info: Dictionary) -> void:
 	_brand.albedo_color = Color(info.color)
 	_brand.emission = Color(info.color)
+	RoadBend.sync_all()
 	var nm: String = String(info.name).to_upper()
 	SignKit.set_text(_kiosk_sign, nm, KIOSK_EM, 7.0)
 	SignKit.set_text(_pylon_name, nm, PYLON_NAME_EM, PYLON_W - 0.6)

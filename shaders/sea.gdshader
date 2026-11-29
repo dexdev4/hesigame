@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode blend_mix, specular_schlick_ggx;
+#include "res://shaders/bend.gdshaderinc"
 // The sea off the coast road: turquoise shallows turning deep blue away from the shore, slow swells that tilt the surface
 // (so the sun glints on it and it mirrors the sky), crests further out and foam where it meets the sand. Worked out from
 // the world position; the plane stays put while the road scrolls past.
@@ -24,6 +25,7 @@ float vnoise(vec2 p) {
 
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	bend_road(VERTEX, NORMAL, TANGENT, MODEL_MATRIX);
 }
 
 void fragment() {

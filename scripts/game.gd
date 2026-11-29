@@ -273,6 +273,7 @@ var _test_dent := ""      # --dent=KIND:STRENGTH[,...]: knock the garage car abo
 var _test_boss_sk := -99.0  # --boss-sk=X: the skill every boss races at (below -50: not set)
 var _test_boss_edge := -99.0  # --boss-edge=X: how generously every boss's driving is scored (Data.boss_edge), to measure what a skill earns on its own
 var _test_fuel := 1.0
+var _test_start_m := 0.0
 var _test_first_station := -1.0
 var _pit_test: Array = []   # --pit-test=SPEED:REL:X: start a run at the first fuel stop, SPEED m/s, REL metres from the pumps, x across the road (test aid)
 var _pit_test_done := false
@@ -318,6 +319,10 @@ func _ready() -> void:
 	if args.has("--flat-traffic"):
 		Data.speed_traffic = false
 	for a in args:
+		if a.begins_with("--route-km="):   # every highway this long (test aid)
+			Data.route_km_test = float(a.substr(11))
+		if a.begins_with("--start-km="):   # runs start this far along the highway (test aid: to see the bends at once)
+			_test_start_m = float(a.substr(11)) * 1000.0
 		if a.begins_with("--target-scale="):  # stage and boss targets times this (--fast is 0.08; a big one means no boss in the run)
 			Data.target_scale = float(a.substr(15))
 		if a.begins_with("--autolook="):
@@ -495,6 +500,8 @@ func _ready() -> void:
 	smoke = _make_smoke()
 	skids = SkidMarks.new()
 	add_child(skids)
+	skids.material_override = RoadBend.material(skids.material_override)   # (the marks lie on the bent road)
+	_add_bend_hooks()
 	sound = EngineAudio.new()
 	add_child(sound)
 	sound.set_enabled(Save.data.sound)
@@ -944,7 +951,7 @@ func _reset_world() -> void:
 	replay_keys.clear()
 	_remove_boss()
 	finish_z = -1.0
-	player.z = 0.0
+	player.z = _test_start_m if tut.is_empty() else 0.0   # (--start-km: a test aid)
 	player.x = Data.LANES[1]
 	target_x = player.x
 	player.v = 24.0
@@ -1652,6 +1659,14 @@ func _retire(c: Vehicle) -> void:
 
 
 func _start_boss() -> void:
+	run.b_len = Data.BOSS_RACE_LENGTH
+	var left := _route_end() - player.z
+	if _marks_on() and run.stage >= Data.BOSSES.size():
+		run.b_len = clampf(left, 500.0, 3500.0)   # (the last boss's race finishes at the city)
+		if autotest:
+			print("[autotest] the last boss: its race runs %.0f m, to the city at %.0f m" % [run.b_len, _route_end()])
+	elif left < run.b_len:
+		run.b_len = maxf(left, 300.0)
 	_clear_station_for(run.b_len + 300.0)
 	var bi := Data.boss_info(run.stage)
 	var car := Data.car_by_id(bi.car)
@@ -2772,6 +2787,12 @@ func _update_player(dt: float) -> void:
 		_drive_manual(dt, brk, vr, _steer_val)
 	else:
 		_drive_steer(dt, brk, vr)
+	# the road bends (RoadCurve): the car holds its own heading, so against the road it turns the other way and runs wide
+	# unless it is steered round (or the steering assist straightens it up to the road)
+	var bend := scenery.road.curvature(player.z) * player.v * dt
+	if bend != 0.0:
+		player.yaw -= bend
+		player.course -= bend
 	player_accel = lerpf(player_accel, (player.v - v_before) / maxf(dt, 0.0001), minf(1.0, dt * 6.0))
 	on_shoulder = absf(player.x) + player.w / 2.0 > Data.ROAD_HALF + 0.25 and not (player.x > 0.0 and _in_station_zone())
 	var side := signf(player.x)
@@ -2858,7 +2879,7 @@ func _drive_manual(dt: float, brk: bool, vr: float, cmd: float) -> void:
 	var wb := player.l * 0.6
 	var grip := CarStats.grip_for(st, vr, v, brk, on_shoulder)
 	var auth: float = SteerModel.feel(Save.setting("steer_feel")).auth
-	SteerModel.drive(player, dt, v, grip, auth, wb, cmd, Save.data.assist, st.gain, st.quick)
+	SteerModel.drive(player, dt, v, grip, auth, wb, cmd, Save.data.assist, st.gain, st.quick, scenery.road.curvature(player.z) * v)
 	if _yaw_kick != 0.0:
 		# a blow swung the nose: the tyres wear the swing off at about what a sliding car's do (see Wreck); a stable car's sooner
 		player.yaw = clampf(player.yaw + _yaw_kick * dt, -0.7, 0.7)
@@ -3172,6 +3193,7 @@ func _start_run(tutorial := false) -> void:
 	_leave_garage()
 	_warm_finish()
 	_set_route(0 if tutorial else int(Save.data.get("route_sel", 0)))
+	scenery.set_road(RoadCurve.build(Data.route, Data.route_length()), "" if tutorial else String(Data.route_info(Data.route).to), Data.route_length())   # (this highway's bends, and the city at its end)
 	_boss_music(false, 0.5)
 	_apply_time(_hour)
 	_set_player_car()
@@ -3780,6 +3802,7 @@ func _trap_spawn(z: float) -> void:
 	node.add_child(m)
 	node.rotation.y = SpeedTrap.TURN
 	node.position = Vector3(SpeedTrap.BAY_X, 0.0, -(z - player.z))
+	node.set_meta("bend_rigid", true)
 	add_child(node)
 	_trap = {"z": z, "node": node, "model": m, "state": "wait", "t": 0.0, "warn": 0, "rearm": false}
 	if autotest:
@@ -4091,8 +4114,45 @@ func _stage_req() -> Dictionary:
 	if run.stage != _req_stage or Data.route != _req_route:
 		_req_stage = run.stage
 		_req_route = Data.route
-		_req = Data.stage_req(run.stage)
+		_req = Data.stage_req(run.stage).duplicate()
+		if _marks_on():
+			# the stage runs to its boss's place on the highway (from here, where the stage starts); the last one has no
+			# points shortcut: its race finishes at the city
+			_req.d = maxf(300.0, _boss_mark(run.stage) - player.z)
+			if run.stage >= Data.BOSSES.size():
+				_req.p = 1 << 40
 	return _req
+
+
+## A highway is ROUTE_KM long, city to city (Data.route_length). Its four bosses are spread along it, the last one's
+## race finishing at the city line, and the run ends when the car gets there.
+const BOSS_LEAD := 400.0    # m: about how far the car goes while a boss is on its way (BOSS_WARN)
+const ARRIVE_BONUS := 250   # $ for reaching the city on the first highway (more on the later and the longer ones)
+
+
+func _marks_on() -> bool:
+	return run != null and tut.is_empty() and Data.target_scale == 1.0
+
+
+func _route_end() -> float:
+	return Data.route_length()
+
+
+## Where on the highway (road distance) the boss of `stage` sets off, if the stage is driven for its distance: the
+## races of the four bosses end a quarter, a half, three quarters and all the way along.
+func _boss_mark(stage: int) -> float:
+	var n := Data.BOSSES.size()
+	return _route_end() * float(mini(stage, n)) / float(n) - Data.BOSS_RACE_LENGTH - BOSS_LEAD
+
+
+func _arrive() -> void:
+	var ri := Data.route_info(Data.route)
+	var bonus := roundi(ARRIVE_BONUS * Data.route_km() / Data.ROUTE_KM * Data.route_scale() / 10.0) * 10
+	run.cash_bonus += bonus
+	sound.play("chime", 1.0, 0.0)
+	if autotest:
+		print("[autotest] arrived in %s at %.0f m (highway %.0f km), %d bosses beaten, +$%d" % [ri.to, player.z, Data.route_km(), run.bosses, bonus])
+	_end_run("Arrived in %s · +$%s" % [ri.to, Fmt.num(bonus)])
 
 
 func _update_run(dt: float) -> void:
@@ -4137,6 +4197,9 @@ func _update_run(dt: float) -> void:
 	_update_fuel(dt)
 	if run == null:
 		return  # ran dry
+	if player.z >= _route_end() and run.phase != "boss":
+		_arrive()   # the end of the highway: the city
+		return
 	_update_traps(dt)
 	if run.phase == "cruise":
 		run.stage_dist += d
@@ -4388,8 +4451,10 @@ func _process(delta: float) -> void:
 		if _log_t > 3.0:
 			_log_t = 0.0
 			if run:
-				print("[autotest] t=%.0f stage=%d phase=%s lives=%d score=%d v=%.0fkm/h dist=%.0f cars=%d" % [
-					Time.get_ticks_msec() / 1000.0, run.stage, run.phase, run.lives, run.score, player.v * 3.6, run.dist, traffic.size()])
+				print("[autotest] t=%.0f stage=%d phase=%s lives=%d score=%d v=%.0fkm/h dist=%.0f cars=%d bends %.0f us" % [
+					Time.get_ticks_msec() / 1000.0, run.stage, run.phase, run.lives, run.score, player.v * 3.6, run.dist, traffic.size(), _bend_us] + " (%d us of it taking on new scenery)" % _bend_flush_us)
+				_bend_us = 0
+				_bend_flush_us = 0
 		if crash:
 			print("[autotest] crash t=%.2f x=%.2f vel=%s yaw=%.2f roll=%+.3f pitch=%+.3f settled=%s cam=(%+.2f, %+.2f, %+.2f) fling=%s" % [crash.t, player.x, crash.vel, crash.yaw, crash.roll, crash.pitch, crash.settled, _cam_user.x, _cam_user.y, _cam_user.z, str(_cam_fling)])
 	_hitch_monitor()
@@ -4559,6 +4624,68 @@ func _draw_hitboxes() -> void:
 				_hitbox_mesh.surface_add_vertex(Vector3(a.x, 0.85, -(a.y - player.z)))
 				_hitbox_mesh.surface_add_vertex(Vector3(b.x, 0.85, -(b.y - player.z)))
 	_hitbox_mesh.surface_end()
+
+
+## The highway's bends on screen (RoadCurve, RoadBend). The scenery bends in its shaders; the cars (and the speed check's
+## patrol car, and the scenery's text and cars) are moved whole onto the bent road just before the frame is drawn, and put
+## back first thing in the next frame, so that everything the game works out stays in the road's own straight terms.
+var _bent: Array = []   # [node, its transform before it was moved]
+
+
+class _BendHook extends Node:
+	var fn: Callable
+
+	func _process(_d: float) -> void:
+		fn.call()
+
+
+func _add_bend_hooks() -> void:
+	var pre := _BendHook.new()
+	pre.fn = _bend_restore
+	pre.process_priority = -100000   # (before anything else this frame)
+	pre.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(pre)
+	var post := _BendHook.new()
+	post.fn = _bend_apply
+	post.process_priority = 100000   # (after everything else, just before drawing)
+	post.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(post)
+
+
+func _bend_restore() -> void:
+	for e in _bent:
+		if is_instance_valid(e[0]):
+			(e[0] as Node3D).transform = e[1]
+	_bent.clear()
+
+
+func _bend_apply() -> void:
+	if scenery == null:
+		return
+	var t0 := Time.get_ticks_usec()
+	scenery.flush_bend()
+	_bend_flush_us += Time.get_ticks_usec() - t0
+	if not scenery.road.on or scenery.bend_flat:
+		return   # (a straight stretch: nothing to move)
+	var tab := scenery.bend_tab
+	for n in scenery.rigid:
+		if is_instance_valid(n):
+			_bend_one(n, tab)
+	for c in get_children():
+		if c is CarModel or c.has_meta("bend_rigid"):
+			_bend_one(c, tab)
+	_bend_us += Time.get_ticks_usec() - t0
+
+
+var _bend_us := 0   # (test aid: time spent on the bends, printed with the autotest's log)
+var _bend_flush_us := 0
+
+
+func _bend_one(n: Node3D, tab: PackedFloat32Array) -> void:
+	if not n.is_visible_in_tree():
+		return
+	_bent.append([n, n.transform])
+	n.global_transform = RoadCurve.xform(tab, n.global_transform)
 
 
 func _sync_visuals(delta: float) -> void:
@@ -4880,7 +5007,7 @@ func _update_hud() -> void:
 		if run.stage != _hud_stage or Data.route != _hud_route:  # what only changes with the stage, worked out once
 			_hud_stage = run.stage
 			_hud_route = Data.route
-			_hud_title = "%s · STAGE %d" % [Data.ROUTES[Data.route].name, run.stage]
+			_hud_title = "%s · STAGE %d OF %d" % [Data.ROUTES[Data.route].name, mini(run.stage, Data.BOSSES.size()), Data.BOSSES.size()]
 			_hud_boss_sub = "BOSS · " + String(Data.boss_info(run.stage).full).to_upper()
 		var r := _stage_req()
 		var d_ok: bool = run.stage_dist >= r.d
@@ -4888,11 +5015,20 @@ func _update_hud() -> void:
 		var sub := _hud_boss_sub
 		if run.rematch_t > 0.0:
 			sub = "REMATCH INCOMING"
-		d.merge({"title": _hud_title, "sub": sub, "l1": "DIST", "l2": "PTS",
-			"f1": run.stage_dist / r.d, "f2": run.stage_score / r.p,
-			"v1": "%.1f/%.1f km" % [minf(run.stage_dist, r.d) / 1000.0, r.d / 1000.0],
-			"v2": "%s/%s" % [Fmt.num(mini(run.stage_score, int(r.p))), Fmt.num(r.p)],
-			"done1": d_ok, "done2": p_ok})
+		if _marks_on() and run.stage >= Data.BOSSES.size():
+			# the last stage: no points shortcut, the second bar is the way to the city
+			var end := _route_end()
+			d.merge({"title": _hud_title, "sub": sub, "l1": "DIST", "l2": "CITY",
+				"f1": run.stage_dist / r.d, "f2": clampf(player.z / end, 0.0, 1.0),
+				"v1": "%.1f/%.1f km" % [minf(run.stage_dist, r.d) / 1000.0, r.d / 1000.0],
+				"v2": "%.1f km" % maxf(0.0, (end - player.z) / 1000.0),
+				"done1": d_ok, "done2": false})
+		else:
+			d.merge({"title": _hud_title, "sub": sub, "l1": "DIST", "l2": "PTS",
+				"f1": run.stage_dist / r.d, "f2": run.stage_score / r.p,
+				"v1": "%.1f/%.1f km" % [minf(run.stage_dist, r.d) / 1000.0, r.d / 1000.0],
+				"v2": "%s/%s" % [Fmt.num(mini(run.stage_score, int(r.p))), Fmt.num(r.p)],
+				"done1": d_ok, "done2": p_ok})
 	var chk := _check_ahead()
 	if chk >= 0.0:  # the radar jammer's speed check tracker
 		d.merge({"chk_on": true, "chk_dist": chk, "chk_hot": SpeedTrap.speeding(player.v), "chk_limit": _limit_text()})
@@ -5330,6 +5466,7 @@ func _go_menu() -> void:
 	_boss_music(false, 1.0)
 	_end_crash()
 	_free_retired()
+	scenery.set_road(RoadCurve.straight())
 	state = S.MENU
 	hud.set_play_visible(false)
 	hud.render_menu()

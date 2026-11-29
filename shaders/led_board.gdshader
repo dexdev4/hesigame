@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_back;
+#include "res://shaders/bend.gdshaderinc"
 // One row of a fuel station's price board: seven-segment figures lit like LEDs on a dark face (LedBoard builds the
 // quad and sets the figures). The quad is ASPECT x 1 (width x height, in units of its height): five figure cells and
 // a gap for the decimal point, which sits after `point_after` of them. A segment that is on glows (in HDR, so that it
@@ -41,6 +42,10 @@ const int MASK[10] = int[10](63, 6, 91, 79, 102, 109, 125, 7, 127, 111);
 float bar(vec2 p, int k) {
 	vec2 d = abs(p - SEG_C[k]) - (SEG_H[k] - vec2(R));
 	return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0) - R;
+}
+
+void vertex() {
+	bend_road(VERTEX, NORMAL, TANGENT, MODEL_MATRIX);
 }
 
 void fragment() {

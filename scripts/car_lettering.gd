@@ -27,6 +27,16 @@ const BADGES := {
 	"MARSHAL": {"font": "Cinzel-Variable.ttf", "wght": 800.0, "cap": 0.056, "tracking": 0.2, "depth": 0.0035, "bevel": 0.001, "halo": 0.003, "finish": "chrome"},
 	"BLUE STATIC": {"font": "Audiowide-Regular.ttf", "cap": 0.052, "tracking": 0.08, "depth": 0.006, "finish": "neon_blue"},
 	"LAST EXIT": {"font": "SairaStencilOne-Regular.ttf", "cap": 0.058, "tracking": 0.12, "depth": 0.008, "finish": "gold"},
+	"OVERDRIVE": {"font": "RacingSansOne-Regular.ttf", "cap": 0.056, "tracking": 0.04, "skew": 0.15, "finish": "chrome"},
+	"BLACK ICE": {"font": "Orbitron-Variable.ttf", "wght": 700.0, "text": "BLACK", "trim": "ICE", "cap": 0.046, "tracking": 0.14, "finish": "gunmetal", "trim_finish": "red", "gap": 0.045},
+	"RISING SUN": {"font": "ChakraPetch-Bold.ttf", "text": "RISING", "trim": "SUN", "cap": 0.05, "tracking": 0.12, "finish": "chrome", "trim_finish": "red", "gap": 0.045},
+	"KINGPIN": {"font": "Michroma-Regular.ttf", "cap": 0.046, "tracking": 0.24, "depth": 0.006, "finish": "gold"},
+	"KNIGHTFALL": {"font": "Marcellus-Regular.ttf", "cap": 0.05, "tracking": 0.22, "depth": 0.004, "bevel": 0.0012, "halo": 0.003, "finish": "chrome"},
+	"SILVER ARROW": {"font": "Oxanium-Variable.ttf", "wght": 700.0, "text": "SILVER", "trim": "ARROW", "cap": 0.044, "tracking": 0.14, "finish": "chrome", "trim_finish": "yellow", "gap": 0.04},
+	"WIDOWMAKER": {"font": "Audiowide-Regular.ttf", "cap": 0.044, "tracking": 0.1, "depth": 0.005, "finish": "black"},
+	"SIDEWINDER": {"font": "RussoOne-Regular.ttf", "cap": 0.048, "tracking": 0.1, "skew": 0.12, "finish": "gunmetal"},
+	"OLD FLAME": {"font": "KaushanScript-Regular.ttf", "text": "Old Flame", "cap": 0.075, "depth": 0.006, "bevel": 0.0015, "halo": 0.0022, "finish": "chrome"},
+	"APEX": {"font": "Cinzel-Variable.ttf", "wght": 900.0, "cap": 0.06, "tracking": 0.32, "depth": 0.004, "bevel": 0.001, "halo": 0.003, "finish": "chrome"},
 	"POLICE": {"font": "RussoOne-Regular.ttf", "cap": 0.07, "tracking": 0.08, "depth": 0.003, "bevel": 0.0, "halo": 0.0, "finish": "police_blue"},
 }
 

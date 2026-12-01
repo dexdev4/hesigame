@@ -244,6 +244,17 @@ def measure():
     L = float(-P0[:, 2].min())
     D = -P0[:, 2]
     roof0 = float(max(P0[:, 1].max(), G[:, 1].max()))
+    # a rear wing standing higher than the roof (the Widowmaker's, the Silver Arrow's) is not the roof: when everything
+    # higher than the glass reaches (and a little more) is short and over the tail, the roof is measured without it
+    gtop = float(G[:, 1].max())
+    hiP = P0[P0[:, 1] > gtop + 0.07]
+    if len(hiP):
+        hd = -hiP[:, 2]
+        if hd.max() - hd.min() < 0.9 and hd.mean() < L * 0.35:
+            dg = float(-G[int(np.argmax(G[:, 1])), 2])   # (where the glass is highest: the roof is round about there)
+            near = np.concatenate([P0, G])
+            near = near[(np.abs(-near[:, 2] - dg) < 0.5) & (np.abs(near[:, 0]) < 0.45)]
+            roof0 = float(near[:, 1].max()) if len(near) else gtop
     side = G[np.abs(G[:, 0]) > 0.45]
     belt = float(np.percentile(side[:, 1], 8)) if len(side) else 0.9
     up = G[G[:, 1] > belt + 0.07]
@@ -255,7 +266,7 @@ def measure():
     mirror = (P0[:, 1] > belt - 0.06) & (D > g1 - 0.55) & (D < g1 + 0.4)
     W = float(2 * max(np.abs(P0[~mirror, 0]).max(), max((abs(w[1][0]) + w[2] / 2 for w in wheels), default=0.0)))
     allp = np.concatenate([P0, G])
-    hi = -allp[allp[:, 1] > roof0 - 0.045, 2]
+    hi = -allp[(allp[:, 1] > roof0 - 0.045) & (allp[:, 1] < roof0 + 0.02), 2]
     g2 = float(hi.min())
     g3 = float(hi.max())
     wbase = float(np.abs(side[:, 0]).max()) if len(side) else W / 2 * 0.8

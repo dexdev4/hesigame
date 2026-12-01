@@ -1655,9 +1655,9 @@ func render_map() -> void:
 	if done:
 		_map.info.text = "Cleared. Drive it again for a better score: %d km of bends to %s." % [roundi(Data.route_km(i)), r.to]
 	elif nxt != "":
-		_map.info.text = "%d km of bends to %s. Beat the final boss, %s, whose race finishes at the city, to open the highway on to %s." % [roundi(Data.route_km(i)), r.to, Data.BOSSES[3].name, nxt]
+		_map.info.text = "%d km of bends to %s. Beat the final boss, %s, whose race finishes at the city, to open the highway on to %s." % [roundi(Data.route_km(i)), r.to, Data.final_boss(i).name, nxt]
 	else:
-		_map.info.text = "The last highway, %d km long. Beat %s here to conquer the map." % [roundi(Data.route_km(i)), Data.BOSSES[3].name]
+		_map.info.text = "The last highway, %d km long. Beat %s here to conquer the map." % [roundi(Data.route_km(i)), Data.final_boss(i).name]
 	_map.land.text = String(r.land.title)
 	_map.best.text = Fmt.num(int(wm.best.get(str(i), 0)))
 	_map.skill.text = Data.route_difficulty(i)
@@ -1671,8 +1671,11 @@ func map_note(text: String) -> void:
 
 const GARAGE_TABS := [["cars", "CARS"], ["up", "UPGRADES"], ["paint", "PAINT"], ["wheels", "WHEELS"], ["repair", "REPAIR"]]
 const CAR_TAGS := {"pulse": "HOT HATCH", "vector": "SPORT SALOON", "hornet": "COMPACT", "comet": "COUPE", "kestrel": "HOT HATCH",
-	"vanta": "SPORT SEDAN", "bruiser": "MUSCLE CAR", "halcyon": "SUPERCAR", "copperhead": "BOSS CAR · STAGE 1",
-	"marshal": "BOSS CAR · STAGE 2", "static": "BOSS CAR · STAGE 3", "lastexit": "BOSS CAR · STAGE 4"}
+	"vanta": "SPORT SEDAN", "bruiser": "MUSCLE CAR", "halcyon": "SUPERCAR", "copperhead": "BOSS CAR · MUSCLE",
+	"marshal": "BOSS CAR · INTERCEPTOR", "static": "BOSS CAR · ELECTRIC", "lastexit": "BOSS CAR · V12 HYPERCAR",
+	"overdrive": "BOSS CAR · JDM COUPE", "blackice": "BOSS CAR · SUPER ESTATE", "risingsun": "BOSS CAR · AWD COUPE", "kingpin": "BOSS CAR · SUPER SUV",
+	"knightfall": "BOSS CAR · GRAND TOURER", "silverarrow": "BOSS CAR · TRACK COUPE", "widowmaker": "BOSS CAR · REAR-ENGINE",
+	"sidewinder": "BOSS CAR · MID-ENGINE", "oldflame": "BOSS CAR · CLASSIC", "apex": "BOSS CAR · W16 HYPERCAR"}
 ## The cars page's cells: [key, label, how a bigger number reads (1 better, -1 worse, 0 neither)]. See _stat_cell.
 const STAT_CELLS := [["t100", "0-100 KM/H", -1], ["top", "TOP SPEED", 1], ["stop", "100-0 KM/H", -1], ["grip", "GRIP", 1],
 	["agility", "AGILITY", 1], ["stability", "STABILITY", 1], ["kg", "WEIGHT", 0], ["range", "RANGE", 1]]
@@ -2166,7 +2169,7 @@ func _render_cars_page(cur: Dictionary) -> void:
 	elif gate >= 0:
 		_garage.blurb.text = "Clear highway %d, %s, to put this car up for sale." % [gate + 1, Data.route_info(gate).title]
 	else:
-		_garage.blurb.text = "Beat %s to put this car up for sale." % Data.BOSSES[vc.boss].name
+		_garage.blurb.text = "Beat %s (who races on %s and after) to put this car up for sale." % [Data.BOSSES[vc.boss].name, Data.ROUTES[Data.boss_first_route(int(vc.boss))].name]
 	_garage.fuel.text = "%s FUEL  ·  %d L TANK" % [String(Data.FUEL_GRADES[vc.get("fuel", "regular")].name).to_upper(), int(vc.get("tank", 45))]
 	# the car as it leaves the showroom, against the car you drive (upgrades and damage show on the main menu)
 	var sheet := CarStats.sheet(CarStats.compute(vc))

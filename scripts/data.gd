@@ -22,6 +22,16 @@ const SHAPES := {
 	"marshal": {"w": 1.94, "l": 5.31, "b": 0.8, "t": 1.56, "c0": 0.15, "c1": 0.66, "ins": 0.15},
 	"lastexit": {"w": 2.10, "l": 4.87, "b": 0.8, "t": 1.17, "c0": 0.15, "c1": 0.66, "ins": 0.15},
 	"vanta": {"w": 1.92, "l": 4.76, "b": 0.8, "t": 1.46, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"overdrive": {"w": 1.87, "l": 4.56, "b": 0.8, "t": 1.28, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"blackice": {"w": 2.00, "l": 5.05, "b": 0.8, "t": 1.48, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"risingsun": {"w": 1.95, "l": 4.76, "b": 0.8, "t": 1.40, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"kingpin": {"w": 2.06, "l": 5.16, "b": 0.8, "t": 1.64, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"knightfall": {"w": 2.02, "l": 4.76, "b": 0.8, "t": 1.30, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"silverarrow": {"w": 2.11, "l": 4.60, "b": 0.8, "t": 1.29, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"widowmaker": {"w": 1.98, "l": 4.62, "b": 0.8, "t": 1.32, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"sidewinder": {"w": 2.03, "l": 4.72, "b": 0.8, "t": 1.23, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"oldflame": {"w": 1.98, "l": 4.39, "b": 0.8, "t": 1.12, "c0": 0.15, "c1": 0.66, "ins": 0.15},
+	"apex": {"w": 2.04, "l": 4.55, "b": 0.8, "t": 1.23, "c0": 0.15, "c1": 0.66, "ins": 0.15},
 	"suv": {"w": 1.87, "l": 4.65, "b": 0.8, "t": 1.71, "c0": 0.15, "c1": 0.66, "ins": 0.15},
 	"van": {"w": 2.01, "l": 5.43, "b": 0.8, "t": 2.40, "c0": 0.15, "c1": 0.66, "ins": 0.15, "van": true},
 	"sedan": {"w": 1.90, "l": 4.91, "b": 0.8, "t": 1.48, "c0": 0.15, "c1": 0.66, "ins": 0.15},
@@ -91,22 +101,72 @@ const CARS := [
 		"engine": {"cyl": 8, "idle": 720, "redline": 6800, "res": 1.5, "decay": 2.8, "var": 0.26, "uneven": 0.28, "rasp": 0.55, "pops": 1.0, "turbo": false},
 		"name": "Copperhead", "shape": "copperhead", "color": "#c9652e", "price": 4000, "boss": 0,
 		"accel": 7.40, "pull": 2.8, "top": 61.0, "brake": 10.6, "grip": 11.0, "agility": 1.05, "stability": 1.00, "kg": 1750, "range": 15.0,
-		"blurb": "Stage 1 boss car. Muscle with manners: strong, grippy and steady, but hard on fuel."},
+		"blurb": "Copperhead's own car. Muscle with manners: strong, grippy and steady, but hard on fuel."},
 	{"id": "marshal", "fuel": "mid", "tank": 50, "style": {"rim": "factory", "rim_color": "#c3c8ce", "dome": true, "gills": true, "split_grille": true, "ltail": true, "halo": true, "lip": true, "crease": true, "m_bumper": true, "quad_diffuser": true, "caliper": "#1fa3ff", "badge": "MARSHAL", "plate": "BOSS 02"},
 		"engine": {"cyl": 8, "idle": 850, "redline": 8400, "res": 2.0, "decay": 2.4, "var": 0.12, "uneven": 0.1, "rasp": 0.42, "pops": 0.8, "turbo": false},
-		"name": "Night Marshal", "shape": "marshal", "color": "#1f2633", "price": 9000, "boss": 1,
+		"name": "Night Marshal", "shape": "marshal", "color": "#1f2633", "price": 9000, "boss": 3,
 		"accel": 8.60, "pull": 4.0, "top": 66.0, "brake": 11.8, "grip": 11.5, "agility": 1.00, "stability": 1.30, "kg": 1900, "range": 15.5,
-		"blurb": "Stage 2 boss car. A heavy four-door that stays planted and brakes late. High-revving V8."},
+		"blurb": "Night Marshal's own car. A heavy four-door that stays planted and brakes late. High-revving V8."},
 	{"id": "static", "fuel": "premium", "tank": 48, "style": {"rim": "factory", "rim_color": "#f3f5ef", "stripes": true, "accent": "#f3f5ef", "intakes": true, "vents": true, "splitter": true, "caliper": "#1fa3ff", "badge": "BLUE STATIC", "plate": "BOSS 03"},
 		"engine": {"cyl": 6, "idle": 900, "redline": 8200, "res": 2.5, "decay": 2.2, "var": 0.05, "uneven": 0.02, "rasp": 0.3, "pops": 0.5, "turbo": true},
-		"name": "Blue Static", "shape": "static", "color": "#1fa3ff", "price": 18000, "boss": 2, "route": 4,
+		"name": "Blue Static", "shape": "static", "color": "#1fa3ff", "price": 18000, "boss": 11,
 		"accel": 10.20, "pull": 3.2, "top": 75.0, "brake": 12.0, "grip": 13.0, "agility": 1.55, "stability": 0.75, "kg": 1500, "range": 16.0,
-		"blurb": "Blue Static's own car, on sale once you have cleared the fifth highway. Twitchy and very fast."},
+		"blurb": "Blue Static's own car, on sale once you have beaten her. Twitchy and very fast."},
 	{"id": "lastexit", "fuel": "premium", "tank": 58, "style": {"rim": "factory", "rim_color": "#c9a227", "stripes": true, "accent": "#1b1e23", "intakes": true, "vents": true, "splitter": true, "lightbar": true, "caliper": "#c62828", "badge": "LAST EXIT", "plate": "BOSS 04"},
 		"engine": {"cyl": 12, "idle": 1000, "redline": 9200, "res": 2.8, "decay": 1.9, "var": 0.05, "uneven": 0.02, "rasp": 0.25, "pops": 0.5, "turbo": false},
-		"name": "Last Exit", "shape": "lastexit", "color": "#b0122a", "price": 30000, "boss": 3, "route": 7,
+		"name": "Last Exit", "shape": "lastexit", "color": "#b0122a", "price": 30000, "boss": 12,
 		"accel": 11.00, "pull": 5.0, "top": 81.0, "brake": 13.0, "grip": 14.0, "agility": 1.15, "stability": 1.50, "kg": 1750, "range": 17.0,
-		"blurb": "Last Exit's own car, on sale once you have cleared the eighth highway. The fastest, and the most planted."},
+		"blurb": "Last Exit's own car, on sale once you have beaten her. Brutally fast, and very planted."},
+	{"id": "overdrive", "fuel": "premium", "tank": 70, "style": {"rim": "factory", "rim_color": "#c9ccd1", "caliper": "#c62828", "badge": "OVERDRIVE", "plate": "BOSS 05"},
+		"engine": {"cyl": 6, "idle": 800, "redline": 7000, "res": 2.1, "decay": 2.6, "var": 0.06, "uneven": 0.03, "rasp": 0.4, "pops": 0.6, "turbo": true},
+		"name": "Overdrive", "shape": "overdrive", "color": "#d8d4c8", "price": 5500, "boss": 1,
+		"accel": 7.80, "pull": 3.6, "top": 63.0, "brake": 10.4, "grip": 10.6, "agility": 1.15, "stability": 1.05, "kg": 1500, "range": 16.0,
+		"blurb": "Overdrive's own car: a 90s twin-turbo coupe. Lag, then a wall of boost, and light on its feet."},
+	{"id": "blackice", "fuel": "premium", "tank": 73, "style": {"rim": "factory", "rim_color": "#2a2c30", "caliper": "#c8102e", "badge": "BLACK ICE", "plate": "BOSS 06"},
+		"engine": {"cyl": 8, "idle": 750, "redline": 6800, "res": 1.6, "decay": 2.8, "var": 0.2, "uneven": 0.2, "rasp": 0.45, "pops": 0.8, "turbo": true},
+		"name": "Black Ice", "shape": "blackice", "color": "#16181c", "price": 7000, "boss": 2,
+		"accel": 8.20, "pull": 3.8, "top": 64.5, "brake": 11.0, "grip": 10.9, "agility": 0.85, "stability": 1.45, "kg": 2075, "range": 22.0,
+		"blurb": "Black Ice's own car: a twin-turbo V8 estate. Heavy and unshakeable, with a tank that goes forever."},
+	{"id": "risingsun", "fuel": "premium", "tank": 74, "style": {"rim": "factory", "rim_color": "#2b2d31", "caliper": "#e3e6ea", "badge": "RISING SUN", "plate": "BOSS 07"},
+		"engine": {"cyl": 6, "idle": 800, "redline": 7100, "res": 2.0, "decay": 2.5, "var": 0.07, "uneven": 0.04, "rasp": 0.38, "pops": 0.5, "turbo": true},
+		"name": "Rising Sun", "shape": "risingsun", "color": "#4a4f57", "price": 11000, "boss": 4,
+		"accel": 9.60, "pull": 3.4, "top": 68.0, "brake": 12.0, "grip": 12.0, "agility": 1.00, "stability": 1.35, "kg": 1780, "range": 15.5,
+		"blurb": "Rising Sun's own car: four-wheel drive and twin turbos. Brutal off the line and planted everywhere."},
+	{"id": "kingpin", "fuel": "premium", "tank": 85, "style": {"rim": "factory", "rim_color": "#16171a", "caliper": "#e8b10f", "badge": "KINGPIN", "plate": "BOSS 08"},
+		"engine": {"cyl": 8, "idle": 750, "redline": 6800, "res": 1.6, "decay": 2.8, "var": 0.22, "uneven": 0.22, "rasp": 0.5, "pops": 0.9, "turbo": true},
+		"name": "Kingpin", "shape": "kingpin", "color": "#e8b10f", "price": 13000, "boss": 5,
+		"accel": 9.20, "pull": 3.6, "top": 70.0, "brake": 11.8, "grip": 11.6, "agility": 0.80, "stability": 1.40, "kg": 2100, "range": 18.5,
+		"blurb": "Kingpin's own car: a super-SUV. Huge, heavy and very fast in a straight line; it hits hardest in a crash."},
+	{"id": "knightfall", "fuel": "premium", "tank": 78, "style": {"rim": "factory", "rim_color": "#2a2c30", "caliper": "#c8102e", "badge": "KNIGHTFALL", "plate": "BOSS 09"},
+		"engine": {"cyl": 12, "idle": 800, "redline": 7000, "res": 2.4, "decay": 2.2, "var": 0.05, "uneven": 0.02, "rasp": 0.3, "pops": 0.6, "turbo": true},
+		"name": "Knightfall", "shape": "knightfall", "color": "#1d3b2f", "price": 16500, "boss": 6,
+		"accel": 9.40, "pull": 4.4, "top": 74.0, "brake": 12.0, "grip": 11.8, "agility": 1.00, "stability": 1.35, "kg": 1700, "range": 17.5,
+		"blurb": "Knightfall's own car: a V12 grand tourer. Pulls harder the faster it goes, and goes a long way on a tank."},
+	{"id": "silverarrow", "fuel": "premium", "tank": 75, "style": {"rim": "factory", "rim_color": "#141518", "caliper": "#f5c400", "badge": "SILVER ARROW", "plate": "BOSS 10"},
+		"engine": {"cyl": 8, "idle": 900, "redline": 7200, "res": 2.0, "decay": 2.4, "var": 0.1, "uneven": 0.06, "rasp": 0.45, "pops": 0.9, "turbo": true},
+		"name": "Silver Arrow", "shape": "silverarrow", "color": "#b9bec4", "price": 21000, "boss": 7,
+		"accel": 9.80, "pull": 4.2, "top": 75.0, "brake": 12.6, "grip": 13.2, "agility": 1.20, "stability": 1.30, "kg": 1550, "range": 15.5,
+		"blurb": "Silver Arrow's own car: a front-engined track special with race car wings. Enormous grip."},
+	{"id": "widowmaker", "fuel": "premium", "tank": 64, "style": {"rim": "factory", "rim_color": "#1a1b1e", "caliper": "#f5c400", "badge": "WIDOWMAKER", "plate": "BOSS 11"},
+		"engine": {"cyl": 6, "idle": 950, "redline": 9000, "res": 2.7, "decay": 2.0, "var": 0.05, "uneven": 0.03, "rasp": 0.35, "pops": 0.4, "turbo": false},
+		"name": "Widowmaker", "shape": "widowmaker", "color": "#f2f2ee", "price": 24000, "boss": 8,
+		"accel": 9.90, "pull": 4.8, "top": 74.0, "brake": 13.2, "grip": 13.8, "agility": 1.45, "stability": 1.25, "kg": 1450, "range": 15.0,
+		"blurb": "Widowmaker's own car: a rear-engined road racer. Stops and turns like nothing else; the top end is not its game."},
+	{"id": "sidewinder", "fuel": "premium", "tank": 70, "style": {"rim": "factory", "rim_color": "#141518", "caliper": "#f5c400", "badge": "SIDEWINDER", "plate": "BOSS 12"},
+		"engine": {"cyl": 8, "idle": 950, "redline": 8600, "res": 2.3, "decay": 2.2, "var": 0.08, "uneven": 0.05, "rasp": 0.4, "pops": 0.7, "turbo": false},
+		"name": "Sidewinder", "shape": "sidewinder", "color": "#d4351c", "price": 27000, "boss": 9,
+		"accel": 10.40, "pull": 4.6, "top": 77.0, "brake": 12.8, "grip": 13.4, "agility": 1.30, "stability": 1.35, "kg": 1560, "range": 15.0,
+		"blurb": "Sidewinder's own car: a mid-engined flat-plane V8. Very quick, sharp and still easy to live with."},
+	{"id": "oldflame", "fuel": "premium", "tank": 120, "style": {"rim": "factory", "rim_color": "#b9bec4", "caliper": "#c62828", "badge": "OLD FLAME", "plate": "BOSS 13"},
+		"engine": {"cyl": 8, "idle": 900, "redline": 7750, "res": 1.9, "decay": 2.5, "var": 0.1, "uneven": 0.08, "rasp": 0.5, "pops": 1.0, "turbo": true},
+		"name": "Old Flame", "shape": "oldflame", "color": "#c4161c", "price": 28000, "boss": 10,
+		"accel": 10.80, "pull": 3.9, "top": 82.0, "brake": 12.6, "grip": 13.6, "agility": 1.35, "stability": 1.00, "kg": 1250, "range": 14.0,
+		"blurb": "Old Flame's own car: the late-80s twin-turbo legend. Light and savage, the fastest top end of all, and no help."},
+	{"id": "apex", "fuel": "premium", "tank": 100, "style": {"rim": "factory", "rim_color": "#c9ccd1", "caliper": "#1a3a8c", "badge": "APEX", "plate": "BOSS 14"},
+		"engine": {"cyl": 16, "idle": 900, "redline": 6700, "res": 2.2, "decay": 2.3, "var": 0.04, "uneven": 0.02, "rasp": 0.3, "pops": 0.4, "turbo": true},
+		"name": "Apex", "shape": "apex", "color": "#1a3a8c", "price": 50000, "boss": 13,
+		"accel": 11.50, "pull": 5.2, "top": 84.0, "brake": 13.4, "grip": 14.0, "agility": 1.05, "stability": 1.60, "kg": 2000, "range": 16.0,
+		"blurb": "Apex's own car: sixteen cylinders and four turbos. The quickest, the most planted and the most expensive car in the game."},
 ]
 
 # Workshop paint and wheel options ("" = the car's factory colour).
@@ -150,12 +210,46 @@ const RIM_COLORS := [["Silver", "#c3c8ce"], ["Chrome", "#e6eaee"], ["Gunmetal", 
 	["Bronze", "#8c6a3e"], ["Copper", "#b8622f"], ["Red", "#c4161c"], ["Orange", "#e86a12"],
 	["Lime", "#7cc242"], ["Blue", "#1f6fe0"], ["Purple", "#6a2fb0"], ["Pink", "#e6338a"]]
 
+## Every highway has four stages, each ending in a boss race.
+const STAGES := 4
+
+## The fourteen bosses, from the first highway's first to the last highway's last: each highway's four are a run of four
+## of them (boss_index), so each highway brings in a new final boss and the earlier ones move down to open its stages.
 const BOSSES := [
 	{"name": "Copperhead", "car": "copperhead", "line": "Lives in the left lane and never signals. Beat his score before the gantry."},
+	{"name": "Overdrive", "car": "overdrive", "line": "Lag, then a wall of boost. Do not be in front of him when it comes."},
+	{"name": "Black Ice", "car": "blackice", "line": "The school-run car with six hundred horsepower. Mind the luggage."},
 	{"name": "Night Marshal", "car": "marshal", "line": "Cold, precise, brakes later than you think possible."},
+	{"name": "Rising Sun", "car": "risingsun", "line": "Launch control and a grudge. Four-wheel drive, no mercy."},
+	{"name": "Kingpin", "car": "kingpin", "line": "Two and a half tonnes that run the fast lane like they own it."},
+	{"name": "Knightfall", "car": "knightfall", "line": "Impeccable manners, a V12 and a very fast temper."},
+	{"name": "Silver Arrow", "car": "silverarrow", "line": "Wings like a race car and the grip to match. She will not lift."},
+	{"name": "Widowmaker", "car": "widowmaker", "line": "Brakes later and turns sharper than anything on the interstate."},
+	{"name": "Sidewinder", "car": "sidewinder", "line": "Screams to 8,600 rpm and strikes from the inside line."},
+	{"name": "Old Flame", "car": "oldflame", "line": "No assists, no mercy, nothing to prove. She has done this since 1987."},
 	{"name": "Blue Static", "car": "static", "line": "Threads gaps you did not know were there."},
 	{"name": "Last Exit", "car": "lastexit", "line": "Nobody has seen the end of this highway after racing her."},
+	{"name": "Apex", "car": "apex", "line": "Sixteen cylinders and the end of the road. Out-score him to conquer the map."},
 ]
+
+
+## Which of BOSSES races `stage` (1 ..) of highway `r` (the one being driven if -1): highway r's four are BOSSES[r ..
+## r + 3] (the last ones that fit, on the highways after the eleventh), so a boss is the final boss of one highway and
+## races the stage before on the next.
+func boss_index(stage: int, r := -1) -> int:
+	var rr := route if r < 0 else r
+	var start := clampi(rr, 0, BOSSES.size() - STAGES)
+	return start + (stage - 1) % STAGES
+
+
+## The first highway (0 ..) on which boss i races.
+func boss_first_route(i: int) -> int:
+	return clampi(i - (STAGES - 1), 0, BOSSES.size() - STAGES)
+
+
+## The final boss of highway r.
+func final_boss(r := -1) -> Dictionary:
+	return BOSSES[boss_index(STAGES, r)]
 
 const PERM := [
 	{"id": "accel", "name": "Engine tune", "desc": "+6% acceleration per level", "max": 5, "base": 300},
@@ -344,7 +438,7 @@ func route_scale() -> float:
 
 
 ## The highway (0 is the first) that has to be cleared before a car goes on sale: -1 for a car that goes on sale as
-## soon as its boss is beaten (Copperhead, Night Marshal); Blue Static comes with the fifth highway, Last Exit with the eighth.
+## soon as its boss is beaten (every boss's car now: the late bosses only come on the late highways).
 func car_unlock_route(c: Dictionary) -> int:
 	return int(c.get("route", -1))
 
@@ -389,8 +483,8 @@ func route_t(r := -1) -> float:
 ## from boss to boss along each highway, a little at first and more and more steeply further on. Every
 ## lap of the four bosses (a highway goes on after its fourth) adds more on top.
 func boss_skill(stage: int, r := -1) -> float:
-	var i := (stage - 1) % BOSSES.size()
-	var tier := (stage - 1) / BOSSES.size()
+	var i := (stage - 1) % STAGES
+	var tier := (stage - 1) / STAGES
 	var rt := route_t(r)
 	var rank := minf(lerpf(0.0, 0.85, rt) + i * lerpf(0.1, 0.3, rt) + 0.28 * tier, 1.9)
 	return rank + BOSS_FLOOR * maxf(0.0, 1.0 - rank / BOSS_FLOOR_END)
@@ -434,9 +528,9 @@ func boss_par(stage: int, r := -1) -> float:
 				first = lerpf(float(t[k - 1][1]), float(t[k][1]), u)
 				last = lerpf(float(t[k - 1][2]), float(t[k][2]), u)
 				break
-	var i := (stage - 1) % BOSSES.size()
-	var lap := (stage - 1) / BOSSES.size()
-	return lerpf(first, last, float(i) / float(BOSSES.size() - 1)) * pow(LAP_PAR, mini(lap, LAP_MAX))
+	var i := (stage - 1) % STAGES
+	var lap := (stage - 1) / STAGES
+	return lerpf(first, last, float(i) / float(STAGES - 1)) * pow(LAP_PAR, mini(lap, LAP_MAX))
 
 
 ## What a boss earns in a race by driving at skill `sk`, if its driving were scored at face value (`boss_edge` 1): about
@@ -451,7 +545,7 @@ const BOSS_CAR_YIELD := [1.0, 1.165, 1.083, 1.073]
 
 
 func boss_yield(sk: float, stage: int) -> float:
-	var i := (stage - 1) % BOSSES.size()
+	var i := (stage - 1) % STAGES   # (measured by stage, when the four stages had the same four cars on every highway)
 	return BOSS_YIELD * float(BOSS_CAR_YIELD[i]) * exp(BOSS_YIELD_PER_SKILL * sk)
 
 
@@ -499,9 +593,9 @@ func boss_skill_name(stage: int) -> String:
 	return SKILL_NAMES[clampi(int(boss_skill(stage) / 0.3), 0, SKILL_NAMES.size() - 1)]
 
 
-func boss_info(stage: int) -> Dictionary:
-	var i := (stage - 1) % BOSSES.size()
-	var tier := (stage - 1) / BOSSES.size()
+func boss_info(stage: int, r := -1) -> Dictionary:
+	var i := boss_index(stage, r)
+	var tier := (stage - 1) / STAGES
 	var b: Dictionary = BOSSES[i].duplicate()
 	b["idx"] = i
 	b["full"] = b.name + ("" if tier == 0 else " " + ROMAN[mini(tier, ROMAN.size() - 1)])

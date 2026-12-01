@@ -36,6 +36,16 @@ const DET = {
   van:     {badge: {y: .76, rx: .055, ry: .035, layer: 1}, chmsl: 'van', fuel: {side: 1, x: 2.45, y: .95, r: .07}, van: true},
   sedan:   {badge: {y: .67, rx: .042, ry: .028, layer: 1}, fin: true, chmsl: 'glass', fuel: {side: 1}, markers: true},
   hatch:   {badge: {y: .685, rx: .036, ry: .03, layer: 1, round: true}, mast: 'rear', chmsl: 'roof', wiper: true, fuel: {side: -1}, repeater: true},
+  overdrive:  {badge: {y: .54, rx: .03, ry: .02}, chmsl: 'glass', fuel: {side: -1}},
+  risingsun:  {badge: {y: .6, rx: .04, ry: .022, layer: 2}, fin: true, chmsl: 'glass', fuel: {side: -1}},
+  blackice:   {badge: {y: .6, rx: .07, ry: .022, layer: 1, bar: true}, fin: true, chmsl: 'roof', wiper: true, fuel: {side: -1}},
+  kingpin:    {badge: {top: .3, rx: .03, ry: .036}, fin: true, chmsl: 'roof', fuel: {side: -1, r: .08}},
+  widowmaker: {badge: {top: .28, rx: .026, ry: .032}, fuel: {side: 1, x: .75, y: .7, r: .055}},
+  knightfall: {badge: {top: .2, rx: .045, ry: .016}, fin: true, chmsl: 'glass', fuel: {side: -1}},
+  silverarrow:{badge: {y: .44, rx: .045, ry: .045, layer: 2, round: true}, chmsl: 'glass', fuel: {side: -1}},
+  sidewinder: {badge: {top: .26, rx: .032, ry: .02}},
+  oldflame:   {badge: {top: .22, rx: .02, ry: .03}},
+  apex:       {badge: {y: .46, rx: .04, ry: .022, layer: 2}},
 };
 // the lenses the details add (the designer's own amberLens is darker: a lamp's unlit corner)
 const DET_MATS = {

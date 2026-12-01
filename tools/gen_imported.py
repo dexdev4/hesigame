@@ -15,12 +15,15 @@ MANIFEST = {
     "kestrel": "car_kestrel", "bruiser": "car_bruiser", "copperhead": "car_copperhead",
     "halcyon": "car_halcyon", "static": "car_static",
     "marshal": "car_marshal", "lastexit": "car_lastexit", "vanta": "car_vanta",
+    "overdrive": "car_overdrive", "blackice": "car_blackice", "risingsun": "car_risingsun", "kingpin": "car_kingpin",
+    "knightfall": "car_knightfall", "silverarrow": "car_silverarrow", "widowmaker": "car_widowmaker",
+    "sidewinder": "car_sidewinder", "oldflame": "car_oldflame", "apex": "car_apex",
     "suv": "car_traffic_suv", "van": "car_traffic_van", "sedan": "car_traffic_sedan", "hatch": "car_traffic_hatch",
     "truck": "car_traffic_truck",
 }
 TRAFFIC = {"suv", "van", "sedan", "hatch", "truck"}
 # bodies whose tail lamps run across the tail at the usual height of the name, and that have a pocket for the plate modelled in lower down
-TAIL_BAR = {"halcyon", "static", "lastexit"}
+TAIL_BAR = {"halcyon", "static", "lastexit", "sidewinder", "oldflame", "apex"}
 FLAGS = {"van": {"van": True}, "truck": {"truck": True}}
 
 

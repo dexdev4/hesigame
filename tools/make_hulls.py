@@ -320,7 +320,8 @@ def main():
 def draw_sheet(sheet, path, prof):
     from PIL import Image, ImageDraw
     ids = [k for k in ("hot_hatch", "sport_sedan", "compact", "coupe", "kestrel", "vanta", "bruiser", "halcyon", "copperhead",
-                       "marshal", "static", "lastexit", "sedan", "hatch", "suv", "van") if k in sheet]
+                       "marshal", "static", "lastexit", "overdrive", "blackice", "risingsun", "kingpin", "knightfall", "silverarrow",
+                       "widowmaker", "sidewinder", "oldflame", "apex", "sedan", "hatch", "suv", "van") if k in sheet]
     scale = 80.0
     cell_w, cell_h = 260, 500
     cols = 8

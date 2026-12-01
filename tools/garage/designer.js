@@ -166,10 +166,13 @@ function run(coreFile, args) {
     patch('[rim-.012-dish,fz-.008-dish*.6]],96));', '[rim-.012-dish,fz-.008-dish*.6]],64));');
     patch("function disc(prof){face.append(lathe('rim',prof,96));}", "function disc(prof){face.append(lathe('rim',prof,64));}");
   }
+  // the interior is kept a little further inside the body than the page keeps it (16 mm, not 9): the exported body is
+  // sampled more coarsely than the page's, so its skin can lie a few millimetres inside the page's curves
+  patch('const m=.009,ok=', 'const m=.016,ok=');
   // the cars of this project that the designer page does not have, and the details of real cars that every car is given
   // (details.js), before the interiors are given out
   const marker = 'for(const c of CARS){const I=INTERIORS[c.id];';
-  patch(marker, fs.readFileSync(path.join(__dirname, 'more_cars.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'details.js'), 'utf8') + '\n' + marker);
+  patch(marker, fs.readFileSync(path.join(__dirname, 'more_cars.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'boss_cars.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'details.js'), 'utf8') + '\n' + marker);
 
 
   // once the car's parts are all there, the decals laid onto the body's own triangles (see __snapDecals)

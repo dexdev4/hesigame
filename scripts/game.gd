@@ -1661,7 +1661,7 @@ func _retire(c: Vehicle) -> void:
 func _start_boss() -> void:
 	run.b_len = Data.BOSS_RACE_LENGTH
 	var left := _route_end() - player.z
-	if _marks_on() and run.stage >= Data.BOSSES.size():
+	if _marks_on() and run.stage >= Data.STAGES:
 		run.b_len = clampf(left, 500.0, 3500.0)   # (the last boss's race finishes at the city)
 		if autotest:
 			print("[autotest] the last boss: its race runs %.0f m, to the city at %.0f m" % [run.b_len, _route_end()])
@@ -2067,7 +2067,7 @@ func _end_battle() -> void:
 		_bdbg = {}
 	if run.b_score > run.b_rival:
 		run.bosses += 1
-		if run.stage == Data.BOSSES.size():
+		if run.stage == Data.STAGES:
 			_route_cleared()
 		run.cash_bonus += _boss_prize()
 		if autotest:
@@ -3142,8 +3142,12 @@ func _warm_up_list() -> void:
 	var shapes := ["sedan", "hatch", "suv", "van", "truck"]
 	for shape in shapes:
 		_warm.append(CarModel.warm_kit.bind(shape))
-	for b in Data.BOSSES:
-		var car := Data.car_by_id(b.car)
+	var bi_seen := {}   # (the bosses of the highways open so far: there are fourteen in all)
+	for r in mini(int(Save.data.get("routes", 1)), Data.ROUTES.size()):
+		for stg in range(1, Data.STAGES + 1):
+			bi_seen[Data.boss_index(stg, r)] = true
+	for bi in bi_seen:
+		var car := Data.car_by_id(Data.BOSSES[bi].car)
 		_warm.append(CarModel.warm_kit.bind(String(car.shape), car.style))
 		_warm.append(CarModel.warm_wheels.bind(String(car.shape), String(car.style.get("rim", "steel" if car.shape == "truck" else "5spoke")), car.style))
 	for shape in shapes:
@@ -4119,7 +4123,7 @@ func _stage_req() -> Dictionary:
 			# the stage runs to its boss's place on the highway (from here, where the stage starts); the last one has no
 			# points shortcut: its race finishes at the city
 			_req.d = maxf(300.0, _boss_mark(run.stage) - player.z)
-			if run.stage >= Data.BOSSES.size():
+			if run.stage >= Data.STAGES:
 				_req.p = 1 << 40
 	return _req
 
@@ -4141,7 +4145,7 @@ func _route_end() -> float:
 ## Where on the highway (road distance) the boss of `stage` sets off, if the stage is driven for its distance: the
 ## races of the four bosses end a quarter, a half, three quarters and all the way along.
 func _boss_mark(stage: int) -> float:
-	var n := Data.BOSSES.size()
+	var n := Data.STAGES
 	return _route_end() * float(mini(stage, n)) / float(n) - Data.BOSS_RACE_LENGTH - BOSS_LEAD
 
 
@@ -5007,7 +5011,7 @@ func _update_hud() -> void:
 		if run.stage != _hud_stage or Data.route != _hud_route:  # what only changes with the stage, worked out once
 			_hud_stage = run.stage
 			_hud_route = Data.route
-			_hud_title = "%s · STAGE %d OF %d" % [Data.ROUTES[Data.route].name, mini(run.stage, Data.BOSSES.size()), Data.BOSSES.size()]
+			_hud_title = "%s · STAGE %d OF %d" % [Data.ROUTES[Data.route].name, mini(run.stage, Data.STAGES), Data.STAGES]
 			_hud_boss_sub = "BOSS · " + String(Data.boss_info(run.stage).full).to_upper()
 		var r := _stage_req()
 		var d_ok: bool = run.stage_dist >= r.d
@@ -5015,7 +5019,7 @@ func _update_hud() -> void:
 		var sub := _hud_boss_sub
 		if run.rematch_t > 0.0:
 			sub = "REMATCH INCOMING"
-		if _marks_on() and run.stage >= Data.BOSSES.size():
+		if _marks_on() and run.stage >= Data.STAGES:
 			# the last stage: no points shortcut, the second bar is the way to the city
 			var end := _route_end()
 			d.merge({"title": _hud_title, "sub": sub, "l1": "DIST", "l2": "CITY",
@@ -5618,7 +5622,7 @@ func _on_act(action: String, arg: String) -> void:
 				hud.render_map()
 			else:
 				hud.render_map()
-				hud.map_note("Locked. Beat %s, the final boss on the highway before it, to open this one." % Data.BOSSES[3].name)
+				hud.map_note("Locked. Beat %s, the final boss on the highway before it, to open this one." % Data.final_boss(maxi(0, ri - 1)).name)
 		"drive":
 			_start_run()
 		"preview":

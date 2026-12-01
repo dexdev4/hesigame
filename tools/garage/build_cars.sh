@@ -17,6 +17,8 @@ declare -A FILE=(
   [pulse]=car_pulse [vector]=car_vector [hornet]=car_hornet [comet]=car_comet [kestrel]=car_kestrel [vanta]=car_vanta
   [bruiser]=car_bruiser [halcyon]=car_halcyon [copperhead]=car_copperhead [marshal]=car_marshal [static]=car_static
   [lastexit]=car_lastexit [suv]=car_traffic_suv [van]=car_traffic_van [sedan]=car_traffic_sedan [hatch]=car_traffic_hatch
+  [overdrive]=car_overdrive [blackice]=car_blackice [risingsun]=car_risingsun [kingpin]=car_kingpin [knightfall]=car_knightfall
+  [silverarrow]=car_silverarrow [widowmaker]=car_widowmaker [sidewinder]=car_sidewinder [oldflame]=car_oldflame [apex]=car_apex
 )
 ids=("$@")
 [ ${#ids[@]} -eq 0 ] && ids=("${!FILE[@]}")

@@ -5,6 +5,8 @@ extends RefCounted
 ## is placed on it). slope: how the panel leans (z over y). bow: how it curves away from the middle (z over x squared).
 
 const FRAMES := {
+	"apex": {"y": 0.630, "z": 0.0000, "slope": 0.0000, "bow": 0.0000},
+	"blackice": {"y": 0.740, "z": -0.0450, "slope": 0.0000, "bow": 0.0000},
 	"bruiser": {"y": 0.740, "z": -0.0400, "slope": 0.0000, "bow": 0.0000},
 	"compact": {"y": 0.740, "z": -0.0220, "slope": 0.0000, "bow": 0.0000},
 	"copperhead": {"y": 0.740, "z": -0.0258, "slope": 0.0433, "bow": -0.0289},
@@ -15,18 +17,26 @@ const FRAMES := {
 	"hot_hatch": {"y": 0.740, "z": -0.0310, "slope": 0.0000, "bow": 0.0000},
 	"hyper": {"y": 0.595, "z": -0.0478, "slope": -0.5130, "bow": -0.1290},
 	"kestrel": {"y": 0.740, "z": -0.0310, "slope": 0.0000, "bow": 0.0000},
+	"kingpin": {"y": 0.740, "z": -0.0400, "slope": 0.0000, "bow": 0.0000},
+	"knightfall": {"y": 0.740, "z": -0.0400, "slope": 0.0000, "bow": 0.0000},
 	"lastexit": {"y": 0.630, "z": -0.0284, "slope": -0.0000, "bow": 0.0000},
 	"marshal": {"y": 0.740, "z": -0.0310, "slope": -0.0000, "bow": 0.0000},
 	"msedan": {"y": 0.625, "z": -0.0130, "slope": -0.1387, "bow": -0.1752},
 	"muscle": {"y": 0.625, "z": -0.0077, "slope": -0.1045, "bow": -0.1606},
+	"oldflame": {"y": 0.630, "z": -0.0284, "slope": 0.0000, "bow": 0.0000},
+	"overdrive": {"y": 0.740, "z": -0.0400, "slope": 0.0433, "bow": 0.0000},
 	"rcoupe": {"y": 0.625, "z": -0.0053, "slope": -0.0604, "bow": -0.1637},
+	"risingsun": {"y": 0.740, "z": -0.0400, "slope": 0.0000, "bow": 0.0000},
 	"sedan": {"y": 0.950, "z": -0.0220, "slope": -0.0243, "bow": 0.0000},
+	"sidewinder": {"y": 0.630, "z": -0.0284, "slope": 0.0000, "bow": 0.0000},
+	"silverarrow": {"y": 0.740, "z": -0.0400, "slope": 0.0000, "bow": 0.0000},
 	"sport_sedan": {"y": 0.740, "z": -0.0400, "slope": 0.0000, "bow": 0.0000},
 	"static": {"y": 0.630, "z": 0.0000, "slope": 0.0000, "bow": 0.0000},
 	"super": {"y": 0.625, "z": -0.0130, "slope": -0.1387, "bow": -0.1443},
 	"suv": {"y": 0.950, "z": -0.0220, "slope": 0.0000, "bow": 0.0000},
 	"van": {"y": 0.950, "z": -0.0220, "slope": 0.0000, "bow": 0.0000},
 	"vanta": {"y": 0.740, "z": -0.0400, "slope": 0.0000, "bow": 0.0000},
+	"widowmaker": {"y": 0.740, "z": -0.0400, "slope": -0.0000, "bow": 0.0000},
 }
 
 

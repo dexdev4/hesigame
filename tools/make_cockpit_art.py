@@ -501,7 +501,7 @@ def make_glare():
 def main():
 	os.makedirs(OUT, exist_ok=True)
 	cars = read_game()
-	assert len(cars) == 12, "expected the 12 cars of scripts/data.gd, found %d" % len(cars)
+	assert len(cars) == 22, "expected the 22 cars of scripts/data.gd, found %d" % len(cars)
 	only = sys.argv[1] if len(sys.argv) > 1 else ""
 	for car in cars:
 		if only and only not in ("cluster", "screens", car["shape"]):

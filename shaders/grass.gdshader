@@ -14,6 +14,7 @@ uniform vec3 field : source_color = vec3(0.56, 0.5, 0.26);
 uniform vec3 dirt : source_color = vec3(0.42, 0.37, 0.28);
 uniform vec3 accent : source_color = vec3(0.42, 0.32, 0.2);   // the country's second colour: ploughed soil, scrub, moss, dune grass, bare ground
 uniform int style = 0;
+uniform sampler2D noise : filter_linear_mipmap, repeat_enable;   // (the sky's noise: clumps of grass up close)
 uniform float edge_r = 9.6;     // outer edge of our shoulder (world x)
 uniform float edge_l = -31.6;   // outer edge of the opposite carriageway
 uniform float sea_x = -1.0e5;   // style 3: the shore, on the left (world x); the sea itself is its own mesh
@@ -137,6 +138,17 @@ void fragment() {
 	vec3 stones = dirt * (0.8 + 0.4 * hash(floor(vec2(x, z) * 9.0)));
 	col = mix(col, stones, gravel * (1.0 - in_med) * mix(0.75, 0.55, 1.0 - fine));
 
+	// clumps and tussocks in the grass, and sun-bleached patches, up close (the texture repeats a whole number of
+	// times over the scroll period, so it does not jump when the ground wraps)
+	vec2 guv = vec2(x, z);
+	float clump = texture(noise, guv * 0.25).g * 0.6 + texture(noise, guv * 1.25).r * 0.4;
+	float near_k = 1.0 - smoothstep(0.08, 0.6, px);
+	col *= mix(1.0, 0.78 + 0.44 * clump, near_k * (style == 4 ? 0.3 : 1.0));
+	float bleach = smoothstep(0.55, 0.8, texture(noise, guv * 0.02).r);
+	col = mix(col, col * vec3(1.12, 1.05, 0.8), bleach * 0.5 * float(style == 0 || style == 2));
+	// a touch less saturated: the painted greens read as a lawn in full sun
+	float lum = dot(col, vec3(0.3, 0.59, 0.11));
+	col = mix(vec3(lum), col, 0.86);
 	ALBEDO = col * vcol.rgb;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;

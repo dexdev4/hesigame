@@ -66,8 +66,9 @@ func _meshes() -> void:
 				bad += 1
 		_check(cols.size() == verts.size() and bad == 0, "%s has a colour for every vertex, all of them real (%d bad)" % [key, bad])
 		_check(Flora.material(Flora.thin(key)) != null, "%s has a material" % key)
-	_check(Flora.material(true).cull_mode == BaseMaterial3D.CULL_DISABLED and Flora.material(false).cull_mode == BaseMaterial3D.CULL_BACK, "blades are drawn from both sides and solid plants are not")
-	_check(Flora.material(false).vertex_color_is_srgb, "the colours are read as sRGB (as linear they came out three times too bright)")
+	_check(Flora.material(true).shader.code.contains("cull_disabled") and not Flora.material(false).shader.code.contains("cull_disabled"), "blades are drawn from both sides and solid plants are not")
+	_check(Flora.material(false).shader.code.contains("COLOR.rgb = srgb_to_linear(COLOR.rgb)"), "the colours are read as sRGB (as linear they came out three times too bright)")
+	_check(Flora.material(false).shader.code.contains("bend_road("), "the plants follow the road's bends")
 
 
 func _land() -> void:

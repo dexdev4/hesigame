@@ -246,6 +246,8 @@ var _retired := {}   # vehicle id -> replay clock when the car left the road
 var _next_id := 1
 var _fps_t := 0.0
 var _env: Environment
+var _sky_mat: ShaderMaterial   # shaders/sky.gdshader
+var _glare_set := -1.0
 var _hour := 14.0        # time of day in the game world (0..24); 1 real minute = 2 hours
 var _hour_lock := -1.0   # --hour test aid: hold the clock here
 var _lights := 0.0       # how much the cars' lights are on (0 day .. 1 night)
@@ -281,6 +283,7 @@ var _wear_t := -100.0       # when the player's car last took a knock, and how m
 var _wear_sum := 0.0
 var _dmg_unsaved := false   # the player's car has taken knocks that the save file does not know about yet
 var _test_atlas := 0        # --shadow-atlas=N: the sun's shadow map size, whatever the graphics level (test aid)
+var _test_nohud := false
 var _test_noglow := false   # --noglow: no bloom, whatever the graphics level (test aid)
 var station := {}       # the next fuel stop: {z, name, color, prices: {regular, mid, premium}}
 var _trk_on := false      # the HUD's fuel stop tracker (made by _fuel_track): shown, metres to the start of the exit lane, metres to the pumps
@@ -395,6 +398,8 @@ func _ready() -> void:
 			_test_atlas = int(a.substr(15))
 		if a == "--noglow":
 			_test_noglow = true
+		if a == "--nohud":   # (test aid: screenshots of the picture alone)
+			_test_nohud = true
 		if a.begins_with("--pit-test="):  # SPEED:REL:X: put the car there at the first fuel stop and hold its speed (test aid)
 			_pit_test = Array(a.substr(11).split(":"))
 		if a.begins_with("--route="):  # drive this highway (test aid; opens it if needed)
@@ -651,20 +656,14 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	_sky = sky
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color("#2b5c96")
-	sm.sky_horizon_color = Color("#d9d2c2")
-	sm.sky_curve = 0.11
-	sm.sky_energy_multiplier = 1.05
-	sm.ground_horizon_color = Color("#c4b69c")
-	sm.ground_bottom_color = Color("#3b4a2b")
-	sm.ground_curve = 0.06
-	sm.sun_angle_max = 26.0
-	sm.sun_curve = 0.12
-	sm.sky_cover = _star_texture()
-	sm.sky_cover_modulate = Color(1, 1, 1, 0)
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/sky.gdshader")
+	sm.set_shader_parameter("noise", load("res://assets/textures/sky/cloud_noise.png"))
+	sm.set_shader_parameter("stars", _star_texture())
+	_sky_mat = sm
 	sky.sky_material = sm
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL   # (the reflections of a changed sky are worked out over a few frames, not all in one)
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.9
@@ -674,24 +673,22 @@ func _build_environment() -> void:
 	env.tonemap_exposure = 1.05
 	env.tonemap_white = 6.0
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.08
-	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.12
+	env.adjustment_saturation = 1.02
 	env.fog_enabled = true
 	env.fog_light_color = Color("#cdc6b6")
 	env.fog_light_energy = 1.0
 	env.fog_sun_scatter = 0.3
-	# Depth fog reaches 100% at 340 m on every renderer. Beyond ~300 m a car
-	# is only a few pixels wide and flickers as it shrinks into the vanishing
-	# point (most visible from the high chase camera), so the haze fades
-	# traffic out smoothly before that. Cars are drawn only within 360 m and
-	# added beyond it, so none can be seen appearing, however fast you drive.
+	# Depth fog: a light haze that thickens with distance and reaches 100% at 680 m, before the scenery's far edge
+	# (VIEW_AHEAD, 700 m: nothing can be seen appearing there). Cars are drawn within 360 m and fade out of view over the
+	# last 70 m of that (_far_shrink), so none pops in, however fast you drive.
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_density = 1.0
-	env.fog_depth_begin = 30.0
-	env.fog_depth_end = 340.0
-	env.fog_depth_curve = 1.35
-	env.fog_aerial_perspective = 0.55
-	env.fog_sky_affect = 0.25
+	env.fog_depth_begin = 40.0
+	env.fog_depth_end = 680.0
+	env.fog_depth_curve = 1.7    # (clear near the road, thickening faster towards the end)
+	env.fog_aerial_perspective = 0.75   # (the haze takes the sky's colour behind it: bluer away from the sun, warmer towards it)
+	env.fog_sky_affect = 0.0     # (the sky does its own haze at the horizon)
 	env.glow_enabled = true
 	env.glow_intensity = 0.45
 	env.glow_strength = 0.9
@@ -3121,6 +3118,7 @@ func _set_route(i: int) -> void:
 	_day.top = land.sky
 	_day.hor = land.hor
 	_biome_fog = land.get("fog", Color("#cdc6b6"))
+	_cloud_cover = land.get("clouds", 0.45)
 	scenery.set_biome(land)
 	_time_applied = -1.0  # (the sky and the haze are worked out afresh)
 
@@ -3991,11 +3989,12 @@ func _apply_time(hour: float, part := -1) -> void:
 		# the sun crosses from east to west by day; the moon hangs high at night
 		var t_sun := PerfProbe.t()
 		var day_t := clampf((hour - 6.0) / 14.0, 0.0, 1.0)
-		_sun.rotation_degrees = Vector3(-num.call("elev"), lerpf(-115.0, 75.0, day_t), 0.0)
+		_sun_yaw = lerpf(-115.0, 75.0, day_t)
+		_sun.rotation_degrees = Vector3(-num.call("elev"), _sun_yaw + _sun_turned, 0.0)
 		_sun.light_color = col.call("sun")
 		_sun.light_energy = num.call("e")
 		PerfProbe.note("time: sun", t_sun)
-	var sm := _sky.sky_material as ProceduralSkyMaterial
+	var sm := _sky_mat
 	var top: Color
 	var hor: Color
 	if part < 0 or part == 1 or part == 2:
@@ -4003,16 +4002,30 @@ func _apply_time(hour: float, part := -1) -> void:
 		hor = col.call("hor")
 	if part < 0 or part == 1:
 		var t_sky := PerfProbe.t()
-		if sm:
-			sm.sky_top_color = top
-			sm.sky_horizon_color = hor
-			sm.ground_horizon_color = col.call("ghor")
-			sm.sky_energy_multiplier = num.call("sky")
-		_env.ambient_light_energy = num.call("amb")
+		var lights: float = num.call("lights")
+		var sun_c: Color = col.call("sun")
+		var sun_e: float = num.call("e")
+		sm.set_shader_parameter("top_col", top)
+		sm.set_shader_parameter("hor_col", hor)
+		sm.set_shader_parameter("ground_col", col.call("ghor"))
+		sm.set_shader_parameter("energy", num.call("sky"))
+		sm.set_shader_parameter("glow_col", sun_c)
+		sm.set_shader_parameter("night", smoothstep(0.55, 1.0, lights))
+		sm.set_shader_parameter("cover", _cloud_cover)
+		sm.set_shader_parameter("wind", Vector2(hour * 0.21, hour * 0.07))
+		# the clouds: lit by the sun (white by day, gold and pink at its ends, the moon's grey-blue at night), shaded by the sky
+		var day_k := 1.0 - smoothstep(0.3, 1.0, lights)
+		var lit := Color(1.0, 0.98, 0.95).lerp(sun_c, 0.35) * clampf(sun_e / 1.3, 0.35, 1.1)
+		lit = lit.lerp(hor.lerp(Color(0.5, 0.55, 0.7), 0.3) * 1.4, 1.0 - day_k)
+		var shade := top.lerp(hor, 0.6).lerp(Color(0.66, 0.69, 0.76), 0.4 * day_k) * lerpf(0.75, 0.95, day_k)
+		sm.set_shader_parameter("cloud_lit", lit)
+		sm.set_shader_parameter("cloud_shade", shade)
+		var night_k: float = num.call("lights")
+		_env.ambient_light_energy = num.call("amb") * lerpf(0.8, 1.0, night_k)   # (by day the sky fills the shadows less, so they read)
 		_env.fog_light_color = (col.call("fog") as Color).lerp(_biome_fog, 0.55 * (1.0 - _lights))  # (by day the haze takes a tint of the country: warm dust, cool pine mist, bright sea air)
-		_env.tonemap_exposure = num.call("exp")
+		_env.tonemap_exposure = num.call("exp") * lerpf(0.94, 1.0, night_k)
 		_lights = num.call("lights")
-		_env.adjustment_saturation = lerpf(1.12, 0.9, _lights)
+		_env.adjustment_saturation = lerpf(1.02, 0.9, _lights)
 		_env.glow_intensity = lerpf(0.45, 1.0, _lights)  # lamps bloom more in the dark
 		PerfProbe.note("time: sky and environment", t_sky)
 	if part < 0 or part == 2:
@@ -4029,9 +4042,22 @@ func _apply_time(hour: float, part := -1) -> void:
 			scenery.set_sky_tint(col.call("far"), col.call("haze"))
 			scenery.set_night(smoothstep(0.3, 1.0, _lights))
 		PerfProbe.note("time: scenery tint and night", t_sc)
-		if sm and sm.sky_cover:
-			sm.sky_cover_modulate = Color(1, 1, 1, smoothstep(0.7, 1.0, _lights) * 0.9)  # stars
+		sm.set_shader_parameter("star_k", smoothstep(0.7, 1.0, _lights) * 0.9)
 		_time_applied = hour
+
+
+## The sun turns with the road (as the mountains and the clouds do): round a bend the light and the shadows swing
+## across the car. In whole degrees, so the sky's reflections are not worked out again every frame in a bend.
+var _sun_yaw := 0.0       # degrees: the sun's bearing for the hour (_apply_time)
+var _sun_turned := 0.0    # degrees: how far it has been turned by the road
+var _cloud_cover := 0.45  # the highway's country (_set_route)
+
+
+func _turn_sun() -> void:
+	var t := roundf(rad_to_deg(scenery.view_heading))
+	if t != _sun_turned:
+		_sun_turned = t
+		_sun.rotation_degrees.y = _sun_yaw + t
 
 
 ## How often a part of the sky and the light is set for the hour: a quarter of the work every 0.05 s, so each
@@ -4299,6 +4325,7 @@ func _process(delta: float) -> void:
 		perf.begin()
 	if showroom != "":
 		scenery.update_view(_sc_base, _sc_finish, 0.0)
+		_turn_sun()
 		var front := showroom == "front"
 		cam.fov = 55.0
 		var views := {"rear": [Vector3(-9.5, 2.4, 6.0), Vector3(-1.0, 0.6, -6.0)], "front": [Vector3(9.0, 2.2, -24.0), Vector3(-1.0, 0.6, -9.0)],
@@ -4543,6 +4570,8 @@ func _hitch_monitor() -> void:
 
 
 func _check_shots() -> void:
+	if _test_nohud and hud.visible:
+		hud.visible = false
 	for sf in _shot_frames:
 		if sf[0] == _frame:
 			get_viewport().get_texture().get_image().save_png(sf[1])
@@ -4669,31 +4698,58 @@ func _bend_apply() -> void:
 	var t0 := Time.get_ticks_usec()
 	scenery.flush_bend()
 	_bend_flush_us += Time.get_ticks_usec() - t0
-	if not scenery.road.on or scenery.bend_flat:
-		return   # (a straight stretch: nothing to move)
+	var bend: bool = scenery.road.on and not scenery.bend_flat   # (on a straight stretch nothing needs moving)
 	var tab := scenery.bend_tab
 	for n in scenery.rigid:
 		if is_instance_valid(n):
-			_bend_one(n, tab)
+			var kept := _far_shrink(n) if n is CarModel else false
+			if bend:
+				_bend_one(n, tab, kept)
 	for c in get_children():
-		if c is CarModel or c.has_meta("bend_rigid"):
+		if c is CarModel:
+			var kept := _far_shrink(c)
+			if bend:
+				_bend_one(c, tab, kept)
+		elif bend and c.has_meta("bend_rigid"):
 			_bend_one(c, tab)
 	_bend_us += Time.get_ticks_usec() - t0
+
+
+## Cars are drawn out to CarModel.DRAW_DISTANCE and added and taken away beyond it. So that one never pops into view
+## out of the light haze, over the last FAR_SHRINK metres a car is drawn smaller and smaller, down to nothing (it is a
+## few pixels wide there, so it reads as fading out of the haze). The renderer's own fading does not work on phones (the
+## Mobile renderer leaves it out), and this costs nothing on the graphics side. Undone with the bends (_bend_restore).
+const FAR_SHRINK := 70.0
+
+
+func _far_shrink(n: Node3D) -> bool:
+	if not n.is_visible_in_tree():
+		return false
+	var d := n.global_position.distance_to(cam.global_position)
+	var k := (CarModel.DRAW_DISTANCE - d) / FAR_SHRINK
+	if k >= 1.0:
+		return false
+	_bent.append([n, n.transform])
+	var s := smoothstep(0.0, 1.0, maxf(k, 0.0)) * 0.98 + 0.02
+	n.transform = Transform3D(n.transform.basis * Basis.from_scale(Vector3(s, s, s)), n.transform.origin)
+	return true
 
 
 var _bend_us := 0   # (test aid: time spent on the bends, printed with the autotest's log)
 var _bend_flush_us := 0
 
 
-func _bend_one(n: Node3D, tab: PackedFloat32Array) -> void:
+func _bend_one(n: Node3D, tab: PackedFloat32Array, kept := false) -> void:
 	if not n.is_visible_in_tree():
 		return
-	_bent.append([n, n.transform])
+	if not kept:   # (already kept by _far_shrink)
+		_bent.append([n, n.transform])
 	n.global_transform = RoadCurve.xform(tab, n.global_transform)
 
 
 func _sync_visuals(delta: float) -> void:
 	scenery.update_view(player.z, finish_z, delta)
+	_turn_sun()
 	_place_traps(player.z)
 	if show_hitboxes or _hitbox_mi != null or Save.setting("dev_hitbox"):
 		_draw_hitboxes()
@@ -4914,6 +4970,21 @@ func _post_speed() -> void:
 	if _blur != _blur_set:  # (once it has settled it is not sent to the shader again and again)
 		_blur_set = _blur
 		_post_mat.set_shader_parameter("speed", _blur)
+	# the sun's glare: where the sun is on the screen, and how strong (none at night, nor with the sun high or behind)
+	var sk := 0.0
+	var to_sun := _sun.global_transform.basis.z.normalized()
+	var far_pt := cam.global_position + to_sun * 1000.0
+	var suv := Vector2(0.5, -1.0)
+	if (state == S.PLAY or state == S.REPLAY) and not cam.is_position_behind(far_pt) and to_sun.y > -0.02:
+		var vs := get_viewport().get_visible_rect().size
+		suv = cam.unproject_position(far_pt) / vs
+		var edge := minf(minf(suv.x, 1.0 - suv.x), minf(suv.y, 1.0 - suv.y))
+		sk = smoothstep(-0.05, 0.08, edge) * (1.0 - smoothstep(0.3, 1.0, _lights)) * (1.0 - smoothstep(0.45, 0.8, to_sun.y))
+	if absf(sk - _glare_set) > 0.002 or sk > 0.0:
+		_glare_set = sk
+		_post_mat.set_shader_parameter("sun_k", sk)
+		_post_mat.set_shader_parameter("sun_uv", suv)
+		_post_mat.set_shader_parameter("sun_col", _sun.light_color)
 
 
 ## Look at the player's car from `ang` radians round from straight behind.
@@ -6053,6 +6124,7 @@ func _replay_show(t: float, dt: float) -> void:
 	player.v = p[Replay.P_V]
 	player.vx = p[Replay.P_VX]
 	scenery.update_view(pz, f.finish, dt)
+	_turn_sun()
 	_place_traps(pz)
 	var crashed := p[Replay.P_CRASH] > 0.5
 	skids.visible = crashed

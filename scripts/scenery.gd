@@ -36,7 +36,8 @@ var _slots: Array = []      # {period, offset, pool, setup}
 var _km_sign: Node3D
 var _km_label: Label3D
 var _gantry: Node3D
-var _clouds: Node3D
+var view_heading := 0.0   # how far the road has turned at the player's spot (rad, + right): the mountains, the sky and the sun turn by it
+var _heading_set := 1.0e9
 var _far_mats: Array[ShaderMaterial] = []
 var _pool_mat: StandardMaterial3D
 var _pools: MeshInstance3D
@@ -103,6 +104,7 @@ func _ready() -> void:
 		_road_mats.append(mat)
 	_grass_mat = ShaderMaterial.new()
 	_grass_mat.shader = load("res://shaders/grass.gdshader")
+	_grass_mat.set_shader_parameter("noise", load("res://assets/textures/sky/cloud_noise.png"))
 	_grass_mat.set_shader_parameter("edge_r", Data.RAIL + 0.5)
 	_grass_mat.set_shader_parameter("edge_l", OPP_X - Data.RAIL - 0.5)
 	var grass := MeshInstance3D.new()
@@ -128,7 +130,7 @@ func _ready() -> void:
 		for y in [0.55, 1.05]:
 			static_parts[M.wood].append([Vector3(x, y, mid_z), Vector3(0.05, 0.1, length)])
 	for dx in [-1.4, 0.0, 1.4]:
-		static_parts[M.wire].append([Vector3(Data.RAIL + 24.0 + dx, 11.15, mid_z), Vector3(0.03, 0.03, length)])
+		static_parts[M.wire].append([Vector3(Data.RAIL + 24.0 + dx, 11.15, mid_z), Vector3(0.06, 0.06, length)])   # (thicker than life: a 3 cm wire breaks up into dashes on screen)
 	add_child(_merged(static_parts))
 
 	_build_loops()
@@ -526,7 +528,7 @@ func warm_flora(kind: String) -> void:
 		smi.multimesh = smm
 		smi.material_override = blob_mat
 		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		smi.visibility_range_end = 300.0
+		smi.visibility_range_end = 420.0
 		holder.add_child(smi)
 	_flora[kind] = holder
 	PerfProbe.note("plants of the %s country" % kind, t0)
@@ -743,7 +745,7 @@ func _build_rocks() -> void:
 			mi.mesh = mesh
 			mi.material_override = _rock_mat
 			mi.position.z = -float(rep) * TREE_PERIOD
-			mi.visibility_range_end = 300.0
+			mi.visibility_range_end = 460.0
 			holder.add_child(mi)
 
 
@@ -796,6 +798,7 @@ const FAR := {
 	"coast": [[900.0, 112.0, 30.0, Color("#86a3b8"), Color("#c0d2de"), 0.6, 15, false, 0.0, 0.4], [600.0, 53.0, 12.0, Color("#5f8250"), Color("#93ab6a"), 0.42, 27, false, 0.0, 0.5]],
 	"snow": [[900.0, 135.0, 36.0, Color("#7d8fa6"), Color("#f1f5f9"), 0.5, 16, false, 0.6, 1.0], [600.0, 62.0, 14.0, Color("#98a6b4"), Color("#e4ebf2"), 0.42, 28, false, 0.45, 1.0]],
 }
+const FAR_SNOW := {"conifer": [0.3, 0.0], "snow": [0.62, 0.4], "temperate": [0.08, 0.0]}   # how far down the snow comes, on each layer
 var _far_layers: Array = []   # [MeshInstance3D, ...]
 var _far_kind := ""
 
@@ -844,11 +847,12 @@ func _set_far(kind: String) -> void:
 		var m := _far_mats[i]
 		m.set_shader_parameter("base_col", L[3])
 		m.set_shader_parameter("top_col", L[4])
-		m.set_shader_parameter("haze", L[5])
+		m.set_shader_parameter("haze", float(L[5]) * 0.72)
+		m.set_shader_parameter("snow", float(FAR_SNOW.get(kind, [0.0, 0.0])[i]))
 		m.set_shader_parameter("max_h", float(L[1]) * float(L[9]) + float(L[2]) * float(L[9]))
 
 
-## Mountains and clouds on the horizon. They stay at a fixed distance.
+## Mountains on the horizon. They stay at a fixed distance. (The clouds are the sky's: shaders/sky.gdshader.)
 func _build_far() -> void:
 	var far := Node3D.new()
 	far.set_meta("no_bend", true)   # (it stays at the horizon, and turns as the road does: update_view)
@@ -859,48 +863,13 @@ func _build_far() -> void:
 		var mi := MeshInstance3D.new()
 		var m := ShaderMaterial.new()
 		m.shader = shader
+		m.set_shader_parameter("noise", load("res://assets/textures/sky/cloud_noise.png"))
 		mi.material_override = m
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		far.add_child(mi)
 		_far_layers.append(mi)
 		_far_mats.append(m)
 	_set_far("temperate")
-
-	# clouds: soft radial puffs, a few quads each
-	_clouds = Node3D.new()
-	far.add_child(_clouds)
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, 1))
-	g.set_color(1, Color(1, 1, 1, 0))
-	g.add_point(0.4, Color(1, 1, 1, 0.75))
-	var tex := GradientTexture2D.new()
-	tex.gradient = g
-	tex.fill = GradientTexture2D.FILL_RADIAL
-	tex.fill_from = Vector2(0.5, 0.5)
-	tex.fill_to = Vector2(0.5, 0.0)
-	var cm := ShaderMaterial.new()
-	cm.shader = shader
-	cm.set_shader_parameter("cloud", true)
-	cm.set_shader_parameter("puff", tex)
-	_far_mats.append(cm)
-	var q := QuadMesh.new()
-	q.size = Vector2(1, 1)
-	var rng2 := RandomNumberGenerator.new()
-	rng2.seed = 99
-	for i in 34:
-		var a := deg_to_rad(rng2.randf_range(-180.0, 180.0))
-		var r := rng2.randf_range(430.0, 820.0)
-		var base := Vector3(sin(a) * r, rng2.randf_range(105.0, 200.0), -cos(a) * r)
-		var w := rng2.randf_range(105.0, 200.0)
-		for k in 4:
-			var puff := MeshInstance3D.new()
-			puff.mesh = q
-			puff.material_override = cm
-			puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			puff.position = base + Vector3(rng2.randf_range(-0.35, 0.35) * w, rng2.randf_range(-0.05, 0.12) * w, 0).rotated(Vector3.UP, -a)
-			puff.scale = Vector3(w * rng2.randf_range(0.45, 0.8), w * rng2.randf_range(0.22, 0.36), 1)
-			puff.rotation.y = -a
-			_clouds.add_child(puff)
 
 
 const KM_EM := 0.46      # letter size of the kilometre marker
@@ -1179,6 +1148,7 @@ var _in_replay := false
 func set_detail(on: bool) -> void:
 	for m in _road_mats:
 		m.set_shader_parameter("detail", 1.0 if on else 0.0)
+	Flora.set_detail(on)
 
 
 func begin_replay() -> void:
@@ -1252,7 +1222,11 @@ func update_view(base_z: float, finish_z: float, dt := 0.016) -> void:
 		RoadBend.upload(bend_tab)   # (a straight stretch's table is the same every frame)
 	_was_flat = flat
 	bend_flat = flat
-	_far.rotation.y = road.heading(base_z)   # (the mountains stay put while the road turns: they swing round the other way)
+	view_heading = road.heading(base_z)
+	_far.rotation.y = view_heading   # (the mountains stay put while the road turns: they swing round the other way)
+	if absf(view_heading - _heading_set) > 0.0002:
+		_heading_set = view_heading
+		RenderingServer.global_shader_parameter_set("road_heading", view_heading)   # (the sky's clouds and stars turn with them)
 	var scroll := fmod(base_z, SCROLL_PERIOD)
 	for m in _road_mats:
 		m.set_shader_parameter("scroll", scroll)
@@ -1264,7 +1238,6 @@ func update_view(base_z: float, finish_z: float, dt := 0.016) -> void:
 	_update_slots(base_z)
 	_update_stations(base_z)
 	_update_oncoming(base_z, dt)
-	_clouds.position.x = fmod(_t * 1.5, 200.0) - 100.0
 	var next_km := ceilf((base_z - 20.0) / 1000.0) * 1000.0
 	if next_km < 1000.0:
 		next_km = 1000.0

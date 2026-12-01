@@ -8,7 +8,7 @@ uniform float scroll = 0.0;        // player distance modulo PERIOD
 uniform float center_x = 0.0;      // carriageway centre line (world x)
 uniform float road_half = 7.2;
 uniform float median_side = -1.0;  // which side of this carriageway the median is on (-1: left of its centre, +1: right): its edge line is yellow
-uniform vec3 asphalt : source_color = vec3(0.17, 0.18, 0.2);
+uniform vec3 asphalt : source_color = vec3(0.15, 0.155, 0.165);
 uniform vec3 shoulder : source_color = vec3(0.3, 0.3, 0.31);
 uniform vec3 paint : source_color = vec3(0.91, 0.89, 0.83);
 uniform vec3 paint_yellow : source_color = vec3(0.95, 0.74, 0.14);
@@ -57,19 +57,28 @@ void fragment() {
 	float n_fine = pnoise(vec2(x * 3.0, z * 3.0), PERIOD * 3.0);
 	float n_mid = pnoise(vec2(x * 0.6, z * 0.25), PERIOD * 0.25);
 
-	vec3 col = asphalt * (0.88 + 0.14 * n_big + 0.07 * n_fine);
+	float px = max(fwidth(z), aa);                               // metres a pixel covers along the road
+	float fine = 1.0 - smoothstep(0.012, 0.05, px);               // grain only where it is bigger than a pixel
+	vec3 col = asphalt * (0.86 + 0.18 * n_big + 0.06 * n_fine);
+	// the aggregate: light stones and dark binder in the surface, up close
+	float stone = hash(floor(vec2(x, z) * 34.0));
+	col *= 1.0 + ((step(0.88, stone) * 0.3) - (step(stone, 0.12) * 0.15)) * fine * on_road;
+	// resurfaced stretches: whole lanes a shade darker, with a seam where they begin
+	float lane_i = floor((x + road_half) / 3.6);
+	float resurf = step(0.62, pnoise(vec2(lane_i * 3.7, z * 0.006), PERIOD * 0.006)) * on_road;
+	col *= 1.0 - 0.13 * resurf;
 	// repaired patches
-	col *= 1.0 - 0.07 * smoothstep(0.62, 0.66, n_mid) * on_road;
-	// tyre wear: darker, smoother bands where the wheels run
+	col *= 1.0 - 0.08 * smoothstep(0.62, 0.66, n_mid) * on_road;
+	// tyre wear: the wheel paths darker and polished
 	float lane_x = mod(x + road_half, 3.6) - 1.8;
-	float track = exp(-pow((abs(lane_x) - 0.78) / 0.3, 2.0)) * on_road;
-	col *= 1.0 - 0.14 * track;
+	float track = exp(-pow((abs(lane_x) - 0.8) / 0.32, 2.0)) * on_road;
+	col *= 1.0 - 0.2 * track;
 	// oil drip line down the middle of each lane
-	col *= 1.0 - 0.07 * exp(-pow(lane_x / 0.22, 2.0)) * on_road;
-	// crack sealant
+	col *= 1.0 - 0.1 * exp(-pow(lane_x / 0.24, 2.0)) * on_road;
+	// crack sealant: thin, broken, and fading out where the cracks are smaller than a pixel
 	float crack = pnoise(vec2(x * 0.9, z * 0.11), PERIOD * 0.11);
-	float tar = 1.0 - smoothstep(0.0, 0.008, abs(crack - 0.5));
-	col = mix(col, vec3(0.08), tar * 0.3 * on_road);
+	float tar = (1.0 - smoothstep(0.0, 0.006, abs(crack - 0.5))) * step(0.45, pnoise(vec2(x * 0.5, z * 0.5) + 7.0, PERIOD * 0.5));
+	col = mix(col, vec3(0.05), tar * 0.35 * on_road * (1.0 - smoothstep(0.03, 0.1, px)));
 
 	if (ax > road_half) {
 		col = shoulder * (0.9 + 0.1 * n_fine + 0.06 * n_big);
@@ -115,6 +124,6 @@ void fragment() {
 	}
 	ALBEDO = col;
 	EMISSION = vec3(1.0, 0.75, 0.3) * marker * stud_glow;
-	ROUGHNESS = 0.9 - 0.25 * track - 0.3 * max(edge, lanes);
-	SPECULAR = 0.35;
+	ROUGHNESS = 0.96 - 0.22 * track - 0.3 * max(edge, lanes);
+	SPECULAR = 0.3;
 }

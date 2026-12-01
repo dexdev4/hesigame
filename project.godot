@@ -23,6 +23,11 @@ road_bend={
 "value": "res://shaders/road_bend_default.png"
 }
 
+road_heading={
+"type": "float",
+"value": 0.0
+}
+
 env_studio={
 "type": "float",
 "value": 0.0

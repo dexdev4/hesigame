@@ -10,8 +10,8 @@ extends RefCounted
 ## planted. Scenery cuts the lists into chunks along the road and draws them as multimeshes (a draw call a chunk and a plant
 ## kind, however many plants). tools/flora_gallery.tscn shows every plant; tools/flora_test.tscn counts them.
 ##
-## The colours are written as sRGB, as everywhere else, and the material says so (vertex_color_is_srgb): read as linear they
-## came out three times too bright, which is why the old trees were pale mint.
+## The colours are written as sRGB, as everywhere else, and the shader turns them into linear light (read as linear they
+## came out three times too bright, which is why the old trees were pale mint).
 
 const KINDS := ["temperate", "autumn", "conifer", "desert", "coast", "snow"]
 
@@ -20,20 +20,20 @@ const KINDS := ["temperate", "autumn", "conifer", "desert", "coast", "snow"]
 const RELIEF := {"temperate": 1.0, "autumn": 1.15, "conifer": 1.6, "desert": 1.3, "coast": 0.8, "snow": 1.0}
 
 ## What each plant needs from the scene that draws it: thin (blades and fronds, drawn from both sides), whether it casts a
-## shadow, and how far away it is drawn (m: beyond that the depth fog has long since hidden it).
+## shadow, and how far away it is drawn (m: the haze is thick there, and a small plant is a pixel or two).
 const PROPS := {
-	"oak0": {"shadow": true, "range": 420.0}, "oak1": {"shadow": true, "range": 420.0}, "poplar": {"shadow": true, "range": 420.0},
-	"oakA0": {"shadow": true, "range": 420.0}, "oakA1": {"shadow": true, "range": 420.0}, "oakA2": {"shadow": true, "range": 420.0}, "poplarA": {"shadow": true, "range": 420.0},
-	"bushA": {"shadow": false, "range": 300.0}, "far_blobA": {"shadow": false, "range": 0.0},
-	"spruce0": {"shadow": true, "range": 420.0}, "spruce1": {"shadow": true, "range": 420.0},
-	"snowspruce0": {"shadow": true, "range": 420.0}, "snowspruce1": {"shadow": true, "range": 420.0},
-	"bare0": {"shadow": true, "range": 380.0, "thin": true}, "bare1": {"shadow": true, "range": 380.0, "thin": true},
-	"palm0": {"shadow": false, "range": 380.0, "thin": true}, "palm1": {"shadow": false, "range": 380.0, "thin": true},
-	"saguaro0": {"shadow": true, "range": 360.0}, "saguaro1": {"shadow": true, "range": 360.0},
-	"barrel": {"shadow": false, "range": 200.0}, "pear": {"shadow": false, "range": 220.0}, "agave": {"shadow": false, "range": 200.0, "thin": true},
-	"scrub": {"shadow": false, "range": 260.0}, "bush0": {"shadow": false, "range": 300.0}, "bush1": {"shadow": false, "range": 300.0},
-	"fern": {"shadow": false, "range": 180.0, "thin": true}, "tuft": {"shadow": false, "range": 170.0, "thin": true},
-	"tall": {"shadow": false, "range": 190.0, "thin": true},
+	"oak0": {"shadow": true, "range": 640.0}, "oak1": {"shadow": true, "range": 640.0}, "poplar": {"shadow": true, "range": 640.0},
+	"oakA0": {"shadow": true, "range": 640.0}, "oakA1": {"shadow": true, "range": 640.0}, "oakA2": {"shadow": true, "range": 640.0}, "poplarA": {"shadow": true, "range": 640.0},
+	"bushA": {"shadow": false, "range": 420.0}, "far_blobA": {"shadow": false, "range": 0.0},
+	"spruce0": {"shadow": true, "range": 640.0}, "spruce1": {"shadow": true, "range": 640.0},
+	"snowspruce0": {"shadow": true, "range": 640.0}, "snowspruce1": {"shadow": true, "range": 640.0},
+	"bare0": {"shadow": true, "range": 600.0, "thin": true}, "bare1": {"shadow": true, "range": 600.0, "thin": true},
+	"palm0": {"shadow": false, "range": 600.0, "thin": true}, "palm1": {"shadow": false, "range": 600.0, "thin": true},
+	"saguaro0": {"shadow": true, "range": 600.0}, "saguaro1": {"shadow": true, "range": 600.0},
+	"barrel": {"shadow": false, "range": 280.0}, "pear": {"shadow": false, "range": 300.0}, "agave": {"shadow": false, "range": 280.0, "thin": true},
+	"scrub": {"shadow": false, "range": 380.0}, "bush0": {"shadow": false, "range": 420.0}, "bush1": {"shadow": false, "range": 420.0},
+	"fern": {"shadow": false, "range": 240.0, "thin": true}, "tuft": {"shadow": false, "range": 230.0, "thin": true},
+	"tall": {"shadow": false, "range": 250.0, "thin": true},
 	"far_blob": {"shadow": false, "range": 0.0}, "far_cone": {"shadow": false, "range": 0.0},
 }
 
@@ -41,19 +41,27 @@ static var _cache := {}
 static var _mats := {}
 
 
-## The material every plant is drawn with: its colours are in the vertices. Blades and fronds are single sheets, so those are
-## drawn from both sides; solid shapes keep their back faces culled.
-static func material(thin: bool) -> StandardMaterial3D:
+## The material every plant is drawn with (shaders/foliage.gdshader): its colours are in the vertices, read as sRGB.
+## Blades and fronds are single sheets, so those are drawn from both sides; solid shapes keep their back faces culled.
+static func material(thin: bool) -> ShaderMaterial:
 	var k := 1 if thin else 0
 	if not _mats.has(k):
-		var m := StandardMaterial3D.new()
-		m.vertex_color_use_as_albedo = true
-		m.vertex_color_is_srgb = true
-		m.roughness = 1.0
-		m.metallic_specular = 0.25
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED if thin else BaseMaterial3D.CULL_BACK
+		var sh: Shader = load("res://shaders/foliage.gdshader")
+		if thin:
+			var two := Shader.new()
+			two.code = sh.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
+			sh = two
+		var m := ShaderMaterial.new()
+		m.shader = sh
+		m.set_shader_parameter("noise", load("res://assets/textures/sky/cloud_noise.png"))
 		_mats[k] = m
 	return _mats[k]
+
+
+## The leaf clumps in the crowns are drawn on the High graphics setting only.
+static func set_detail(high: bool) -> void:
+	for k in [0, 1]:
+		material(k == 1).set_shader_parameter("leaf", 1.0 if high else 0.0)
 
 
 ## The mesh of a plant, by key (see PROPS), made the first time it is asked for.

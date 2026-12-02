@@ -18,6 +18,9 @@ void fragment() {
 	float r = length(d * vec2(1.0, 0.8));
 	vec3 col = texture(screen_tex, uv).rgb;
 	float amt = speed * speed * smoothstep(0.18, 0.66, r) * 0.042;
+	// the sky is at infinity: driving does not move it, so the upper part of the screen (mostly sky) does not blur
+	// (it smeared the clouds into streaks)
+	amt *= smoothstep(0.2, 0.5, uv.y);
 	if (amt > 0.0006) {
 		// the speed blur: eight taps along the line to the focus, each pixel starting at its own offset
 		float j = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));

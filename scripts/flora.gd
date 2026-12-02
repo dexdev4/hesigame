@@ -106,6 +106,8 @@ static func _quad(st: SurfaceTool, p: Array, n: Array, c: Array) -> void:
 
 ## A lumpy ellipsoid: lighter on top, darker underneath, its surface pushed in and out a little. A leafy crown, a bush, a rock.
 static func _blob(st: SurfaceTool, ctr: Vector3, r: Vector3, sd: float, rings: int, segs: int, top: Color, bot: Color, jit := 0.16, soft := 0.55) -> void:
+	if _rec_on:
+		_rec.append([ctr, r, top, bot, sd])
 	var pos: Array = []
 	var nor: Array = []
 	var col: Array = []
@@ -159,6 +161,8 @@ static func _prism(st: SurfaceTool, a: Vector3, b: Vector3, ra: float, rb: float
 
 ## A tier of a spruce: a ragged cone seen from outside, dark at the hem and `top` on its upper side (white for snow).
 static func _tier(st: SurfaceTool, y0: float, y1: float, r0: float, r1: float, sd: float, segs: int, hem: Color, mid: Color, top: Color) -> void:
+	if _rec_on:
+		_rec_tiers.append([y0, y1, r0, r1, sd, segs, hem, mid, top])
 	var rows := [[y0, r0, hem], [lerpf(y0, y1, 0.35), lerpf(r0, r1, 0.35), mid], [y1, r1, top]]
 	var ring: Array = []
 	for row in rows:
@@ -427,6 +431,175 @@ static func _far_cone(st: SurfaceTool) -> void:
 	_prism(st, Vector3.ZERO, Vector3(0, 1.6, 0), 0.3, 0.2, 5, BARK_DARK, BARK)
 	_tier(st, 1.2, 7.0, 2.7, 0.5, 71.0, 7, Color("#1d3624"), Color("#26452b"), Color("#315a36"))
 	_tier(st, 5.0, 11.0, 1.8, 0.0, 73.0, 7, Color("#1f3a26"), Color("#28492d"), Color("#335c38"))
+
+
+# ---------------------------------------------------------------- leaf cards
+
+## The plants whose crowns are covered in leaves (`cards`), and which kind: "leaf" (a broadleaf's crown: sprigs of leaves
+## all over it) or "needle" (a spruce: fronds of needles drooping from the hem of every tier).
+const CARDS := {"oak0": "leaf", "oak1": "leaf", "oakA0": "leaf", "oakA1": "leaf", "oakA2": "leaf", "poplar": "leaf",
+	"poplarA": "leaf", "bush0": "leaf", "bush1": "leaf", "bushA": "leaf",
+	"spruce0": "needle", "spruce1": "needle", "snowspruce0": "needle", "snowspruce1": "needle"}
+const CARD_FADE := Vector2(120.0, 165.0)   # m: the leaves shrink away into the crown between these distances (and are not drawn past them)
+
+static var _rec_on := false
+static var _rec: Array = []         # the crowns (_blob) of the plant being made, while _rec_on
+static var _rec_tiers: Array = []   # ...and its tiers (_tier)
+static var _cards := {}
+static var _card_mat: ShaderMaterial
+
+
+## The leaves of a plant's crown (null for a plant that has none): sprigs of small leaf-shaped polygons laid over the
+## plant's own crown, so that its outline is ragged with leaves instead of a smooth lump. They are real geometry, not
+## cut-out textures (a cut-out costs a phone's graphics chip more than the triangles do, and it is what crashed the
+## software Vulkan driver this was tested on). Each leaf is lit as the crown under it is (its normals point out from the
+## middle of the crown, as the crown's do, so leaves and crown shade as one), takes the crown's colours with a shade of its
+## own, and keeps its sprig's centre in CUSTOM0, so that the shader can shrink the sprigs away into the crown with
+## distance (CARD_FADE).
+static func cards(key: String) -> ArrayMesh:
+	if not CARDS.has(key):
+		return null
+	if _cards.has(key):
+		return _cards[key]
+	_rec = []
+	_rec_tiers = []
+	_rec_on = true
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_make(key, st)   # (made again only to note its crowns and tiers)
+	_rec_on = false
+	var cs := SurfaceTool.new()
+	cs.begin(Mesh.PRIMITIVE_TRIANGLES)
+	cs.set_custom_format(0, SurfaceTool.CUSTOM_RGB_FLOAT)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(key)
+	if CARDS[key] == "leaf":
+		# the leaves are lit and coloured from the crown as a whole (its lumps together), so neighbouring sprigs on
+		# different lumps shade alike
+		var cc := Vector3.ZERO
+		var vol := 0.0
+		for c: Array in _rec:
+			var r: Vector3 = c[1]
+			cc += (c[0] as Vector3) * r.x * r.y * r.z
+			vol += r.x * r.y * r.z
+		cc /= maxf(vol, 0.001)
+		var cr := Vector3(0.1, 0.1, 0.1)
+		for c: Array in _rec:
+			var ext: Vector3 = ((c[0] as Vector3) - cc).abs() + (c[1] as Vector3)
+			cr = cr.max(ext)
+		for c: Array in _rec:
+			_leaf_sprigs(cs, rng, c[0], c[1], c[2], c[3], cc, cr)
+	else:
+		for t: Array in _rec_tiers:
+			_needle_fronds(cs, rng, t)
+	var m := cs.commit()
+	_cards[key] = m
+	return m
+
+
+## The material the leaves are drawn with (shaders/foliage_card.gdshader).
+static func card_material() -> ShaderMaterial:
+	if _card_mat == null:
+		_card_mat = ShaderMaterial.new()
+		_card_mat.shader = load("res://shaders/foliage_card.gdshader")
+		_card_mat.set_shader_parameter("fade", CARD_FADE)
+	return _card_mat
+
+
+## One leaf: a pointed oval of four triangles (base, two sides, tip, and the tip bent a little out of the sprig's plane),
+## centre lc, pointing along dir, in the plane of dir and side; its normals and colour from the crown (ctr, radii r).
+static func _leaf(cs: SurfaceTool, sprig: Vector3, lc: Vector3, dir: Vector3, side: Vector3, out: Vector3, length: float, width: float, ctr: Vector3, r: Vector3, top: Color, bot: Color, shade: float) -> void:
+	var base := lc - dir * length * 0.5
+	var tip := lc + dir * length * 0.5 + out * length * 0.18
+	var mid := lc - dir * length * 0.08 + out * length * 0.06
+	var s1 := mid + side * width * 0.5
+	var s2 := mid - side * width * 0.5
+	var pts := [base, s1, tip, s2, mid]
+	var nrm: Array = []
+	var col: Array = []
+	for q: Vector3 in pts:
+		var dq := (q - ctr) / r
+		nrm.append((dq.normalized() + Vector3.UP * 0.55).normalized())
+		col.append(_shade(bot.lerp(top, smoothstep(-0.6, 0.85, dq.y)), shade))
+	col[4] = _shade(col[4], 0.86)   # (a darker midrib)
+	for tri: Array in [[0, 1, 4], [4, 1, 2], [0, 4, 3], [4, 2, 3]]:
+		# (wound to face out of the crown, the way its normals point, as _tri does: Godot's front faces are clockwise)
+		var gn: Vector3 = ((pts[tri[1]] as Vector3) - (pts[tri[0]] as Vector3)).cross((pts[tri[2]] as Vector3) - (pts[tri[0]] as Vector3))
+		var nn: Vector3 = (nrm[tri[0]] as Vector3) + (nrm[tri[1]] as Vector3) + (nrm[tri[2]] as Vector3)
+		if gn.dot(nn) > 0.0:
+			tri = [tri[0], tri[2], tri[1]]
+		for i: int in tri:
+			cs.set_custom(0, Color(sprig.x, sprig.y, sprig.z))
+			cs.set_normal(nrm[i])
+			cs.set_color(col[i])
+			cs.add_vertex(pts[i])
+
+
+## Sprigs of leaves over one lump of a crown (ctr, radii r): a sprig every so often over its surface, a little in and out
+## of it and each at its own angle, of five to seven leaves fanned out round its middle, so the crown's outline breaks up
+## into leaves.
+static func _leaf_sprigs(cs: SurfaceTool, rng: RandomNumberGenerator, ctr: Vector3, r: Vector3, top: Color, bot: Color, crown_c: Vector3, crown_r: Vector3) -> void:
+	var n := clampi(int(r.x * r.y * r.z * 1.3), 5, 30)
+	var size := clampf(minf(r.x, minf(r.y, r.z)) * 1.0, 0.6, 2.0)
+	var golden := PI * (3.0 - sqrt(5.0))
+	for i in n:
+		var yv := 1.0 - (float(i) + 0.5) / float(n) * 1.85   # (from the top to near the bottom: the underside is hidden)
+		var rad := sqrt(maxf(0.0, 1.0 - yv * yv))
+		var ph := float(i) * golden + rng.randf() * 0.5
+		var d := Vector3(cos(ph) * rad, yv, sin(ph) * rad)
+		var c := ctr + d * r * rng.randf_range(0.98, 1.14)
+		var s := size * rng.randf_range(0.8, 1.2) * 0.5
+		var t1 := d.cross(Vector3(rng.randf() - 0.5, rng.randf() - 0.5, rng.randf() - 0.5)).normalized()
+		if t1.length() < 0.5:
+			t1 = Vector3.RIGHT
+		var t2 := (d.cross(t1) + d * rng.randf_range(-0.7, 0.7)).normalized()
+		var pn := t1.cross(t2).normalized()
+		if pn.dot(d) < 0.0:
+			pn = -pn
+		var leaves := rng.randi_range(5, 7)
+		var a0 := rng.randf() * TAU
+		for k in leaves:
+			var a := a0 + TAU * float(k) / float(leaves) + rng.randf_range(-0.3, 0.3)
+			var dir := (t1 * cos(a) + t2 * sin(a)).normalized()
+			var sd := pn.cross(dir).normalized()
+			var length := s * rng.randf_range(0.75, 1.0)
+			var lc := c + dir * length * rng.randf_range(0.35, 0.55)
+			_leaf(cs, c, lc, dir, sd, pn, length, length * rng.randf_range(0.45, 0.6), crown_c, crown_r, top, bot, rng.randf_range(0.82, 1.14))
+
+
+## Fronds of needles drooping from the hem of a spruce's tier: long narrow fronds hanging out and down from inside the
+## cone all round it, each two crossed blades (one flat, one on edge), so the tier's edge is a fringe and not a clean ring.
+static func _needle_fronds(cs: SurfaceTool, rng: RandomNumberGenerator, t: Array) -> void:
+	var y0: float = t[0]
+	var y1: float = t[1]
+	var r0: float = t[2]
+	var r1: float = t[3]
+	var segs: int = t[5]
+	var hem: Color = t[6]
+	var mid: Color = t[7]
+	var top: Color = t[8]
+	if r0 < 0.6:
+		return
+	var n := int(segs * 2.5)
+	var ctr := Vector3(0.0, (y0 + y1) * 0.5, 0.0)
+	var rr := Vector3(r0, (y1 - y0) * 0.6, r0)
+	for j in n:
+		var ph := TAU * (float(j) + rng.randf_range(0.0, 0.9)) / float(n)
+		var radial := Vector3(cos(ph), 0.0, sin(ph))
+		var tang := Vector3(-sin(ph), 0.0, cos(ph))
+		var ya := lerpf(y0, y1, rng.randf_range(0.15, 0.4))
+		var ra := lerpf(r0, r1, 0.3) * 0.5
+		var out := (radial + Vector3.DOWN * rng.randf_range(0.3, 0.6)).normalized()
+		var length := (r0 - ra) * rng.randf_range(1.35, 1.7) + 0.5
+		var lc := Vector3(0.0, ya, 0.0) + radial * ra + out * length * 0.5
+		var width := rng.randf_range(0.4, 0.55)
+		var shade := rng.randf_range(0.85, 1.12)
+		var up := out.cross(tang).normalized()
+		# (lighter on top: under snow, the tops of the fronds are white)
+		var lit := mid.lerp(top, 0.45)
+		var under := hem.lerp(lit, 0.35)
+		_leaf(cs, lc, lc, out, tang, up, length, width, ctr, rr, lit, under, shade)
+		_leaf(cs, lc, lc, out, up, tang, length * 0.9, width * 0.7, ctr, rr, lit, under, shade * 0.92)
 
 
 # ---------------------------------------------------------------- where they stand

@@ -15,7 +15,10 @@ func _ready() -> void:
 	var keys: Array = Flora.PROPS.keys()
 	var cols := 8
 	var cam_arg := ""
+	var no_cards := false
 	for a in args:
+		if a == "--no-cards":   # (the plants as they are past the cards' range)
+			no_cards = true
 		if a.begins_with("--shot="):
 			_shot = a.substr(7)
 		if a.begins_with("--keys="):
@@ -77,11 +80,19 @@ func _ready() -> void:
 		if key.begins_with("tuft") or key == "tall" or key == "fern" or key == "agave":
 			mi.scale = Vector3(2.5, 2.5, 2.5)  # (small plants: bigger, to see them)
 		add_child(mi)
+		var cards: ArrayMesh = Flora.cards(key)
+		if cards and not no_cards:
+			var ci := MeshInstance3D.new()
+			ci.mesh = cards
+			ci.material_override = Flora.card_material()
+			ci.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # (as the game draws them)
+			mi.add_child(ci)
 		var tris := 0
 		var m: ArrayMesh = Flora.mesh(key)
 		for s in m.get_surface_count():
 			tris += int(m.surface_get_array_len(s) / 3)
-		print("%-12s %5d triangles" % [key, tris])
+		var ctris := (cards.surface_get_array_len(0) / 3) if cards else 0
+		print("%-12s %5d triangles, %d in leaf cards" % [key, tris, ctris])
 	var cam := Camera3D.new()
 	add_child(cam)
 	var w := float(cols) * SPACING

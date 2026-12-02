@@ -422,6 +422,8 @@ func _build_loops() -> void:
 
 # ---------------------------------------------------------------- plants, hills and rocks
 
+var _leaf_mmis: Array = []   # the trees' leaves (Flora.cards), shown on High graphics only (set_detail)
+var _leaves_on := true
 var _flora := {}          # kind of country (Flora.KINDS) -> the loop holding its plants, built the first time it is wanted
 var _hills: Array = []    # the hills of each side: [right, left]
 var _swells: Array = []   # the rolling ground of each side
@@ -508,6 +510,25 @@ func warm_flora(kind: String) -> void:
 			if float(b.range) > 0.0:
 				mmi.visibility_range_end = float(b.range)
 			holder.add_child(mmi)
+			# its leaf cards (Flora.cards): the same plants, drawn near enough to see them, with no shadow of their own
+			var cm: ArrayMesh = Flora.cards(String(b.key))
+			if cm:
+				var mc := MultiMesh.new()
+				mc.transform_format = MultiMesh.TRANSFORM_3D
+				mc.use_colors = true
+				mc.mesh = cm
+				mc.instance_count = piece.size()
+				for i in piece.size():
+					mc.set_instance_transform(i, piece[i][0])
+					mc.set_instance_color(i, piece[i][1])
+				var cmi := MultiMeshInstance3D.new()
+				cmi.multimesh = mc
+				cmi.material_override = Flora.card_material()
+				cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				cmi.visibility_range_end = Flora.CARD_FADE.y + CHUNK * 0.5   # (a piece is judged by its middle)
+				cmi.visible = _leaves_on
+				_leaf_mmis.append(cmi)
+				holder.add_child(cmi)
 	# soft contact shadows under the big plants, so they sit on the ground beyond the shadow distance
 	var blob_mat := _blob_material()
 	var sgroups := {}
@@ -1149,6 +1170,10 @@ func set_detail(on: bool) -> void:
 	for m in _road_mats:
 		m.set_shader_parameter("detail", 1.0 if on else 0.0)
 	Flora.set_detail(on)
+	_leaves_on = on
+	for n in _leaf_mmis:
+		if is_instance_valid(n):
+			(n as Node3D).visible = on   # (the trees' leaves on High graphics only: Medium and Low keep the crowns alone)
 
 
 func begin_replay() -> void:

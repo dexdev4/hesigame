@@ -659,7 +659,6 @@ func _build_environment() -> void:
 	var sm := ShaderMaterial.new()
 	sm.shader = load("res://shaders/sky.gdshader")
 	sm.set_shader_parameter("noise", load("res://assets/textures/sky/cloud_noise.png"))
-	sm.set_shader_parameter("stars", _star_texture())
 	_sky_mat = sm
 	sky.sky_material = sm
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
@@ -725,23 +724,6 @@ func _build_environment() -> void:
 	_post_mat.shader = load("res://shaders/post.gdshader")
 	_vig_mat = ShaderMaterial.new()
 	_vig_mat.shader = load("res://shaders/vignette.gdshader")
-
-
-## A night sky full of stars (an equirectangular map for the sky cover).
-func _star_texture() -> ImageTexture:
-	var img := Image.create(1024, 512, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0, 0, 0, 0))
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 99
-	for k in 1400:
-		var x := rng.randi() % 1024
-		var y := rng.randi_range(0, 250)  # upper half: above the horizon
-		var b := pow(rng.randf(), 3.0)
-		var c := Color(0.85 + 0.15 * rng.randf(), 0.88, 1.0, 0.35 + 0.65 * b)
-		img.set_pixel(x, y, c)
-		if b > 0.7 and x < 1023:
-			img.set_pixel(x + 1, y, Color(c, c.a * 0.5))
-	return ImageTexture.create_from_image(img)
 
 
 ## Graphics quality: High (full shadows, anti-aliasing, speed blur and
@@ -4016,8 +3998,11 @@ func _apply_time(hour: float, part := -1) -> void:
 		# the clouds: lit by the sun (white by day, gold and pink at its ends, the moon's grey-blue at night), shaded by the sky
 		var day_k := 1.0 - smoothstep(0.3, 1.0, lights)
 		var lit := Color(1.0, 0.98, 0.95).lerp(sun_c, 0.35) * clampf(sun_e / 1.3, 0.35, 1.1)
-		lit = lit.lerp(hor.lerp(Color(0.5, 0.55, 0.7), 0.3) * 1.4, 1.0 - day_k)
+		# (at night a cloud is lit by the moon and the glow of the towns: a soft grey a little lighter than the sky round
+		# it, never a dark hole in the stars)
+		lit = lit.lerp(hor.lerp(Color(0.56, 0.6, 0.74), 0.5) * 1.25, 1.0 - day_k)
 		var shade := top.lerp(hor, 0.6).lerp(Color(0.66, 0.69, 0.76), 0.4 * day_k) * lerpf(0.75, 0.95, day_k)
+		shade = shade.lerp(hor.lerp(Color(0.4, 0.43, 0.55), 0.3) * 1.15, 1.0 - day_k)
 		sm.set_shader_parameter("cloud_lit", lit)
 		sm.set_shader_parameter("cloud_shade", shade)
 		var night_k: float = num.call("lights")

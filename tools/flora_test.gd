@@ -69,6 +69,20 @@ func _meshes() -> void:
 	_check(Flora.material(true).shader.code.contains("cull_disabled") and not Flora.material(false).shader.code.contains("cull_disabled"), "blades are drawn from both sides and solid plants are not")
 	_check(Flora.material(false).shader.code.contains("COLOR.rgb = srgb_to_linear(COLOR.rgb)"), "the colours are read as sRGB (as linear they came out three times too bright)")
 	_check(Flora.material(false).shader.code.contains("bend_road("), "the plants follow the road's bends")
+	# the leaves over the crowns (Flora.cards)
+	for key: String in Flora.CARDS:
+		var cm: ArrayMesh = Flora.cards(key)
+		_check(cm != null and cm.get_surface_count() == 1, "%s has its leaves" % key)
+		if cm:
+			var arr := cm.surface_get_arrays(0)
+			var tris := (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3
+			_check(tris > 50 and tris <= 1600, "%s: %d leaf triangles (a budget of 1600)" % [key, tris])
+			_check(arr[Mesh.ARRAY_CUSTOM0] != null, "%s's leaves know their sprig's centre (CUSTOM0: they shrink into the crown with distance)" % key)
+			var aabb := cm.get_aabb()
+			var paabb := Flora.mesh(key).get_aabb()
+			_check(paabb.grow(2.5).encloses(aabb), "%s's leaves stay round its crown" % key)
+	_check(Flora.cards("saguaro0") == null, "a cactus has no leaves")
+	_check(Flora.card_material().shader.code.contains("bend_road(") and not Flora.card_material().shader.code.contains("discard"), "the leaves bend with the road and are plain opaque triangles (no cut-outs)")
 
 
 func _land() -> void:

@@ -200,6 +200,7 @@ var _sc_finish := -1.0  # --sc-finish=M: ... with the finish gantry at M metres 
 var _inspect: PackedStringArray = []
 var _inspect_ref := ""  # --inspect-ref=PATH.glb: --inspect shows that model file as it is, instead of the game's car (test aid: to compare the two)
 var _inspect_aim := Vector3(0, 0.6, 0)  # where the --inspect camera looks (the 7th part "tail": at the name on the tail)
+var _inspect_at := ""  # --inspect-aim=X,Y,Z: the --inspect camera looks at this point of the car (car space: z = -d from the tail) (test aid)
 var _test_win := Vector2i.ZERO
 var shots: Array = []
 var burst: Array = []  # --burst=START:COUNT:DIR saves COUNT consecutive frames (test aid)
@@ -351,6 +352,8 @@ func _ready() -> void:
 			_sc_base = float(a.substr(10))
 		if a.begins_with("--sc-finish="):
 			_sc_finish = float(a.substr(12))
+		if a.begins_with("--inspect-aim="):
+			_inspect_at = a.substr(14)
 		if a.begins_with("--inspect-ref="):
 			_inspect_ref = a.substr(14)
 		if a.begins_with("--inspect="):  # one car, camera orbiting it: ID:YAW:PITCH:DIST[:FOV] (test aid)
@@ -637,6 +640,9 @@ func _build_showroom() -> void:
 			m.set_brake(true)
 		if _inspect.size() > 6 and _inspect[6] == "tail":
 			_inspect_aim = Vector3(0, CarModel.badge_y(String(car.shape)), float(Data.SHAPES[car.shape].l) / 2.0)
+		if _inspect_at != "":
+			var at := _inspect_at.split(",")
+			_inspect_aim = Vector3(float(at[0]), float(at[1]), float(at[2]) + float(Data.SHAPES[car.shape].l) / 2.0)
 		return
 	if showroom.begins_with("t_"):  # traffic models instead of the player cars
 		list = []

@@ -31,6 +31,17 @@ uniform vec4 back_color : source_color = vec4(0.0);
 // 1 a hexagon mesh grille, 2 slats, 3 carbon weave, 5 louvred vent, 9 quilting, 10 tartan, 11 pleats, 12 wood grain. When
 // they get too fine for the pixels (far away) they fade to their average, so they never shimmer.
 uniform int pattern = 0;
+// Shut lines (tools/body_lines.py): the panel gaps of the body, drawn here rather than as triangles, so each is a crisp
+// dark gap up close, with the panels' rolled edges either side catching the light, and fades evenly with distance
+// instead of breaking into dashes. Every body's lines are a row of the global texture car_lines (CarModel._line_atlas);
+// a car's body says which row with line_row, and only paint draws them (panel_lines). A row: texels 0-16 the first line
+// of each sixteenth of the car's length (and the end), 17 (z where that starts, sixteenths per metre, -, has a flap),
+// 18-19 the fuel flap (centre, radius; plane normal), from 24 the lines as pairs of ends (right half of the car).
+global uniform sampler2D car_lines : filter_nearest;
+instance uniform float line_row = -1.0;
+uniform bool panel_lines = false;
+const float GAP_HALF = 0.0024;   // a shut line is 5 mm across
+const float GAP_LIP = 0.0045;    // and the panel's edge rolls into it over 4.5 mm either side
 
 varying vec3 obj_p;
 varying vec3 obj_n;
@@ -61,6 +72,68 @@ vec2 _pattern_uv(vec3 p, vec3 n) {
 }
 
 void fragment() {
+	float gap = 0.0;        // how much of this pixel is the gap itself
+	float gap_shade = 0.0;  // the shadow along it, on the panel edges
+	if (panel_lines && line_row >= 0.0 && FRONT_FACING) {
+		float px = max(length(fwidth(obj_p)), 1e-5);   // a pixel, in metres on the body
+		if (px < 0.04) {
+			int row = int(line_row + 0.5);
+			float sx = obj_p.x < 0.0 ? -1.0 : 1.0;
+			vec3 p = vec3(abs(obj_p.x), obj_p.y, obj_p.z);   // (the lines are kept for the right half)
+			vec3 nm = normalize(obj_n) * vec3(sx, 1.0, 1.0);
+			vec4 head = texelFetch(car_lines, ivec2(17, row), 0);
+			float best = 1.0;
+			vec3 away = vec3(0.0);   // from the nearest line towards this pixel, along the panel
+			float fb = (p.z - head.x) * head.y;
+			if (fb > -0.1 && fb < 16.1) {
+				int b = clamp(int(floor(fb)), 0, 15);
+				int i0 = int(texelFetch(car_lines, ivec2(b, row), 0).r + 0.5);
+				int i1 = int(texelFetch(car_lines, ivec2(b + 1, row), 0).r + 0.5);
+				for (int i = i0; i < i1; i++) {
+					vec3 a = texelFetch(car_lines, ivec2(24 + 2 * i, row), 0).xyz;
+					vec3 ab = texelFetch(car_lines, ivec2(25 + 2 * i, row), 0).xyz - a;
+					float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
+					vec3 d = p - a - ab * t;
+					float dn = dot(d, nm);
+					vec3 dt = d - nm * dn;   // (measured along the panel: a line across a curved panel still lies on it)
+					float s = length(dt);
+					if (abs(dn) < 0.015 && s < best) {
+						best = s;
+						away = dt / max(s, 1e-6);
+					}
+				}
+			}
+			if (head.w > 0.5) {   // the fuel flap: a ring, on its own side
+				vec4 fl = texelFetch(car_lines, ivec2(18, row), 0);
+				if (fl.x * obj_p.x > 0.0) {
+					vec3 fn = texelFetch(car_lines, ivec2(19, row), 0).xyz;
+					vec3 d = obj_p - fl.xyz;
+					vec3 dt = d - fn * dot(d, fn);
+					float rr = length(dt);
+					float s = abs(rr - fl.w);
+					if (abs(dot(d, fn)) < 0.02 && s < best) {
+						best = s;
+						away = (rr > fl.w ? 1.0 : -1.0) * dt / max(rr, 1e-6) * vec3(sx, 1.0, 1.0);
+					}
+				}
+			}
+			if (best < GAP_HALF + GAP_LIP + px) {
+				float fade = 1.0 - smoothstep(0.022, 0.04, px);   // (far off it goes, rather than flicker)
+				// how much of the pixel the gap covers: crisp up close; once the pixel outgrows it, a pixel-wide line, lighter
+				// the wider the pixel (but never so faint the panels run together, as the eye still sees the gap)
+				float hw = max(GAP_HALF, 0.5 * px);
+				gap = clamp((hw + 0.5 * px - best) / px, 0.0, 1.0) * clamp(2.0 * GAP_HALF / px, 0.5, 1.0) * fade;
+				gap_shade = (1.0 - smoothstep(hw, hw + GAP_LIP + px, best)) * 0.3 * fade;
+				// the panel's edge rolls down into the gap: its normal leans towards it
+				// (when the lip is narrower than a pixel it is drawn a pixel wide and gentler, so a gap still has its edges)
+				float lip = max(GAP_LIP, px * 0.9);
+				float k = 1.0 - clamp((best - hw) / lip, 0.0, 1.0);
+				k *= k * step(hw, best) * (GAP_LIP / lip) * (1.0 - smoothstep(GAP_LIP, GAP_LIP * 4.0, px));
+				vec3 off = -away * k * 0.9 * vec3(sx, 1.0, 1.0);
+				NORMAL = normalize(NORMAL + normalize(mat3(VIEW_MATRIX) * mat3(MODEL_MATRIX) * (off + vec3(1e-7))) * length(off));
+			}
+		}
+	}
 	vec3 ao = COLOR.rgb;
 	float occ = (ao.r + ao.g + ao.b) / 3.0;
 	vec3 albedo = base_color.rgb;
@@ -155,6 +228,13 @@ void fragment() {
 		coat_p = mix(coat_p, coat, fine);
 		metal_p = mix(metal_p, metallic, fine);
 	}
+	if (gap + gap_shade > 0.0) {   // the gap: dark and dull, nothing of the surroundings in it
+		albedo *= (1.0 - gap * 0.93) * (1.0 - gap_shade);
+		rough_p = mix(rough_p, 0.9, gap);
+		coat_p *= 1.0 - gap;
+		metal_p *= 1.0 - gap;
+		pat_dark = max(pat_dark, max(gap, gap_shade * 0.6));
+	}
 	ALBEDO = albedo * ao;
 	METALLIC = metal_p;
 	ROUGHNESS = rough_p;
@@ -205,6 +285,7 @@ void fragment() {
 			EMISSION += seen * mix(vec3(1.0), base_color.rgb * 1.6, flake_tint) * dotm * flake * fade * 2.2 * occ;
 		}
 	}
+	EMISSION *= 1.0 - gap;   // (no flake or candy glow in a gap either)
 	if (back_color.a > 0.5 && !FRONT_FACING) {   // the lining of the cabin: matt, in the shade of the roof
 		ALBEDO = back_color.rgb * ao * 0.7;
 		METALLIC = 0.0;

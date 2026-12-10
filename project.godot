@@ -22,6 +22,11 @@ Save="*res://scripts/save.gd"
 
 [shader_globals]
 
+car_lines={
+"type": "sampler2D",
+"value": ""
+}
+
 road_bend={
 "type": "sampler2D",
 "value": "res://shaders/road_bend_default.png"

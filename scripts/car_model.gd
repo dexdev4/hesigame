@@ -1889,6 +1889,9 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			kit["brake"] = bm
 			kit["brake_name"] = full
 			continue
+		if full == LINE_SURFACE or full.begins_with(LINE_SURFACE + "~"):
+			if not lq and line_row(mesh_path) >= 0:
+				continue   # (the shut lines: the paint shader draws them, crisply)
 		if sname == "headlens":
 			sname = "head"
 		body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
@@ -1920,6 +1923,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 		var x: float = float(pr.wheel_x[mini(k, 1)]) if pr.has("wheel_x") else bbm.hw(ax) - float(tyre[mini(k, 1)]) / 2.0 - 0.012
 		wheels.append([-x, -ax, tyre[mini(k, 1)]])
 		wheels.append([x, -ax, tyre[mini(k, 1)]])
+	if not lq:
+		kit["line_row"] = line_row(mesh_path)
 	kit.merge({"sig_l": _commit_kept(sig_l), "sig_r": _commit_kept(sig_r), "wheels": wheels, "rim_frac": pr.get("rim_frac", 0.66),
 		"r": pr.wheel[0], "ww": tyre[0], "plate_y": plate_y, "plate_z": plate_face + 0.006, "body": body, "surfaces": names, "mat_names": mat_names, "lod_near": float(pr.get("lod_near", 22.0))})
 	if pr.get("truck", false):
@@ -2340,6 +2345,56 @@ var _shadow_mi: MeshInstance3D
 static var _pristine := {}
 
 
+## The shut lines of every body (tools/body_lines.py), as the rows of one float texture the paint shader reads
+## (shaders/car_paint.gdshader: car_lines). Made the first time a car asks; mesh path -> row.
+static var _line_rows: Dictionary = {}
+static var _line_tex: ImageTexture
+const LINE_FILE := "res://assets/models/body_lines.json"
+const LINE_TEXELS := 512   # a row: 24 texels of header, then two per line (244 lines at most)
+const LINE_SURFACE := "dark~050506"   # the surface the converter put a texture's shut lines in: drawn by the shader instead
+
+
+## The row of the shut lines of the body in `mesh_path`, or -1 if it has none.
+static func line_row(mesh_path: String) -> int:
+	if _line_tex == null:
+		_line_atlas()
+	return int(_line_rows.get(mesh_path, -1))
+
+
+static func _line_atlas() -> void:
+	var data: Variant = null
+	if FileAccess.file_exists(LINE_FILE):
+		data = JSON.parse_string(FileAccess.get_file_as_string(LINE_FILE))
+	var bodies: Array = []
+	if data is Dictionary:
+		for k in (data as Dictionary).keys():
+			if String(k).begins_with("res://") and data[k] is Dictionary:
+				bodies.append(k)
+	bodies.sort()
+	var img := Image.create(LINE_TEXELS, maxi(bodies.size(), 1), false, Image.FORMAT_RGBAF)
+	for r in bodies.size():
+		var e: Dictionary = data[bodies[r]]
+		var segs: Array = e.get("seg", [])
+		var bins: Array = e.get("bins", [])
+		if 24 + segs.size() * 2 > LINE_TEXELS or bins.size() != 17:
+			push_warning("body lines: too many for %s" % bodies[r])
+			continue
+		for b in 17:
+			img.set_pixel(b, r, Color(float(bins[b]), 0, 0, 0))
+		img.set_pixel(17, r, Color(float(e.z0), float(e.bin), float(segs.size()), 1.0 if e.has("flap") else 0.0))
+		if e.has("flap"):
+			var f: Array = e.flap
+			img.set_pixel(18, r, Color(f[0], f[1], f[2], f[3]))
+			img.set_pixel(19, r, Color(f[4], f[5], f[6], 0.0))
+		for i in segs.size():
+			var sg: Array = segs[i]
+			img.set_pixel(24 + 2 * i, r, Color(sg[0], sg[1], sg[2], sg[3]))
+			img.set_pixel(25 + 2 * i, r, Color(sg[4], sg[5], sg[6], sg[7]))
+		_line_rows[bodies[r]] = r
+	_line_tex = ImageTexture.create_from_image(img)
+	RenderingServer.global_shader_parameter_set("car_lines", _line_tex)
+
+
 static func _keep_arrays(mesh: ArrayMesh, prim: int, arrays: Array) -> void:
 	var id := mesh.get_instance_id()
 	if not _pristine.has(id):
@@ -2451,6 +2506,12 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		for i in names.size():
 			var own := material_of(String(full[i]), back)   # (a part in the model's own material)
 			body.set_surface_override_material(i, own if own else M[names[i]])
+			if String(names[i]) in ["paint", "accent"]:
+				var pm := body.get_surface_override_material(i) as ShaderMaterial
+				if pm:
+					pm.set_shader_parameter("panel_lines", true)   # (only on the body that says which lines: see line_row)
+		if int(kit.get("line_row", -1)) >= 0:
+			body.set_instance_shader_parameter("line_row", float(kit.line_row))
 		# the light version of the body takes over beyond LOD_NEAR
 		var kit_lq := _kit(shape_id, style, true)
 		var far := MeshInstance3D.new()

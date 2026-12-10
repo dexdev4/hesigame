@@ -153,8 +153,42 @@ func _ready() -> void:
 	hitch_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hitch_label.visible = false
 	root.add_child(hitch_label)
+	_curtain = ColorRect.new()
+	_curtain.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_curtain.color = Color(0.02, 0.025, 0.03, 0.0)
+	_curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_curtain.visible = false
+	root.add_child(_curtain)   # (last: over everything)
 	get_viewport().size_changed.connect(_apply_safe_area)
 	_apply_safe_area()
+
+
+var _curtain: ColorRect
+var _curtain_busy := false
+
+
+func curtain_busy() -> bool:
+	return _curtain_busy
+
+
+## Going from one place to another (the garage to the highway, the end of a run back to the garage): the screen dips to
+## black, `then` is done under it (where the new place builds, which takes a moment), and it opens on the new place. A
+## tap meanwhile goes nowhere, so a second press cannot start a second run.
+func curtain(then: Callable) -> void:
+	if _curtain_busy:
+		return
+	_curtain_busy = true
+	_curtain.visible = true
+	_curtain.mouse_filter = Control.MOUSE_FILTER_STOP
+	var tw := _curtain.create_tween()
+	tw.tween_property(_curtain, "color:a", 1.0, 0.16).set_trans(Tween.TRANS_SINE)
+	tw.tween_callback(then)
+	tw.tween_interval(0.06)   # (a frame or two for the new place to draw before it shows)
+	tw.tween_property(_curtain, "color:a", 0.0, 0.38).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_callback(func() -> void:
+		_curtain.visible = false
+		_curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_curtain_busy = false)
 
 
 # ---------------------------------------------------------------- helpers
@@ -3401,6 +3435,7 @@ func layout_pedals() -> void:
 	spd.anchor_right = 0.0
 	spd.offset_left = mid - 130.0
 	spd.offset_right = mid + 130.0
+	steer_bar.position.x = clampf(mid - steer_bar.size.x / 2.0, 8.0, vp.x - steer_bar.size.x - 8.0)   # (the tilt bar stays over the speedometer)
 
 
 func _place_pedal(p: Control, sz: Vector2, pos: Variant, fallback: Vector2, vp: Vector2) -> void:

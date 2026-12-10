@@ -17,6 +17,7 @@ const RATIOS: Array[float] = [3.30, 2.15, 1.58, 1.24, 1.0, 0.84]
 ## Read by the HUD.
 var rpm := 900.0
 var gear := 1
+var _fresh := false   # (a car just set: its first drive() puts it in the gear for its speed at once)
 var redline := 7000.0
 
 var _eng := {}
@@ -184,6 +185,7 @@ func set_car(car: Dictionary) -> void:
 	rpm = float(_eng.idle)
 	_rpm_s = rpm
 	gear = 1
+	_fresh = true
 	_cyl = int(_eng.cyl)
 	_build_table(_cyl, float(_eng.res), float(_eng.decay), float(_eng.var), float(_eng.uneven), hash(car.id))
 	var on := _table.duplicate()
@@ -293,11 +295,21 @@ func drive(v: float, top: float, gas: bool, brake: bool, live: bool, dt: float) 
 	_speed = v
 	var idle := float(_eng.idle)
 	var n := RATIOS.size()
+	if _fresh:
+		# a run starts at speed: in the gear a driver would be in for it, not in first at the limiter until the gas
+		# was pressed (it showed GEAR 1 at 86 km/h with the rev bar in the red)
+		_fresh = false
+		gear = 1
+		while gear < n and _rpm_for(v, top, gear) > redline * 0.8:
+			gear += 1
+		rpm = clampf(_rpm_for(v, top, gear), idle, redline)
+		_rpm_s = rpm
 	var prev_gear := gear
 	if _shift_t > 0.0:
 		_shift_t -= dt
 	else:
-		if gear < n and _rpm_for(v, top, gear) > redline * 0.95 and gas:
+		# (up a gear near the limiter under power, or off the throttle when it would over-rev, as an automatic does)
+		if gear < n and _rpm_for(v, top, gear) > redline * 0.95 and (gas or _rpm_for(v, top, gear) > redline * 1.02):
 			gear += 1
 			_shift_t = 0.24
 			_shift_bark = float(_eng.get("pops", 0.5))  # ignition cut on the upshift

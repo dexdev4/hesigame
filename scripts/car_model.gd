@@ -3163,8 +3163,8 @@ func set_brake(on: bool) -> void:
 
 
 ## dir: -1 left, 1 right, 0 off. lit toggles the blink phase.
-func set_signal(dir: int, lit: bool) -> void:
-	var l := dir < 0 and lit
+func set_signal(dir: int, lit: bool) -> void:   # (dir 2: both, the hazard lights)
+	var l := (dir < 0 or dir == 2) and lit
 	var r := dir > 0 and lit
 	if l != _sig_l.visible:
 		_sig_l.visible = l

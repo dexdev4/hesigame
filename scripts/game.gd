@@ -4299,12 +4299,21 @@ func _update_frame_cap() -> void:
 
 ## Paused, the game is silent: everything (the engine, the tyres, the wind, the traffic, the music) until it is resumed.
 var _paused_quiet := false
+var _hazards := false
 
 
 func _process(delta: float) -> void:
 	if (state == S.PAUSED) != _paused_quiet:
 		_paused_quiet = state == S.PAUSED
 		AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), _paused_quiet)
+	# paused, the car's hazard lights flash (the pause sign says HAZARDS ON); they go off again when it drives on
+	if state == S.PAUSED and player and player.model:
+		player.model.set_signal(2, fmod(Time.get_ticks_msec() / 1000.0 * 1.5, 1.0) < 0.5)
+		_hazards = true
+	elif _hazards:
+		_hazards = false
+		if player and player.model:
+			player.model.set_signal(0, false)
 	_frame += 1
 	_update_frame_cap()
 	if (state == S.MENU or state == S.GARAGE) and showroom == "" and not autotest:
@@ -5641,8 +5650,14 @@ func _on_act(action: String, arg: String) -> void:
 		return
 	match action:
 		"start":
-			_start_run()
+			if state == S.OVER:
+				hud.curtain(_start_run)   # (run again: through a dip to black, not a cut)
+			else:
+				_start_run()
 		"garage":
+			if state == S.OVER and not hud.curtain_busy():
+				hud.curtain(func() -> void: _on_act("garage", arg))   # (from the road back to the garage)
+				return
 			_end_crash()
 			_free_retired()
 			state = S.GARAGE
@@ -5683,7 +5698,7 @@ func _on_act(action: String, arg: String) -> void:
 				hud.render_map()
 				hud.map_note("Locked. Beat %s, the final boss on the highway before it, to open this one." % Data.final_boss(maxi(0, ri - 1)).name)
 		"drive":
-			_start_run()
+			hud.curtain(_start_run)
 		"preview":
 			_enter_garage(arg)
 		"browse":
@@ -5717,7 +5732,10 @@ func _on_act(action: String, arg: String) -> void:
 			_enter_garage()
 			hud.render_garage()
 		"menu":
-			_go_menu()
+			if state == S.OVER or state == S.PAUSED:
+				hud.curtain(_go_menu)   # (from the road back to the garage)
+			else:
+				_go_menu()
 		"tab":
 			hud.garage_tab = arg
 			hud.render_garage()

@@ -414,9 +414,11 @@ func _screen_in(scr: Control) -> void:
 	var pk := "panel" if scr.has_meta("panel") else ("pop" if scr.has_meta("pop") else "")
 	if pk != "":
 		var panel: Control = scr.get_meta(pk)
-		panel.pivot_offset = Vector2(panel.size.x / 2.0, panel.size.y)
-		panel.scale = Vector2(0.975, 0.975)
-		tw.tween_property(panel, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		var k_fit: float = panel.get_meta("fit_k", 1.0)   # (a sheet drawn smaller to fit the screen settles at that size: _fit_sheet)
+		if not panel.has_meta("fit_k"):
+			panel.pivot_offset = Vector2(panel.size.x / 2.0, panel.size.y)
+		panel.scale = Vector2(0.975, 0.975) * k_fit
+		tw.tween_property(panel, "scale", Vector2.ONE * k_fit, 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 func _apply_safe_area() -> void:
@@ -525,6 +527,8 @@ func _layout_sheet(scr: Control, vp: Vector2, top: float, bottom: float) -> void
 			panel.anchor_right = 0.5
 	if scr == screens.get("garage"):
 		(_garage.scroll as ScrollContainer).custom_minimum_size.y = clampf(vp.y * (0.27 if portrait else 0.42), 220.0, 620.0)
+	if scr.has_meta("panel"):
+		_fit_sheet.call_deferred(scr)
 	if _map.has("map") and scr == screens.get("map"):
 		# the map fills what the header and the panel leave free
 		var wm: Control = _map.map
@@ -547,6 +551,24 @@ func _layout_sheet(scr: Control, vp: Vector2, top: float, bottom: float) -> void
 		head.add_theme_constant_override("margin_top", int(20 + top))
 		head.add_theme_constant_override("margin_left", 22)
 		head.add_theme_constant_override("margin_right", 22)
+
+
+## A sheet's panel stands on the bottom of the screen and grows upwards with what it holds; where that is more than the
+## screen's height (a phone on its side, a car whose description runs to two lines: the buy button and DONE went off the
+## bottom), it is drawn smaller, about its bottom corner, until it fits.
+func _fit_sheet(scr: Control) -> void:
+	if not is_instance_valid(scr) or not scr.has_meta("panel"):
+		return
+	var panel: Control = scr.get_meta("panel")
+	var vp := get_viewport().get_visible_rect().size
+	var need := panel.get_combined_minimum_size().y
+	var avail := vp.y - 24.0 - _safe_top - _bottom
+	var k := 1.0
+	if need > avail and need > 0.0:
+		k = clampf(avail / need, 0.66, 1.0)
+	panel.pivot_offset = Vector2(panel.size.x if vp.x > vp.y else panel.size.x / 2.0, panel.size.y)
+	panel.scale = Vector2(k, k)
+	panel.set_meta("fit_k", k)
 
 
 ## The part of the screen (0..1 each way) the open menu leaves free for the 3D garage: above the panel in
@@ -2223,6 +2245,16 @@ func render_garage() -> void:
 		_render_cars_page(sel_car)
 	else:
 		_render_garage_list(sel_car)
+	_fit_sheet.call_deferred(screens["garage"])
+
+
+## A price you cannot pay yet: what you are short of, beside it; with no cash at all, just the price (the shortfall was
+## the price again: "$600 · NEED $600 MORE").
+func _short_of(verb: String, price: int) -> String:
+	var short := price - int(Save.data.cash)
+	if short >= price:
+		return "%s$%s" % [verb, Fmt.num(price)]
+	return "%s$%s  ·  NEED $%s MORE" % [verb, Fmt.num(price), Fmt.num(short)]
 
 
 func _render_cars_page(cur: Dictionary) -> void:
@@ -2298,7 +2330,7 @@ func _render_cars_page(cur: Dictionary) -> void:
 		act_name = "buy"
 		disabled = Save.data.cash < vc.price
 		if disabled:
-			text = "$" + Fmt.num(vc.price) + "  ·  NEED $" + Fmt.num(int(vc.price) - int(Save.data.cash)) + " MORE"
+			text = _short_of("BUY  ", int(vc.price))
 	_garage["act"] = act_name
 	_garage["act_arg"] = vc.id
 	for k in ["light", "amber", "ghost"]:
@@ -2495,7 +2527,7 @@ func _render_repair(list: VBoxContainer, sel_car: Dictionary) -> void:
 	else:
 		var fx := Data.damage_effects(wear)
 		var afford: bool = Save.data.cash >= cost
-		var rb := _button(("REPAIR  $%s" % Fmt.num(cost)) if afford else ("$%s  ·  NEED $%s MORE" % [Fmt.num(cost), Fmt.num(cost - int(Save.data.cash))]), "amber", "repair")
+		var rb := _button(("REPAIR  $%s" % Fmt.num(cost)) if afford else _short_of("REPAIR  ", cost), "amber", "repair")
 		rb.disabled = not afford
 		rb.add_theme_font_size_override("font_size", 28 if afford else 22)
 		if wrecked:  # (the way back onto the road comes first)
@@ -3011,7 +3043,7 @@ func _repair_button(b: Button) -> void:
 		return
 	var cost := Save.repair_price(Data.car_by_id(id))
 	var afford := int(Save.data.cash) >= cost
-	b.text = ("REPAIR CAR  ·  $%s" % Fmt.num(cost)) if afford else ("REPAIR $%s  ·  NEED $%s MORE" % [Fmt.num(cost), Fmt.num(cost - int(Save.data.cash))])
+	b.text = ("REPAIR CAR  ·  $%s" % Fmt.num(cost)) if afford else _short_of("REPAIR ", cost)
 	b.disabled = not afford
 
 

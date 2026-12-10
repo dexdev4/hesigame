@@ -2280,6 +2280,7 @@ var _own_cabin := false        # the cabin seen through the glass is the model's
 var _own_steer: MeshInstance3D  # ...and its steering wheel
 var _own_steer_base := Transform3D()
 var _cockpit_parts: Array = []   # what build_interior added: the driver's view, shown only from inside when the model has its own interior
+var _front_plate_label: Node3D   # the front plate's characters (CarLettering.plate, turned round), when the model has a front plate
 var _plate_label: Node3D         # the number plate's characters (a Label3D, or lettering standing off the plate)
 var _badge_parts: Array[MeshInstance3D] = []   # the letters of the car's name
 var _calipers: Array = []         # by wheel: its brake caliper (or null)
@@ -2367,6 +2368,39 @@ static func _commit_kept(st: SurfaceTool) -> ArrayMesh:
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_keep_arrays(m, Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return m
+
+
+## Where a model's front number plate is (its "plate" surface's part at the nose): {y, z} of its middle and its front
+## face, or {} for a model with none. Worked out once for each mesh, from the arrays it was made from.
+static var _front_plates := {}
+
+
+static func _front_plate(mesh: ArrayMesh, names: Array) -> Dictionary:
+	if mesh == null:
+		return {}
+	var id := mesh.get_instance_id()
+	if _front_plates.has(id):
+		return _front_plates[id]
+	var out := {}
+	var kept: Array = _pristine.get(id, [])
+	var aabb := mesh.get_aabb()
+	for i in mini(names.size(), mesh.get_surface_count()):
+		if String(names[i]) != "plate":
+			continue
+		var arrays: Array = (kept[i] as Array)[1] if i < kept.size() else mesh.surface_get_arrays(i)
+		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var lo := Vector3(INF, INF, INF)
+		var hi := Vector3(-INF, -INF, -INF)
+		var n := 0
+		for p in v:
+			if p.z < aabb.position.z + aabb.size.z * 0.25:   # (the nose: the car faces -z)
+				lo = lo.min(p)
+				hi = hi.max(p)
+				n += 1
+		if n >= 4 and hi.x - lo.x > 0.25 and hi.y - lo.y > 0.06:
+			out = {"y": (lo.y + hi.y) / 2.0, "z": lo.z}
+	_front_plates[id] = out
+	return out
 
 
 ## Cars further away than this are fully hidden by haze, so they are not drawn.
@@ -2571,6 +2605,16 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 				_body.add_child(pm)
 				_lod(pm, 0.0, 45.0)
 				_plate_label = pm
+				# ...and the same characters on the front plate, where the model has one (it was a blank white
+				# rectangle, the first thing you see of your car in the garage)
+				var fp := _front_plate(body.mesh as ArrayMesh, _surface_names)
+				if not fp.is_empty():
+					var fm := CarLettering.plate(String(style.plate), float(fp.y), 0.0)
+					fm.rotation.y = PI
+					fm.position.z = float(fp.z) - 0.0055
+					_body.add_child(fm)
+					_lod(fm, 0.0, 45.0)
+					_front_plate_label = fm
 			else:
 				# (the traffic's plates are new for every car: printed)
 				var pl := Label3D.new()
@@ -3242,6 +3286,8 @@ func damage_targets() -> Array[MeshInstance3D]:
 			out.append(mi)
 	if _plate_label is MeshInstance3D and is_instance_valid(_plate_label):
 		out.append(_plate_label as MeshInstance3D)
+	if _front_plate_label is MeshInstance3D and is_instance_valid(_front_plate_label):
+		out.append(_front_plate_label as MeshInstance3D)
 	return out
 
 

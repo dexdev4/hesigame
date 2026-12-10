@@ -45,6 +45,7 @@ var _max_lives := 3
 var _goal: PanelContainer
 var _g := {}
 var _kmh: Label
+var _safe_top := 0.0
 var _sp_tag: Label
 var _drift_lbl: Label   # the drift tune's readout: the slide's angle and what it is worth so far
 var _unit: Label
@@ -284,9 +285,9 @@ func _juice(b: Button) -> void:
 		b.create_tween().tween_property(b, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT))
 
 
-func _stat(value: String, caption: String, value_color := LINE) -> Array:
+func _stat(value: String, caption: String, value_color := LINE, tile := SIGN_DEEP) -> Array:
 	var p := PanelContainer.new()
-	var sb := _flat(Color(SIGN_DEEP, 0.9), 14, HAIR, 2)
+	var sb := _flat(Color(tile, 0.9), 14, HAIR, 2)   # (a tile is a deeper shade of the sign it is on)
 	sb.set_content_margin_all(14)
 	sb.shadow_color = Color(0, 0, 0, 0.35)
 	sb.shadow_size = 14
@@ -362,6 +363,7 @@ func _screen(name: String, bg := SIGN, width := 660.0) -> VBoxContainer:
 
 
 func show_screen(name: String) -> void:
+	refit(name)
 	for k in screens:
 		var scr: Control = screens[k]
 		if k == name and not scr.visible:
@@ -395,11 +397,14 @@ func _apply_safe_area() -> void:
 		bottom = maxf(0.0, win.y - safe.end.y) * k
 	_top_margin.add_theme_constant_override("margin_top", int(18 + top))
 	_bottom = bottom
+	_safe_top = top
 	layout_pedals()
 	_kmh.get_parent().offset_bottom = -(26 + bottom)
 	# menu panels fill the width on phones and stay readable on wide screens
 	if _rp.has("ra"):
 		(_rp.ra as BoxContainer).vertical = vp.y > vp.x
+	if _menu.has("chips"):
+		(_menu.chips as BoxContainer).vertical = vp.y > vp.x
 	for k in screens:
 		if screens[k].has_meta("modal"):
 			_layout_modal(screens[k], vp, top, bottom)
@@ -415,12 +420,53 @@ func _apply_safe_area() -> void:
 		if screens[k].has_meta("sheet"):
 			_layout_sheet(screens[k], vp, top, bottom)
 			continue
-		var margin: MarginContainer = screens[k].get_child(1).get_child(0)
-		var side := maxf(34.0, (vp.x - float(margin.get_meta("max_w"))) / 2.0)
-		margin.add_theme_constant_override("margin_left", int(side))
-		margin.add_theme_constant_override("margin_right", int(side))
-		margin.add_theme_constant_override("margin_top", int(60 + top))
-		margin.add_theme_constant_override("margin_bottom", int(60 + bottom))
+		_fit_screen(k)
+
+
+## A centred card (_screen) laid out for the screen: centred, as wide as it may be, and, when the screen is too short for
+## it (a phone on its side: the run's end, the fuel stop and the pause card ran off the bottom, their last buttons out of
+## reach), drawn smaller as a whole until it fits, rather than cut off.
+func _fit_screen(k: String, again := true) -> void:
+	var scr: Control = screens[k]
+	if k == "over":
+		var vp0 := get_viewport().get_visible_rect().size
+		_layout_over(vp0.x > vp0.y)
+	if scr.has_meta("modal") or scr.has_meta("sheet") or k in ["camadj", "pedals"]:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var scroll: ScrollContainer = scr.get_child(1)
+	var margin: MarginContainer = scroll.get_child(0)
+	var panel: Control = margin.get_child(0).get_child(0)
+	var land := vp.x > vp.y
+	var vpad := (18.0 if land else 60.0)
+	var top := vpad + _safe_top
+	var bot := vpad + _bottom
+	var w := minf(float(margin.get_meta("max_w")), vp.x - 68.0)
+	var need := panel.get_combined_minimum_size().y
+	var k_fit := 1.0
+	if need > 0.0 and need + top + bot > vp.y:
+		k_fit = clampf((vp.y - top - bot) / need, 0.6, 1.0)
+	# the scroll area becomes a canvas 1/k as big, drawn at k: the card keeps its layout and fits (the margins are set
+	# first: the scroll area cannot be made narrower than what the old ones ask for)
+	var canvas := vp / k_fit
+	var side := maxf(34.0, (canvas.x - w) / 2.0)
+	margin.add_theme_constant_override("margin_left", int(side))
+	margin.add_theme_constant_override("margin_right", int(side))
+	margin.add_theme_constant_override("margin_top", int(top / k_fit))
+	margin.add_theme_constant_override("margin_bottom", int(bot / k_fit))
+	scroll.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	scroll.position = Vector2.ZERO
+	scroll.size = canvas
+	scroll.scale = Vector2(k_fit, k_fit)
+	if again:
+		# (a card with wrapping text knows its true height only once laid out at its width: fit it once more then)
+		get_tree().process_frame.connect(func() -> void: _fit_screen(k, false), CONNECT_ONE_SHOT)
+
+
+## Fit a card again once its contents have changed (a longer note, another price), a frame later when they are laid out.
+func refit(k: String) -> void:
+	if screens.has(k):
+		_fit_screen.call_deferred(k)
 
 
 func _layout_sheet(scr: Control, vp: Vector2, top: float, bottom: float) -> void:
@@ -1166,15 +1212,19 @@ func pop_feed(text: String, kind := "", pts := 0) -> void:
 			col = AMBER
 	elif kind == "bad":
 		accent = TAIL
-		col = TAIL
+		col = LINE   # (white on a red band: red on the dark band could not be read, least of all under the hit's red)
 	elif kind == "small":
 		accent = MUTED
 		col = MUTED
 	else:
 		accent = col
 	var size := score_size(pts)
+	if kind == "bad":
+		size = maxi(size, 19)
 	var p := PanelContainer.new()
 	var sb := _band_style(accent, 0.55, 6)
+	if kind == "bad":
+		sb.bg_color = Color(0.42, 0.05, 0.04, 0.85)
 	sb.corner_radius_top_right = 6
 	sb.corner_radius_bottom_right = 6
 	sb.content_margin_left = 9.0
@@ -1421,10 +1471,12 @@ func _build_menu() -> void:
 	title.add_theme_constant_override("shadow_offset_y", 3)
 	tv.add_child(title)
 	hr.add_child(tv)
-	var chips := VBoxContainer.new()
+	var chips := BoxContainer.new()   # (one above the other on a tall screen; side by side on a wide one, where the menu's panel came up over the second)
+	chips.vertical = true
 	chips.add_theme_constant_override("separation", 6)
 	chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hr.add_child(chips)
+	_menu["chips"] = chips
 	var a := _stat("$0", "Cash", AMBER)
 	var b := _stat("0", "Best run")
 	for st in [a, b]:
@@ -1634,6 +1686,7 @@ func _build_map() -> void:
 	for st in [a, b, c]:
 		row.add_child(st[0])
 	_map["land"] = a[1]
+	(a[1] as Label).add_theme_font_size_override("font_size", 22)   # (a name of two words: smaller, in capitals like the tiles beside it)
 	_map["best"] = b[1]
 	_map["skill"] = c[1]
 	_map["drive"] = _button("DRIVE  →", "amber", "drive")
@@ -1658,7 +1711,7 @@ func render_map() -> void:
 		_map.info.text = "%d km of bends to %s. Beat the final boss, %s, whose race finishes at the city, to open the highway on to %s." % [roundi(Data.route_km(i)), r.to, Data.final_boss(i).name, nxt]
 	else:
 		_map.info.text = "The last highway, %d km long. Beat %s here to conquer the map." % [roundi(Data.route_km(i)), Data.final_boss(i).name]
-	_map.land.text = String(r.land.title)
+	_map.land.text = String(r.land.title).to_upper()
 	_map.best.text = Fmt.num(int(wm.best.get(str(i), 0)))
 	_map.skill.text = Data.route_difficulty(i)
 	_map.progress.text = "%d OF %d HIGHWAYS OPEN" % [wm.unlocked, Data.ROUTES.size()]
@@ -2796,18 +2849,36 @@ func _build_over() -> void:
 	var v := _screen("over", RED_SIGN)
 	_over["reason"] = _eyebrow("Run over")
 	v.add_child(_over.reason)
-	v.add_child(_label("RUN OVER", 84, LINE, display_font))
+	var trow := _row(18)
+	v.add_child(trow)
+	trow.add_child(_label("RUN OVER", 84, LINE, display_font))
+	# a new best run gets an amber badge beside the title, which springs in as the figures count up
+	var badge := PanelContainer.new()
+	var bsb := _flat(AMBER, 10)
+	bsb.content_margin_left = 14
+	bsb.content_margin_right = 14
+	bsb.content_margin_top = 6
+	bsb.content_margin_bottom = 6
+	bsb.shadow_color = Color(AMBER, 0.45)
+	bsb.shadow_size = 14
+	badge.add_theme_stylebox_override("panel", bsb)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	badge.add_child(_label("NEW BEST", 26, AMBER_INK, display_font))
+	badge.visible = false
+	trow.add_child(badge)
+	_over["best_badge"] = badge
 	var stats := _row(12)
 	v.add_child(stats)
-	var a := _stat("0", "Score")
-	var b := _stat("0 km", "Distance")
-	var c := _stat("0", "Bosses")
+	var deep := RED_SIGN.darkened(0.38)   # (the tiles in the run-over sign's own red, not the green signs')
+	var a := _stat("0", "Score", LINE, deep)
+	var b := _stat("0 km", "Distance", LINE, deep)
+	var c := _stat("0", "Bosses", LINE, deep)
 	for s in [a, b, c]:
 		stats.add_child(s[0])
 	_over["score"] = a[1]
 	_over["dist"] = b[1]
 	_over["boss"] = c[1]
-	var pay := _stat("+$0", "Paid out", AMBER)
+	var pay := _stat("+$0", "Paid out", AMBER, deep)
 	v.add_child(pay[0])
 	_over["cash"] = pay[1]
 	_over["note"] = _wrap("", 21, MUTED)
@@ -2821,19 +2892,74 @@ func _build_over() -> void:
 	v.add_child(btns)
 	btns.add_child(_button("GARAGE", "light", "garage"))
 	btns.add_child(_button("WATCH REPLAY", "light", "replay"))
-	v.add_child(_button("MAIN MENU", "ghost", "menu"))
+	_over["btns"] = btns
+	_over["menu"] = _button("MAIN MENU", "ghost", "menu")
+	_over["col"] = v
+	v.add_child(_over.menu)
 
 
-func show_over(reason: String, score: String, dist: String, bosses: String, cash: String, note: String) -> void:
+## The run's end on a wide screen: a wider sign with MAIN MENU in the row beside GARAGE and WATCH REPLAY, so it fits the
+## height without being drawn small; on a tall one, MAIN MENU on its own row underneath.
+func _layout_over(land: bool) -> void:
+	if not _over.has("menu"):
+		return
+	var menu: Button = _over.menu
+	var want: Node = _over.btns if land else _over.col
+	if menu.get_parent() != want:
+		menu.get_parent().remove_child(menu)
+		want.add_child(menu)
+	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var margin: MarginContainer = screens["over"].get_child(1).get_child(0)
+	margin.set_meta("max_w", 900.0 if land else 660.0)
+
+
+func show_over(reason: String, score: String, dist: String, bosses: String, cash: String, note: String, best := false) -> void:
 	_over.reason.text = reason.to_upper()
-	_over.score.text = score
-	_over.dist.text = dist
+	var badge: Control = _over.best_badge
+	badge.visible = best
+	if best:
+		badge.pivot_offset = badge.get_combined_minimum_size() / 2.0
+		badge.scale = Vector2(0.2, 0.2)
+		badge.modulate.a = 0.0
+		var tw := badge.create_tween()
+		tw.tween_interval(0.9)
+		tw.set_parallel(true)
+		tw.tween_property(badge, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(badge, "modulate:a", 1.0, 0.2)
 	_over.boss.text = bosses
-	_over.cash.text = cash
+	# the run's figures count up as the sign comes in, the payout last (the text they end on is exactly the given one)
+	_count_up(_over.score, score, 0.9, 0.15)
+	_count_up(_over.dist, dist, 0.9, 0.15)
+	_count_up(_over.cash, cash, 0.8, 0.55)
 	_over.note.text = note
 	(_over.again as Button).text = "REPAIR YOUR CAR  →" if Save.wrecked(String(Save.data.selected)) else "RUN AGAIN  →"
 	_repair_button(_over.repair)
 	show_screen("over")
+
+
+## A label's figure counts up from nothing to `final` (a number as the game writes it: "3,125", "+$1,200", "12.4 km"),
+## over `dur` seconds after `delay`, easing out; it ends on `final` exactly.
+func _count_up(l: Label, final: String, dur: float, delay: float) -> void:
+	var rx := RegEx.create_from_string("[0-9][0-9,]*(\\.[0-9]+)?")
+	var m := rx.search(final)
+	if m == null:
+		l.text = final
+		return
+	var num_s := m.get_string()
+	var target := float(num_s.replace(",", ""))
+	var decimals := num_s.get_slice(".", 1).length() if num_s.contains(".") else 0
+	var pre := final.substr(0, m.get_start())
+	var post := final.substr(m.get_end())
+	if target <= 0.0:
+		l.text = final
+		return
+	l.text = pre + ("%.*f" % [decimals, 0.0] if decimals > 0 else "0") + post
+	var tw := l.create_tween()
+	tw.tween_interval(delay)
+	tw.tween_method(func(x: float) -> void:
+		var shown := ("%.*f" % [decimals, x]) if decimals > 0 else Fmt.num(roundi(x))
+		l.text = pre + shown + post, 0.0, target, dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_callback(func() -> void: l.text = final)
 
 
 ## A car more worn than this has a repair button on the garage's front panel and at the end of a run.
@@ -2997,10 +3123,14 @@ func _modal(name: String, max_w: float) -> Dictionary:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.scroll_deadzone = 100000  # touch scrolling is handled in _input instead
 	vb.add_child(scroll)
+	var gutter := MarginContainer.new()   # (room on the right for the scroll bar: the sliders' figures ran into it)
+	gutter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gutter.add_theme_constant_override("margin_right", 16)
+	scroll.add_child(gutter)
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 14)
-	scroll.add_child(content)
+	gutter.add_child(content)
 	var foot := VBoxContainer.new()
 	foot.add_theme_constant_override("separation", 10)
 	vb.add_child(foot)
@@ -3263,8 +3393,10 @@ func layout_pedals() -> void:
 		if c.position.y + c.size.y > vp.y - 220.0 and c.position.x > vp.x / 2.0:
 			rgt = minf(rgt, c.position.x - 8.0)
 	var mid := (lft + rgt) / 2.0 if lft > 0.0 else vp.x / 2.0
-	if vp.x > vp.y:  # landscape: bottom middle, between the steering control and the pedals
-		mid = vp.x / 2.0
+	if vp.x > vp.y:
+		# landscape: to the right, beside the gas pedal. In the middle it sat over the car itself (the chase camera puts
+		# the car low and in the middle of a wide screen), and the figures hid it.
+		mid = (rgt if rgt < vp.x else vp.x - 20.0) - 140.0
 	spd.anchor_left = 0.0
 	spd.anchor_right = 0.0
 	spd.offset_left = mid - 130.0
@@ -3441,6 +3573,7 @@ func update_refuel(d: Dictionary) -> void:
 	if note == "" and float(d.to_fill) > float(d.total) - float(d.bill):
 		note = "Not enough money for a full tank: you can pump $%s more." % Fmt.num(maxi(0, int(float(d.total) - float(d.bill))))
 	_rf.note.text = note
+	_rf.note.visible = note != ""   # (an empty line still took its share of the spacing)
 	_rf.fill.text = "PUMPING..." if d.pumping else "FILL UP"
 	_rf.pay.text = ("PAY $%s & GO" % Fmt.num(ceili(float(d.bill) - 0.0001))) if float(d.bill) > 0.0 else "LEAVE"
 

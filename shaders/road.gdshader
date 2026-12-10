@@ -67,18 +67,38 @@ void fragment() {
 	float lane_i = floor((x + road_half) / 3.6);
 	float resurf = step(0.62, pnoise(vec2(lane_i * 3.7, z * 0.006), PERIOD * 0.006)) * on_road;
 	col *= 1.0 - 0.13 * resurf;
-	// repaired patches
-	col *= 1.0 - 0.08 * smoothstep(0.62, 0.66, n_mid) * on_road;
-	// tyre wear: the wheel paths darker and polished
+	// repaired patches: straight-edged rectangles of newer, darker asphalt within a lane, with a sealed seam round them
+	// (cells of 15 m along the road: a whole number of them in the scroll period, so they never jump when it wraps)
 	float lane_x = mod(x + road_half, 3.6) - 1.8;
+	float pc = floor(z / 15.0);
+	float ph = hash(vec2(lane_i * 7.13 + 1.7, pc));
+	float patch = 0.0;
+	float seam = 0.0;
+	if (ph > 0.8) {
+		float z0 = pc * 15.0 + hash(vec2(lane_i, pc + 0.37)) * 7.0;
+		float z1 = z0 + 1.8 + hash(vec2(lane_i + 0.5, pc)) * 5.5;
+		float xw = 0.9 + hash(vec2(pc, lane_i + 0.21)) * 1.4;
+		float xc = (hash(vec2(pc + 0.6, lane_i)) - 0.5) * (3.2 - xw);
+		vec2 dpt = vec2(abs(lane_x - xc) - xw * 0.5, abs(z - (z0 + z1) * 0.5) - (z1 - z0) * 0.5);
+		float edge_d = max(dpt.x, dpt.y);
+		patch = 1.0 - smoothstep(-aa, aa, edge_d);
+		seam = 1.0 - smoothstep(0.0, 0.03 + aa, abs(edge_d));
+	}
+	col = mix(col, asphalt * (0.8 + 0.1 * n_fine), patch * 0.85 * on_road);
+	// tyre wear: the wheel paths darker and polished
 	float track = exp(-pow((abs(lane_x) - 0.8) / 0.32, 2.0)) * on_road;
 	col *= 1.0 - 0.2 * track;
 	// oil drip line down the middle of each lane
 	col *= 1.0 - 0.1 * exp(-pow(lane_x / 0.24, 2.0)) * on_road;
-	// crack sealant: thin, broken, and fading out where the cracks are smaller than a pixel
-	float crack = pnoise(vec2(x * 0.9, z * 0.11), PERIOD * 0.11);
-	float tar = (1.0 - smoothstep(0.0, 0.006, abs(crack - 0.5))) * step(0.45, pnoise(vec2(x * 0.5, z * 0.5) + 7.0, PERIOD * 0.5));
-	col = mix(col, vec3(0.05), tar * 0.35 * on_road * (1.0 - smoothstep(0.03, 0.1, px)));
+	// crack sealant, as it runs on a real highway: along the joints between the lanes, and in cracks straight across a
+	// lane every so often (a little wavy, and only part of the way), fading out where it is smaller than a pixel
+	float joint_l = (1.0 - smoothstep(0.0, 0.025 + aa, abs(abs(lane_x) - 1.72 - 0.04 * sin(z * 0.37)))) * step(0.4, pnoise(vec2(x * 0.3, z * 0.2) + 3.0, PERIOD * 0.2));
+	float tc = floor(z / 24.0);
+	float th = hash(vec2(lane_i * 3.1, tc + 0.71));
+	float zc = tc * 24.0 + 4.0 + th * 16.0 + 0.12 * sin(x * 1.9 + th * 30.0);
+	float trans = (1.0 - smoothstep(0.0, 0.02 + px * 0.5, abs(z - zc))) * step(0.55, th) * step(abs(lane_x - (th - 0.5) * 2.0), 1.1 + th * 0.7);
+	float tar = max(max(joint_l, trans), seam * 0.8);
+	col = mix(col, vec3(0.05), tar * 0.4 * on_road * (1.0 - smoothstep(0.03, 0.1, px)));
 
 	if (ax > road_half) {
 		col = shoulder * (0.9 + 0.1 * n_fine + 0.06 * n_big);

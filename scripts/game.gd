@@ -532,6 +532,12 @@ func _ready() -> void:
 	_flash = ColorRect.new()
 	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_flash.color = Color(1, 0.24, 0.16, 0.0)
+	# a hit reddens the edges of the screen (it used to tint the whole of it, the road and the car you were steering)
+	var fsh := Shader.new()
+	fsh.code = "shader_type canvas_item;\nvoid fragment() {\n\tvec2 d = (SCREEN_UV - 0.5) * vec2(1.0, 1.15);\n\tfloat r = length(d) * 1.4;\n\tCOLOR.a *= smoothstep(0.38, 1.0, r) * 1.6 + 0.08;\n}\n"
+	var fmat := ShaderMaterial.new()
+	fmat.shader = fsh
+	_flash.material = fmat
 	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.root.add_child(_flash)
 	hud.root.move_child(_flash, 0)
@@ -1637,7 +1643,7 @@ func _retire(c: Vehicle) -> void:
 	_retired[c.id] = replay.clock
 
 
-func _start_boss() -> void:
+func _start_boss(rematch := false) -> void:
 	run.b_len = Data.BOSS_RACE_LENGTH
 	var left := _route_end() - player.z
 	if _marks_on() and run.stage >= Data.STAGES:
@@ -1728,7 +1734,8 @@ func _start_boss() -> void:
 		c.b_ahead = c.z > boss.z + boss.l
 		c.b_min = 99.0
 		c.b_cut = false
-	hud.banner("VS " + String(bi.full).to_upper(), "OUT-SCORE %s IN %s" % [Data.boss_skill_name(run.stage), Fmt.km(run.b_len)], "alert")
+	# (the one banner for the start of a race: its callers used to put up one of their own as well, so two said the same)
+	hud.banner(("REMATCH · VS " if rematch else "VS ") + String(bi.full).to_upper(), ("%s RIVAL · OUT-SCORE HIM IN %s" % [Data.boss_skill_name(run.stage), Fmt.km(run.b_len)]).to_upper(), "alert")
 
 
 var _bdbg := {}
@@ -3244,8 +3251,6 @@ func _end_run(reason: String) -> void:
 	Save.data.runs += 1
 	Save.persist()
 	var notes: Array[String] = []
-	if best:
-		notes.append("New best run.")
 	if run.cash_bonus > 0:
 		notes.append("Includes $%s in boss prizes and deals." % Fmt.num(run.cash_bonus))
 	if run.fuel_paid > 0:
@@ -3280,7 +3285,7 @@ func _end_run(reason: String) -> void:
 	state = S.OVER
 	hud.set_play_visible(false)
 	hud.crash_hint(false)
-	hud.show_over(reason, Fmt.num(score), Fmt.km(dist), str(bosses), "+$" + Fmt.num(earned), " ".join(notes))
+	hud.show_over(reason, Fmt.num(score), Fmt.km(dist), str(bosses), "+$" + Fmt.num(earned), " ".join(notes), best)
 	if autotest and _test_replay < 0.0 and not _test_hold_over:
 		_start_run()
 
@@ -4224,9 +4229,8 @@ func _update_run(dt: float) -> void:
 				if _station_busy():
 					run.rematch_t = 0.5  # after the fuel stop
 				else:
-					_start_boss()
+					_start_boss(true)
 					_boss_music(true)
-					hud.banner("REMATCH", "OUT-SCORE HIM IN %s" % Fmt.km(run.b_len), "alert")
 			return
 		var r := _stage_req()
 		if (run.stage_dist >= r.d or run.stage_score >= r.p) and not _station_busy():
@@ -4242,7 +4246,6 @@ func _update_run(dt: float) -> void:
 				_start_cop()
 			else:
 				_start_boss()
-				hud.banner(String(run.b_info.full).to_upper(), "OUT-SCORE HIM IN %s" % Fmt.km(run.b_len), "alert")
 	elif run.phase == "cop":
 		run.cop_t += dt
 		run.siren_t -= dt
@@ -5923,6 +5926,9 @@ func _on_act(action: String, arg: String) -> void:
 						first = bb
 			hud.show_pick("Copperhead beaten · +$200 prize", "The Copperhead is now for sale in the Garage. Choose one upgrade for the rest of this run.",
 				[first, Data.BOONS[10], demo_deal])
+		"over_demo":  # test aid (--open=over_demo): the run's end after a good run, with a new best, to see how it looks
+			hud.show_over("Out of lives", Fmt.num(184250), Fmt.km(23400.0), "2", "+$" + Fmt.num(6420),
+				"Includes $2,000 in boss prizes and deals. Fuel cost $380 this run. $1,580 more for the Vector GS.", true)
 		"refuel_demo":  # test aid (--open=refuel_demo): the pump screen at a stop where the prices have climbed a long way, to see how it fits
 			hud.show_refuel({"name": "Interstate Oil", "grade": "premium", "prices": {"regular": 41.59, "mid": 46.59, "premium": 56.59}, "rise": 0.17,
 				"fuel": 9.5, "tank": 52.0, "litres": 12.3, "bill": 696.0, "pumping": false, "bank": 12400, "run": 3400, "total": 15800, "to_fill": 2410.0,

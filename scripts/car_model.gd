@@ -2952,6 +2952,14 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 				_body.add_child(pl)
 				_plate_label = pl
 				_lod(pl, 0.0, 45.0)
+				var fp: Dictionary = kit.get("front_plate", {})
+				if not fp.is_empty():   # ...and on the front plate, where the body has an upright one
+					var fl := pl.duplicate() as Label3D
+					fl.rotation.y = PI
+					fl.position = Vector3(float(fp.x), float(fp.y), float(fp.z) - 0.004)
+					_body.add_child(fl)
+					_front_plate_label = fl
+					_lod(fl, 0.0, BADGE_RANGE)
 		if style.has("badge"):
 			# the car's name: real letters, set into the tail (CarLettering)
 			for mi: MeshInstance3D in CarLettering.badge(shape_id, String(style.badge)):

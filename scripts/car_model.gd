@@ -2370,13 +2370,10 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			names.append("under")
 			mat_names.append(CHIN_SURFACE)
 	if pr.get("truck", false):
-		_truck_lamps(kit, body, names, mat_names)
+		var ta := _truck_lamps(kit, body, names, mat_names, lq)
 		if not lq:   # (its lamp clusters' lit strips, for the far-away stand-ins as any car's)
-			var tm: ArrayMesh = kit.tails
-			var ta := tm.surface_get_arrays(tm.get_surface_count() - 1)
 			var tP: PackedVector3Array = ta[Mesh.ARRAY_VERTEX]
-			var tI: PackedInt32Array = ta[Mesh.ARRAY_INDEX] if ta[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(tP.size()))
-			_lamp_bin(lamp_bins, tP, ta[Mesh.ARRAY_NORMAL], tI)
+			_lamp_bin(lamp_bins, tP, ta[Mesh.ARRAY_NORMAL], PackedInt32Array(range(tP.size())))
 	if not lens_arr.is_empty():
 		var tm: ArrayMesh = kit.get("tails", ArrayMesh.new())
 		tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, lens_arr)
@@ -2697,10 +2694,12 @@ static func _truck_hardware(sname: String) -> Array:
 	return out
 
 
-## The lorry's rear lamps: in each cluster a red lens (LENS_SURFACE, a surface of the body) with a lit strip on it (in the
-## tail lamps, TAIL_SURFACE), and a red marker lamp at each top corner of the box (lit with the tail lamps): the same
-## materials as every other car's tail lamps.
-static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_names: Array) -> void:
+## The lorry's rear lamps: in each cluster a red lens with a lit strip on it (TAIL_SURFACE), and a red marker lamp at each
+## top corner of the box (a lens with a small lit strip on its face): the same materials as every other car's tail lamps.
+## Near, the lens is the last surface of the tail lamps (kit.tail_lens), lit with them and brighter when braking, as a
+## model's lens is; on the light body (`lq`) it is a surface of the body (LENS_SURFACE), which build() lights the same.
+## Returns the lit strips' arrays (the far lamps are binned from them).
+static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_names: Array, lq := false) -> Array:
 	var lx0: float = TRUCK_LAMP_X[0]
 	var lx1: float = TRUCK_LAMP_X[1]
 	var ly0: float = TRUCK_LAMP_Y[0]
@@ -2716,13 +2715,9 @@ static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_nam
 		_box(lit, Vector3(s * (a + b) / 2.0, (ly0 + ly1) / 2.0, TRUCK_LENS_Z + 0.002), Vector3(b - a - 0.03, 0.034, 0.004))
 		_box(lit, Vector3(s * (a + b) / 2.0, ly1 - 0.03, TRUCK_LENS_Z + 0.002), Vector3(b - a - 0.03, 0.012, 0.004))
 		var cb: AABB = kit.get("cargo_box", AABB(Vector3(-1.25, 1.15, -8.5), Vector3(2.5, 2.75, 8.5)))
-		_box(lit, Vector3(s * (cb.end.x - 0.07), cb.end.y - 0.06, cb.end.z + 0.012), Vector3(0.1, 0.05, 0.03))
-	var la := lens.commit_to_arrays()
-	la[Mesh.ARRAY_INDEX] = PackedInt32Array(range((la[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()))   # (the body's surfaces are indexed)
-	body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, la)
-	_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, la)
-	names.append("dark")
-	mat_names.append(LENS_SURFACE)
+		var mk := Vector3(s * (cb.end.x - 0.07), cb.end.y - 0.06, cb.end.z + 0.012)   # (the marker: its red lens, a strip on its face)
+		_box(lens, mk, Vector3(0.1, 0.05, 0.03))
+		_box(lit, mk + Vector3(0, 0, 0.016), Vector3(0.07, 0.016, 0.004))
 	var ta := lit.commit_to_arrays()
 	var uv := PackedVector2Array()
 	uv.resize((ta[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
@@ -2731,8 +2726,20 @@ static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_nam
 	var tm: ArrayMesh = kit.get("tails", ArrayMesh.new())
 	tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ta)
 	_keep_arrays(tm, Mesh.PRIMITIVE_TRIANGLES, ta)
+	var la := lens.commit_to_arrays()
+	la[Mesh.ARRAY_INDEX] = PackedInt32Array(range((la[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()))   # (the body's surfaces are indexed)
+	if lq:
+		body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, la)
+		_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, la)
+		names.append("dark")
+		mat_names.append(LENS_SURFACE)
+	else:
+		tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, la)
+		_keep_arrays(tm, Mesh.PRIMITIVE_TRIANGLES, la)
+		kit["tail_lens"] = tm.get_surface_count() - 1
 	kit["tails"] = tm
 	kit["tail_name"] = TAIL_SURFACE
+	return ta
 
 
 static func _truck_kit() -> Dictionary:

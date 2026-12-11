@@ -2,9 +2,11 @@ extends Node
 ## Measures the shell of every imported car body (CarModel._shell_of: for each spot on the floor plan the lowest roof, and
 ## for each height how far out the walls are, which keeps the cockpit and the cabin inside the bodywork) and writes the
 ## lot to assets/models/car_shells.shells, which the game reads instead of measuring (that took 60 to 150 ms for each body,
-## in the middle of a race for a boss's). Run it again whenever a car mesh (assets/models/*.mesh), a car's size or the
-## measuring changes (the game ignores a baked shell whose mesh file is not the size it was measured for, and measures
-## that body itself, which is the slow way; `tools/kit_test.tscn -- --verify` says whether the baked ones are right):
+## in the middle of a race for a boss's), and the far lorry's window surround with them (CarModel._truck_gaskets: 16 ms of
+## script, for the same triangles every time). Run it again whenever a car mesh (assets/models/*.mesh), a car's size or
+## the measuring (or the lorry's surround) changes (the game ignores a baked shell whose mesh file is not the size it was
+## measured for, and measures that body itself, which is the slow way; `tools/kit_test.tscn -- --verify` says whether the
+## baked ones are right):
 ##   godot --headless --path . tools/bake_shells.tscn
 
 func _ready() -> void:
@@ -16,12 +18,13 @@ func _ready() -> void:
 		return
 	f.store_var({"version": CarModel.SHELLS_VERSION, "shells": CarModel.baked_now})
 	f.close()
-	print("baked %d shells for %d meshes into %s (%d bytes)" % [CarModel.baked_now.size(), n, CarModel.SHELLS_FILE, FileAccess.get_file_as_bytes(CarModel.SHELLS_FILE).size()])
+	var parts := CarModel.baked_now.keys().filter(func(k: String) -> bool: return k.ends_with("|gaskets")).size()
+	print("baked %d shells and %d surrounds for %d meshes into %s (%d bytes)" % [CarModel.baked_now.size() - parts, parts, n, CarModel.SHELLS_FILE, FileAccess.get_file_as_bytes(CarModel.SHELLS_FILE).size()])
 	get_tree().quit()
 
 
-## Measure every imported body's shell afresh (into CarModel.baked_now): how many meshes it went through. Used by
-## tools/kit_test.gd's --verify too.
+## Measure every imported body's shell (and the light lorry's surround) afresh, into CarModel.baked_now: how many meshes
+## it went through. Used by tools/kit_test.gd's --verify too.
 static func measure_all() -> int:
 	CarModel.bake_mode = true
 	CarModel.baked_now = {}

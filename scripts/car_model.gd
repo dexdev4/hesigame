@@ -2560,7 +2560,7 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			if not hw.is_empty():
 				_append_arrays(arr, hw)
 			if sname == "dark" or sname == "gloss":
-				_append_arrays(arr, _truck_gaskets(surfs, lq)[sname])
+				_append_arrays(arr, _truck_gaskets(surfs, lq, mesh_path, mesh_size)[sname])
 			if sname == "chrome" and lq:
 				_append_arrays(arr, _truck_hardware("mirror_far"))
 			P = arr[Mesh.ARRAY_VERTEX]
@@ -3128,11 +3128,18 @@ static func _truck_slivers(surfs: Array) -> void:
 ## quad across each band (round the windscreen 6 mm proud and over the skin's creases under it, _gasket's `cover`: on the
 ## corners where the cab turns, the coarse skin hid it in pieces) and the panel in 2 x 4 quads. From 18 m its windows'
 ## edges were a sawtooth between the red and the glass, as the near one's are up close. ~190 triangles, ~2,600 near.
+## The light one is baked (with the shells, tools/bake_shells.gd) for its mesh file, `src`, `size` bytes long: working it
+## out is 16 ms of script on a desktop (five times the rest of the light lorry's build), for the same triangles every time.
 const TRUCK_GASKET_THIN := 0.003
-static func _truck_gaskets(surfs: Array, lq := false) -> Dictionary:
+static func _truck_gaskets(surfs: Array, lq := false, src := "", size := -1) -> Dictionary:
 	var key := "gaskets_lq" if lq else "gaskets"
 	if _truck_parts.has(key):
 		return _truck_parts[key]
+	if lq and src != "":
+		var b := _baked_entry(src + "|gaskets", size)
+		if not b.is_empty():
+			_truck_parts[key] = {"dark": b.dark, "gloss": b.gloss}
+			return _truck_parts[key]
 	var front := PackedVector3Array()   # (the cab's skin round the windows: its paint, glass and black trim)
 	var side := PackedVector3Array()
 	for sf in surfs:
@@ -3193,6 +3200,8 @@ static func _truck_gaskets(surfs: Array, lq := false) -> Dictionary:
 			_quad(gl, grid_pts[r][k], grid_pts[r][k + 1], grid_pts[r + 1][k + 1], grid_pts[r + 1][k], Vector3.FORWARD)
 	var out := {"dark": st.commit_to_arrays(), "gloss": gl.commit_to_arrays()}
 	_truck_parts[key] = out
+	if lq and src != "" and bake_mode:
+		baked_now[src + "|gaskets"] = {"size": size, "dark": out.dark, "gloss": out.gloss}
 	return out
 
 
@@ -4537,10 +4546,10 @@ static func _clamp_mesh(m: ArrayMesh, shell: Dictionary) -> ArrayMesh:
 ## game: measuring one means reading a body's whole mesh back from the graphics card and going over every one of its
 ## triangles in script, which took 60 to 150 ms for each body (a boss's: 0.2 to 0.7 s on a phone, in the middle of a race).
 ## A shell is for a mesh file and the size of the car (what it was measured for), and is only used if the file is the size
-## it was when it was measured.
+## it was when it was measured. The far lorry's window surround is baked with them (_truck_gaskets: 16 ms of script).
 const SHELLS_FILE := "res://assets/models/car_shells.shells"
 const SHELLS_VERSION := 1
-static var bake_mode := false      # tools/bake_shells.gd: measure every shell afresh, and note it in baked_now
+static var bake_mode := false      # tools/bake_shells.gd: measure every shell (and surround) afresh, noted in baked_now
 static var baked_now := {}
 static var _baked := {}
 static var _baked_ready := false
@@ -4552,6 +4561,11 @@ static func _shell_key(mesh_path: String, sh: Dictionary) -> String:
 
 ## The baked shell of a mesh file (`size` bytes long) for a car of this size, or {} if there is none to be trusted.
 static func _baked_shell(mesh_path: String, size: int, sh: Dictionary) -> Dictionary:
+	return _baked_entry(_shell_key(mesh_path, sh), size)
+
+
+## What is baked under `key` for a mesh file `size` bytes long, or {} if nothing is to be trusted (or when baking).
+static func _baked_entry(key: String, size: int) -> Dictionary:
 	if bake_mode:
 		return {}
 	if not _baked_ready:
@@ -4561,7 +4575,7 @@ static func _baked_shell(mesh_path: String, size: int, sh: Dictionary) -> Dictio
 			var d: Variant = f.get_var()
 			if d is Dictionary and int((d as Dictionary).get("version", 0)) == SHELLS_VERSION:
 				_baked = (d as Dictionary).get("shells", {})
-	var e: Variant = _baked.get(_shell_key(mesh_path, sh))
+	var e: Variant = _baked.get(key)
 	if e is Dictionary and int((e as Dictionary).get("size", -1)) == size:
 		return e
 	return {}

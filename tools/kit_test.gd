@@ -3,7 +3,8 @@ extends Node
 ## quicker can be shown not to have changed a vertex):
 ##   godot --headless --path . tools/kit_test.tscn            (times, and one fingerprint for every kit)
 ##   godot --headless --path . tools/kit_test.tscn -- --print  (one line for each kit and mesh: to diff two builds)
-##   godot --headless --path . tools/kit_test.tscn -- --verify (are the baked shells what measuring now gives?)
+##   godot --headless --path . tools/kit_test.tscn -- --verify (are the baked shells, and the far lorry's window surround,
+##                                                               what measuring now gives?)
 ##   godot --headless --path . tools/kit_test.tscn -- --plates  (only the plate check below; with --plate-mesh=SHAPE:PATH
 ##                                                               it reads that body's near mesh from PATH instead)
 ## Every kit the game uses is built for the first time, in the order the game meets them: each of the cars (its own style:
@@ -143,8 +144,9 @@ func _mesh_surfaces(path: String) -> Array:
 	return out
 
 
-## Is every baked shell (assets/models/car_shells.shells) what measuring the body now gives? (Run it after changing a car
-## mesh, a car's size or CarModel._shell_of; if it says no, run tools/bake_shells.tscn.)
+## Is every baked shell (assets/models/car_shells.shells) what measuring the body now gives, and the far lorry's window
+## surround baked with them what CarModel._truck_gaskets gives? (Run it after changing a car mesh, a car's size,
+## CarModel._shell_of or the lorry's surround; if it says no, run tools/bake_shells.tscn.)
 func _verify_shells() -> void:
 	var f := FileAccess.open_compressed(CarModel.SHELLS_FILE, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
 	var baked := {}
@@ -166,7 +168,7 @@ func _verify_shells() -> void:
 		if not fresh.has(k):
 			print("UNUSED   %s" % k)
 			bad += 1
-	print("== %d meshes, %d shells measured now, %d baked: %s" % [n, fresh.size(), baked.size(), "all the same" if bad == 0 else "%d wrong: run tools/bake_shells.tscn" % bad])
+	print("== %d meshes, %d shells (and surrounds) measured now, %d baked: %s" % [n, fresh.size(), baked.size(), "all the same" if bad == 0 else "%d wrong: run tools/bake_shells.tscn" % bad])
 	get_tree().quit(1 if bad > 0 else 0)
 
 

@@ -3310,6 +3310,10 @@ static func _skin_depth(tris: PackedVector3Array, g: Dictionary, iu: int, iv: in
 ## A band `half_w` either side of a closed outline (2D, in the iu/iv axes), `rows` quads across, each point on the skin
 ## (tris, g: _skin_grid) `lift` out along axis `id` (`sgn` the outward way, `depth` where the skin is if none is found);
 ## with `cover`, out from the skin halfway to the points either side of it across the band too, where that stands further.
+## (Where the skin turns away under a band one quad across, as at the lorry cab's front corners, its outer row then stands
+## up to 3 cm off it. Car materials are drawn from both sides, so there the band's back shows past the cab's outline, a
+## dark strip about 1.5 cm wide (under a pixel from 18 m, and the near band shows one too). Keeping that row on its own
+## skin let the skin through a quarter of the band seen from in front, and a second row across still 6 %.)
 static func _gasket(st: SurfaceTool, loop: Array, half_w: float, rows: int, tris: PackedVector3Array, g: Dictionary, iu: int,
 		iv: int, id: int, sgn: float, depth: float, lift := 0.004, cover := false) -> void:
 	var n := loop.size()

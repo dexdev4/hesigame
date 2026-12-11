@@ -1,0 +1,97 @@
+{
+ "wheels": [
+  {
+   "file": "wheel_fl.mesh",
+   "pos": [
+    -0.835,
+    0.335,
+    -3.539
+   ],
+   "style": "spoke",
+   "n": 10,
+   "cap": "rim"
+  },
+  {
+   "file": "wheel_fr.mesh",
+   "pos": [
+    0.835,
+    0.335,
+    -3.539
+   ],
+   "style": "spoke",
+   "n": 10,
+   "cap": "rim"
+  },
+  {
+   "file": "wheel_rl.mesh",
+   "pos": [
+    -0.825,
+    0.35,
+    -0.889
+   ],
+   "style": "spoke",
+   "n": 10,
+   "cap": "rim"
+  },
+  {
+   "file": "wheel_rr.mesh",
+   "pos": [
+    0.825,
+    0.35,
+    -0.889
+   ],
+   "style": "spoke",
+   "n": 10,
+   "cap": "rim"
+  }
+ ],
+ "calipers": [
+  {
+   "file": "caliper_fl.mesh",
+   "pos": [
+    -0.835,
+    0.335,
+    -3.539
+   ]
+  },
+  {
+   "file": "caliper_fr.mesh",
+   "pos": [
+    0.835,
+    0.335,
+    -3.539
+   ]
+  },
+  {
+   "file": "caliper_rl.mesh",
+   "pos": [
+    -0.825,
+    0.35,
+    -0.889
+   ]
+  },
+  {
+   "file": "caliper_rr.mesh",
+   "pos": [
+    0.825,
+    0.35,
+    -0.889
+   ]
+  }
+ ],
+ "cabin": "interior.mesh",
+ "steer": {
+  "file": "steeringwheel.mesh",
+  "pos": [
+   -0.37,
+   0.66,
+   -2.479
+  ],
+  "rot": [
+   -0.1908089953765448,
+   0.0,
+   0.0,
+   0.981627183447664
+  ]
+ }
+}

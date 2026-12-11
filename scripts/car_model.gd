@@ -4069,6 +4069,9 @@ static func _plate_frame(arr: Array, r: Dictionary, facing: float) -> void:
 const DRAW_DISTANCE := 360.0
 ## Beyond this a car is a few dozen pixels wide: the light body and wheels take over.
 const LOD_NEAR := 40.0
+## How far past a car's hand-over its far tail lamps grow in (shaders/car_lamp_far.gdshader, car_lamp_halo: `near` + 6 m),
+## and so how much further its detailed tail lamps are drawn, under them.
+const LAMP_GROW := 6.0
 ## The names on the cars show within this many metres (a letter is two pixels high beyond it).
 const BADGE_RANGE := 32.0
 
@@ -4193,10 +4196,13 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	_tails = _light(kit.tails, null)
 	if _tail_lens_i >= 0 and _tails_lq:   # (past that, the light body's own lamps, lit the same)
 		_tails_far = _light(_tails_lq, null)
-		_lod(_tails_far, lnear, DRAW_DISTANCE)
+		_lod(_tails_far, lnear + LAMP_GROW, DRAW_DISTANCE)
 	_dress_tails(false)
 	if _tail_lens_i >= 0:
-		_lod(_tails, 0.0, lnear)   # (past that, the light body's own lens and lamps, lit the same, and the far lamps)
+		# (past that, the light body's own lens and lamps, lit the same, and the far lamps; the detailed lamps stay till the
+		# far lamps have grown in over them: the light body's are a tenth of their triangles, and of most cars' lamps a few
+		# scraps, so at the hand-over the lamps shrank to a dot from behind and blinked out from the rear three-quarter)
+		_lod(_tails, 0.0, lnear + LAMP_GROW if _tails_far else lnear)
 	if kit.has("brake"):   # the third brake light (and a copy of its housing's lens), lit only while braking
 		_brake_mi = _light(kit.brake, null)
 		var nb := (kit.brake as ArrayMesh).get_surface_count()

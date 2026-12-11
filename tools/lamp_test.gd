@@ -102,6 +102,11 @@ func _check_far(id: String, m: CarModel) -> void:
 			_fail("%s: a far tail lamp spans y %.2f-%.2f, its lamps %.2f-%.2f" % [id, V[i].y - H[i].y, V[i].y + H[i].y, lo[sd], hi[sd]])
 
 
+## Where the car hands over to its light body (its kit's lod_near: where its detailed body is drawn to).
+static func _lod_near(m: CarModel) -> float:
+	return m._body_mi.visibility_range_end if m._body_mi.visibility_range_end > 0.0 else CarModel.LOD_NEAR
+
+
 ## Where Godot measures an instance's visibility range from: the centre of its box (its own custom_aabb, else its mesh's),
 ## in world space.
 static func _range_centre(gi: GeometryInstance3D) -> Vector3:
@@ -112,9 +117,11 @@ static func _range_centre(gi: GeometryInstance3D) -> Vector3:
 	return gi.global_transform * b.get_center()
 
 
-## The detailed tail lamps, the light body's and the far quads hand over at one distance from one centre: no band where
-## none of them is drawn (the detailed lamps' box once reached up to the third brake light, half a metre forward of the far
-## ones', and every car's lamps went dim for a moment at 23-25 m), and none culled early by a box that does not hold it.
+## The detailed tail lamps, the light body's and the far quads hand over from one centre: no band where none of them is
+## drawn (the detailed lamps' box once reached up to the third brake light, half a metre forward of the far ones', and
+## every car's lamps went dim for a moment at 23-25 m), and none culled early by a box that does not hold it. The far quads
+## come in at the car's hand-over and grow in over CarModel.LAMP_GROW; the detailed lamps stay till then, and hand over to
+## the light body's own there, at one distance.
 func _check_handover(id: String, m: CarModel) -> void:
 	var near_lod := m._tails.visibility_range_end > 0.0
 	var gis: Array[GeometryInstance3D] = []
@@ -127,15 +134,17 @@ func _check_handover(id: String, m: CarModel) -> void:
 	if gis.size() < 2:
 		return
 	var c0 := _range_centre(gis[0])
-	var at: float = m._tails.visibility_range_end if near_lod else gis[0].visibility_range_begin
+	var lnear := _lod_near(m)
+	var past := lnear + CarModel.LAMP_GROW if m._tails_far else lnear   # (where the detailed lamps hand over)
 	for gi in gis:
 		var c := _range_centre(gi)
 		if c.distance_to(c0) > 0.001:
 			_fail("%s: %s hand over from %s, %.2f m from the other tail lamps' centre %s" % [id, what[gi], c, c.distance_to(c0), c0])
 		var sw: float = gi.visibility_range_end if gi == m._tails and near_lod else gi.visibility_range_begin
-		if absf(sw - at) > 0.001 or gi.visibility_range_begin_margin != 0.0 or gi.visibility_range_end_margin != 0.0:
-			_fail("%s: %s switch at %.2f m (margins %.2f/%.2f), the other tail lamps at %.2f m" % [id, what[gi], sw,
-				gi.visibility_range_begin_margin, gi.visibility_range_end_margin, at])
+		var want := lnear if gi == m._lamp_far else past
+		if absf(sw - want) > 0.001 or gi.visibility_range_begin_margin != 0.0 or gi.visibility_range_end_margin != 0.0:
+			_fail("%s: %s switch at %.2f m (margins %.2f/%.2f), want %.2f m" % [id, what[gi], sw,
+				gi.visibility_range_begin_margin, gi.visibility_range_end_margin, want])
 		var mesh: Mesh = (gi as MeshInstance3D).mesh
 		var own: AABB = (mesh as ArrayMesh).custom_aabb if mesh is ArrayMesh and (mesh as ArrayMesh).custom_aabb.has_volume() else mesh.get_aabb()
 		if gi.custom_aabb.has_volume() and not gi.custom_aabb.grow(0.001).encloses(own):

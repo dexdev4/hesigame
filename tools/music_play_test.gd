@@ -3,8 +3,9 @@ extends SceneTree
 ## `godot --headless --path . --script tools/music_play_test.gd`
 ##
 ## A song starts where it gets going and swells in, a new encounter gets a new song, a rematch a moment after a loss clears
-## the dying song away, pausing stops it, switching the sound off silences it at once and a song that was loaded ahead
-## starts without a wait. (Takes about twenty seconds: it waits for the music to play.)
+## the dying song away, pausing stops it (and its fades), switching the sound off silences it at once (and back on during
+## an encounter brings it back), a song fading out keeps its fade, a paused song can be stopped and a song that was loaded
+## ahead starts without a wait. (Takes about twenty-five seconds: it waits for the music to play.)
 
 var _fails := 0
 var _checks := 0
@@ -104,10 +105,40 @@ func _initialize() -> void:
 	m.play()
 	check(playing_count(m) == 0 and started.size() == before, "nothing plays while it is off")
 	m.enabled = true
+	check(m.on and started.size() == before + 1, "switched back on while the encounter is still on, its music comes back in")
 	await wait(0.3)
 	m.play()
-	check(playing_count(m) == 1 and started.size() == before + 1, "and it plays again when it is on")
+	check(playing_count(m) == 1 and started.size() == before + 1, "and it plays on (asked again, the same song)")
+	m.enabled = false
+	m.stop()
+	m.enabled = true
+	check(not m.on and started.size() == before + 1, "an encounter that ended while the sound was off gets nothing when it comes back on")
 	m.halt()
+
+	print("== fading out")
+	m.play()
+	await wait(0.3)
+	var fp := current_player(m)
+	m.stop(2.0)
+	await wait(0.2)
+	m.stop(0.1)  # (the game asks again at every run start and every return to the menu)
+	await wait(0.3)
+	check(fp.playing and fp.volume_db > -55.0, "asked to stop again it keeps its fade: half a second into 2 s it is still fading (%.1f dB)" % fp.volume_db)
+	m.set_paused(true)
+	var fdb := fp.volume_db
+	await wait(0.4)
+	check(absf(fp.volume_db - fdb) < 0.05, "paused, the fade waits too (%.1f -> %.1f dB)" % [fdb, fp.volume_db])
+	m.set_paused(false)
+	await wait(1.8)
+	check(playing_count(m) == 0 and fp.stream == null, "and finishes after the pause")
+	m.play()
+	await wait(0.3)
+	fp = current_player(m)
+	m.set_paused(true)
+	m.stop(0.5)  # (END RUN from the pause menu: the game is let go of its pause the frame after)
+	m.set_paused(false)
+	await wait(0.8)
+	check(not fp.has_stream_playback() and fp.stream == null, "a song paused with the game can be stopped (it fades out once the pause is let go)")
 
 	print("== a dozen encounters")
 	var seq: Array[int] = []

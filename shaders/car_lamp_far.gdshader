@@ -12,7 +12,7 @@ uniform float level_tail = 0.4;    // how bright the tail lamps are (CarModel.se
 uniform float level_brake = 1.6;   // ...and braking
 uniform float min_px = 1.6;        // the least a lamp is across on screen, pixels
 instance uniform float lit = 0.0;          // 0 the tail lamps, 1 braking, -1 smashed (CarModel.set_brake, break_lamps)
-instance uniform float near = 22.0;        // from here it grows in (where the car's detailed lamps hand over)
+instance uniform float near = 22.0;        // from here it grows in, over 6 m (where the car's detailed lamps hand over)
 
 varying float v_level;
 
@@ -24,7 +24,7 @@ void vertex() {
 	vec3 up = mat3(MODELVIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
 	float s = length(right);   // (the car is drawn smaller as it fades into the haze: so is this)
 	vec2 h = max(UV2, vec2(min_px * 0.5 * px / max(s, 1e-4)));
-	h *= smoothstep(near + 6.0, near + 22.0, d);
+	h *= smoothstep(near, near + 6.0, d);
 	// (a hair towards the eye, so it never fights the lens it lies on)
 	VERTEX = (c + right * UV.x * h.x + up * UV.y * h.y) * 0.998;
 	NORMAL = normalize(mat3(MODELVIEW_MATRIX) * NORMAL);

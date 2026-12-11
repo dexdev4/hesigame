@@ -5,7 +5,8 @@ extends Node
 ##   only faintly by day and fully at dusk (CarModel.set_night);
 ## - the tail lamps are red (no green in their light, which tone mapping turns orange and peach), brighter while braking,
 ##   their red lens lights with them, and a crash's smashed lamps stay dark when the car brakes after it;
-## - every car with tail lamps has their far-away stand-ins (_lamp_far), and the detailed lamps hand over to them;
+## - every car with tail lamps has their far-away stand-ins (_lamp_far), standing where the lamps are, and the detailed
+##   lamps hand over to them;
 ## - the third brake light (its surface "brake~...") is there, dark, and lights only while the car brakes, and not at all once
 ##   a crash has put the lamps out;
 ## - every tail lamp surface of the model is drawn (none is dropped when a model has more than one).
@@ -47,8 +48,12 @@ func _check_tails(id: String, m: CarModel, names: Array) -> void:
 		_fail("%s: has a tail lamp lens, but none of it lights" % id)
 	if has_lens and m._tails.visibility_range_end <= 0.0:
 		_fail("%s: its detailed tail lamps are drawn at any distance" % id)
+	if m._tail_lens_i >= 0 and m._tails_lq != null and m._tails_far == null:
+		_fail("%s: its light body's own tail lamps are not drawn past the hand-over" % id)
 	if m._lamp_far == null:
 		_fail("%s: no far-away tail lamps" % id)
+	else:
+		_check_far(id, m)
 	m.set_brake(true)
 	var on := m._tails.get_surface_override_material(0) as StandardMaterial3D
 	if on == null or on.emission_energy_multiplier <= lit.emission_energy_multiplier:
@@ -62,6 +67,35 @@ func _check_tails(id: String, m: CarModel, names: Array) -> void:
 	var dull := m._tails.material_override as StandardMaterial3D
 	if dull == null or dull.emission_enabled:
 		_fail("%s: smashed tail lamps light again when it brakes" % id)
+	if m._tails_far and (m._tails_far.material_override as StandardMaterial3D).emission_enabled:
+		_fail("%s: its smashed tail lamps still light from afar" % id)
+
+
+## The far lamps stand where the lamps are: no higher or lower than what of the tail lamps faces back (a side marker's
+## faces, which turn back a little, once pulled the traffic sedan's down over its bumper as two big red squares).
+func _check_far(id: String, m: CarModel) -> void:
+	var lo := [INF, INF]
+	var hi := [-INF, -INF]
+	var tm: Mesh = m._tails.mesh
+	for s in tm.get_surface_count():
+		var a := tm.surface_get_arrays(s)
+		var P: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var N: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+		for i in P.size():
+			if N[i].z > 0.6 and P[i].y >= 0.5:
+				var sd := 0 if P[i].x < 0.0 else 1
+				lo[sd] = minf(lo[sd], P[i].y)
+				hi[sd] = maxf(hi[sd], P[i].y)
+	var fa := (m._lamp_far.mesh as ArrayMesh).surface_get_arrays(0)
+	var V: PackedVector3Array = fa[Mesh.ARRAY_VERTEX]
+	var H: PackedVector2Array = fa[Mesh.ARRAY_TEX_UV2]
+	var C: PackedColorArray = fa[Mesh.ARRAY_COLOR]
+	for i in range(0, V.size(), 6):
+		if C[i].a > 0.5:
+			continue   # (the third brake light's)
+		var sd := 0 if V[i].x < 0.0 else 1
+		if V[i].y - H[i].y < float(lo[sd]) - 0.04 or V[i].y + H[i].y > float(hi[sd]) + 0.04:
+			_fail("%s: a far tail lamp spans y %.2f-%.2f, its lamps %.2f-%.2f" % [id, V[i].y - H[i].y, V[i].y + H[i].y, lo[sd], hi[sd]])
 
 
 func _ready() -> void:

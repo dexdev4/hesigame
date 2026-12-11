@@ -1232,8 +1232,10 @@ static func wheel_kit(id: String) -> Array:
 		return _wheel_kits[id]
 	var kit: Array = []
 	if FileAccess.file_exists(WHEELS_DIR + id + ".mesh"):
-		var turn := _cpe2_mesh(WHEELS_DIR + id + ".mesh")
-		var cal := _cpe2_mesh(WHEELS_DIR + id + "_cal.mesh")
+		var turn := _cpe2_mesh(WHEELS_DIR + id + ".mesh", -1.0)   # (a design's face looks to -x)
+		var cal: ArrayMesh = null
+		if turn != null:
+			cal = _cpe2_mesh(WHEELS_DIR + id + "_cal.mesh", -1.0, turn.get_meta("depth", Vector2.ZERO))
 		if turn != null:
 			kit = [turn, cal]
 	_wheel_kits[id] = kit
@@ -1266,12 +1268,18 @@ static func _dress_kit(mi: MeshInstance3D, col: Color) -> void:
 				m = _car_shader_mat("kit|void", {"base_color": Color("#050506"), "metallic": 0.0, "roughness": 0.95, "coat": 0.0,
 					"reflect_amount": 0.02, "reflect_f0": 0.02}, true)
 			"disc":
-				m = _car_shader_mat("kit|disc", {"base_color": Color("#6d7075"), "metallic": 1.0, "roughness": 0.36, "coat": 0.0,
-					"reflect_amount": 0.5, "reflect_f0": 0.4, "metal_tint": 1.0}, true)
+				m = _disc_mat()
 			_:
 				m = _car_shader_mat("kit|chrome", {"base_color": Color("#e8ebee"), "metallic": 1.0, "roughness": 0.06, "coat": 0.0,
 					"reflect_amount": 1.1, "reflect_f0": 0.78, "metal_tint": 0.3, "env_near": 1.0}, true)
 		mi.set_surface_override_material(i, m)
+
+
+## A brake disc, the workshop designs' and the models' own: bare steel, a little duller than the rims (the shade of the
+## wheel baked into it, see _cpe2_mesh, keeps it behind the spokes).
+static func _disc_mat() -> Material:
+	return _car_shader_mat("disc", {"base_color": Color("#6d7075"), "metallic": 1.0, "roughness": 0.4, "coat": 0.0,
+		"reflect_amount": 1.0, "reflect_f0": 0.55, "metal_tint": 1.0}, true)
 
 
 ## A tyre of the garage designer's shape for a wheel design: its own outer radius, rim and width (side walls that bulge
@@ -1743,9 +1751,13 @@ static func _parts(dir: String) -> Dictionary:
 		for k in ["wheels", "calipers"]:
 			var list: Array = []
 			for w in man.get(k, []):
-				var m := _cpe2_mesh(dir + String(w.file))
+				var at := Vector3(float(w.pos[0]), float(w.pos[1]), float(w.pos[2]))
+				var dp := Vector2.ZERO   # (a calliper is shaded as deep as its wheel is)
+				if k == "calipers" and out.has("wheels"):
+					dp = (_nearest_part(out.wheels, at)[0] as ArrayMesh).get_meta("depth", Vector2.ZERO)
+				var m := _cpe2_mesh(dir + String(w.file), signf(at.x) if at.x != 0.0 else 1.0, dp)
 				if m != null:
-					list.append([m, Vector3(float(w.pos[0]), float(w.pos[1]), float(w.pos[2]))])
+					list.append([m, at])
 			if not list.is_empty():
 				out[k] = list
 		if String(man.get("cabin", "")) != "":
@@ -1763,19 +1775,41 @@ static func _parts(dir: String) -> Dictionary:
 
 
 ## A CPE2 file as a mesh whose surfaces are named by their material ("part~RRGGBB~metal~rough"): see material_of.
-static func _cpe2_mesh(path: String) -> ArrayMesh:
+## A wheel or a brake calliper (`side`: the way the wheel's face looks along x, +1 or -1; 0 for anything else) gets the
+## shade of its depth in the wheel baked into its vertex colours, which the paint shader takes as occlusion: from full
+## light on the face of the rim (`depth`: x * side there, and at the back of the rim, from the rim's own extent if not
+## given) to a little over half of it at the back, so the disc, the barrel, the calliper and the backs of the spokes recede. The tyre
+## stays as it is. The mesh keeps the depth it used (meta "depth") for its calliper.
+static func _cpe2_mesh(path: String, side := 0.0, depth := Vector2.ZERO) -> ArrayMesh:
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null or f.get_buffer(4).get_string_from_ascii() != "CPE2":
 		push_error("car part missing: %s" % path)
 		return null
 	var m := ArrayMesh.new()
 	var names: Array = []
+	var surfs: Array = []
 	for si in f.get_32():
 		var sname := f.get_buffer(f.get_32()).get_string_from_utf8()
 		var nv := f.get_32()
 		var P := _vec3s(f.get_buffer(nv * 12), nv)
 		var N := _vec3s(f.get_buffer(nv * 12), nv)
 		var idx := f.get_buffer(f.get_32() * 4).to_int32_array()
+		surfs.append([sname, P, N, idx])
+		if side != 0.0 and depth == Vector2.ZERO and (sname == "rim" or (sname.begins_with("part~") and not WHEEL_PARTS.has(sname.get_slice("~", 1)))):
+			var lo := 1e9
+			var hi := -1e9
+			for v in P:
+				lo = minf(lo, v.x * side)
+				hi = maxf(hi, v.x * side)
+			depth = Vector2(lo, hi)
+	if side != 0.0 and depth.y > depth.x:
+		m.set_meta("depth", depth)
+	for sf in surfs:
+		var sname: String = sf[0]
+		var P: PackedVector3Array = sf[1]
+		var N: PackedVector3Array = sf[2]
+		var idx: PackedInt32Array = sf[3]
+		var nv := P.size()
 		for t in range(0, idx.size(), 3):  # (glTF winds front faces anticlockwise, Godot clockwise)
 			var tmp := idx[t + 1]
 			idx[t + 1] = idx[t + 2]
@@ -1783,6 +1817,10 @@ static func _cpe2_mesh(path: String) -> ArrayMesh:
 		var C := PackedColorArray()
 		C.resize(nv)
 		C.fill(Color.WHITE)
+		if m.has_meta("depth") and not sname.begins_with("part~141519"):
+			for vi in nv:
+				var k := lerpf(0.55, 1.0, smoothstep(0.0, 1.0, (P[vi].x * side - depth.x) / (depth.y - depth.x)))
+				C[vi] = Color(k, k, k)
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = P
@@ -1833,6 +1871,8 @@ static func material_of(full: String, back := Color(0, 0, 0, 0)) -> Material:
 			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.3, "metal_tint": 0.4}, true)
 	if parts[0] == "part" and parts[1] == "141519" and metal == 0.0:   # a model's own tyre (build() gives it its size)
 		return _tyre_mat()
+	if parts[0] == "part" and parts[1] == "6d7075" and metal == 1.0:   # ...and brake disc
+		return _disc_mat()
 	if parts[0] == "gloss" and parts[1] == "14171c":   # a headlamp's housing: a smoked chrome reflector round the lenses
 		return _car_shader_mat("lamp_housing", {"base_color": Color("#4a5058"), "metallic": 1.0, "roughness": 0.14, "coat": 0.6,
 			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.42, "metal_tint": 0.3}, true)

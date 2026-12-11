@@ -2583,11 +2583,12 @@ static func _read_surfs(f: FileAccess) -> Array:
 
 
 ## The light body's tail lamp lens is lit with the lamps (build()) only where the detailed lens is (_mesh_kit): not behind
-## the car's name, round the third brake light or low on a bumper. Lit whole, the housing of a third brake light out in the
-## open (the van's, on its roof: 90 cm² of lens) lit up red with the tail lamps from the hand-over on, braking or not, and
-## so did the foot of the van's tall lamps on its bumper (inside the rear window, the light body's glass hides it). Its
-## vertices there take LENS_DARK in their alpha, which car_paint lights no lamp on (the shade of what faces the road stays
-## in the colour; a model body's alpha is 0.5): no surface, nor draw call, of its own.
+## the car's name, round the third brake light or low on a bumper. Lit whole, it was lit from the hand-over on round a
+## third brake light out in the open (the van's, on its roof: 90 cm² of lens), braking or not, and at the foot of the van's
+## tall lamps on its bumper (inside a rear window, the light body's glass hides it). Little of it faces a driver behind:
+## the van's lit lamps went from 1.35 to 1.31 of the detailed ones' at its hand-over with it, the other cars' not at all.
+## Its vertices there take LENS_DARK in their alpha, which car_paint lights no lamp on (the shade of what faces the road
+## stays in the colour; a model body's alpha is 0.5): no surface, nor draw call, of its own.
 const LENS_DARK := 0.25
 
 

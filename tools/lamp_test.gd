@@ -130,14 +130,15 @@ func _ready() -> void:
 	# by day a glint, at dusk the lamp's full glow
 	CarModel.set_night(0.0, Vector3(0, 1, 0))
 	for bl in CarModel._beam_lamps:
-		var e := (bl[0] as StandardMaterial3D).emission_energy_multiplier
-		if absf(e - float(bl[1]) * CarModel.BEAM_DAY) > 1e-4:
-			_fail("a beam lamp glows %.3f by day (want %.3f)" % [e, float(bl[1]) * CarModel.BEAM_DAY])
+		var e: Vector3 = (bl[0] as ShaderMaterial).get_shader_parameter("lamp_glow")
+		var want: Vector3 = (bl[1] as Vector3) * float(bl[2])
+		if e.distance_to(want) > 1e-4 or float(bl[2]) > CarModel.BEAM_DAY:
+			_fail("a beam lamp glows %s by day (want a glint, %s)" % [e, want])
 	CarModel.set_night(1.0, Vector3(0, -1, 0))
 	for bl in CarModel._beam_lamps:
-		var e := (bl[0] as StandardMaterial3D).emission_energy_multiplier
-		if absf(e - float(bl[1])) > 1e-4:
-			_fail("a beam lamp glows %.3f at night (want %.3f)" % [e, float(bl[1])])
+		var e: Vector3 = (bl[0] as ShaderMaterial).get_shader_parameter("lamp_glow")
+		if e.distance_to(bl[1]) > 1e-4 or e.length() < 0.5:
+			_fail("a beam lamp glows %s at night (want %s)" % [e, bl[1]])
 	CarModel.set_night(0.0, Vector3(0, 1, 0))
 	if beams == 0:
 		_fail("no car has a lamp lit with the headlights")

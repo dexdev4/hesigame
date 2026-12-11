@@ -1774,24 +1774,20 @@ static func material_of(full: String, back := Color(0, 0, 0, 0)) -> Material:
 	if parts[0] == "dark" and parts[1] == "d8dde2":   # the reversing lamps' lens: clear glass over a bright reflector
 		return _car_shader_mat("reverse_lens", {"base_color": Color("#9aa0a6"), "metallic": 0.6, "roughness": 0.12, "coat": 1.0,
 			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.3, "metal_tint": 0.4}, true)
-	if glow > 0.0:   # a lamp of the model's: lit in its own colour, as strongly as the model says
+	if parts[0] == "gloss" and parts[1] == "14171c":   # a headlamp's housing: a smoked chrome reflector round the lenses
+		return _car_shader_mat("lamp_housing", {"base_color": Color("#4a5058"), "metallic": 1.0, "roughness": 0.14, "coat": 0.6,
+			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.42, "metal_tint": 0.3}, true)
+	if glow > 0.0 and beam:
+		return _beam_lens(mkey, col, Color("#" + parts[6]), glow)
+	if glow > 0.0:   # a lamp of the model's: lit in its own colour, as strongly as the model says (a coloured one, as keeps its colour)
 		if not _mats.has(mkey):
 			var m := StandardMaterial3D.new()
 			m.albedo_color = col
 			m.roughness = rough
 			m.emission_enabled = true
 			m.emission = Color("#" + parts[6])
-			m.emission_energy_multiplier = glow
+			m.emission_energy_multiplier = _lamp_energy(m.emission, glow)
 			m.cull_mode = BaseMaterial3D.CULL_DISABLED
-			if beam:
-				# by day the headlights are off: the lens is glass over a bright reflector, with only a glint of the bulb in it;
-				# at dusk it lights as the model says (set_night)
-				# (an amber lens keeps its colour; a clear one over a projector or a bulb reads dark, as glass does)
-				m.albedo_color = col * (0.85 if col.s > 0.4 else BEAM_LENS)
-				m.metallic = 0.15
-				m.roughness = minf(rough, 0.06)
-				m.emission_energy_multiplier = glow * lerpf(BEAM_DAY, 1.0, night)
-				_beam_lamps.append([m, glow])
 			_mats[mkey] = m
 		return _mats[mkey]
 	# everything else in the car paint shader, drawn from both sides as the model's materials are, with its clear coat
@@ -1800,10 +1796,43 @@ static func material_of(full: String, back := Color(0, 0, 0, 0)) -> Material:
 		"reflect_f0": lerpf(0.04, 0.75, metal) * (1.0 - rough * 0.5), "metal_tint": clampf(metal * 2.0, 0.0, 1.0)}, true, back)   # (a metal's reflections take its colour: dark metal stays dark)
 
 
-## A model's lamps that are lit with the headlights ([material, its full glow]): set_night turns them up at dusk.
+## A model's lamps that are lit with the headlights ([material, its full glow, linear]): set_night turns them up at dusk.
 static var _beam_lamps: Array = []
-const BEAM_DAY := 0.05    # how lit they are by day (a glint)
-const BEAM_LENS := 0.2    # a clear lens's colour by day, against the lamp's own: dark glass
+const BEAM_DAY := 0.02    # how lit they are by day (a glint of the bulb in the glass)
+const AMBER_GLOW := Vector3(1.0, 0.195, 0.0)   # amber light (#ff7a00, linear), as bright as keeps its colour (_lamp_energy)
+
+
+## A lamp lit with the headlights (a projector, a bulb, an amber parking lamp): glass, in the car paint shader so it shows
+## the sky as the lens of a real lamp does, with the lamp's light behind it (lamp_glow): by day only a glint, at dusk as
+## bright as the model says (set_night). A projector's lens is dark glass; a bulb's (a warm one: the classic lamps) is
+## clear glass over its silvered bowl; amber glass is amber.
+static func _beam_lens(mkey: String, col: Color, glow_col: Color, glow: float) -> ShaderMaterial:
+	if _mats.has(mkey):
+		return _mats[mkey]
+	var amber := col.s > 0.4
+	var bowl := not amber and col.b < col.r   # (a warm lamp: a bulb in a reflector)
+	var lc := glow_col.srgb_to_linear()
+	var full := AMBER_GLOW * 1.1 if amber else Vector3(lc.r, lc.g, lc.b) * glow
+	var look := {"base_color": Color("#14181e"), "metallic": 0.0, "roughness": 0.05, "coat": 1.0, "coat_roughness": 0.02,
+		"reflect_amount": 1.0, "reflect_f0": 0.05, "metal_tint": 0.0}
+	if amber:
+		look.base_color = Color("#b35a0c")
+	elif bowl:
+		look.merge({"base_color": Color("#8d939a"), "metallic": 0.7, "roughness": 0.16, "reflect_f0": 0.3, "metal_tint": 0.25}, true)
+	var m := _car_shader_mat(mkey, look, true)
+	m.set_shader_parameter("lamp_glow", full * lerpf(0.0 if amber else BEAM_DAY, 1.0, night))
+	_beam_lamps.append([m, full, 0.0 if amber else BEAM_DAY])
+	return m
+
+
+## How hard a coloured lamp may glow and keep its colour: tone mapping washes a strong colour out towards white (and a
+## red one through orange and peach), so a saturated lamp is held to about 1.1 in its brightest channel. White and
+## near-white lamps glow as asked.
+static func _lamp_energy(c: Color, glow: float) -> float:
+	if c.s <= 0.5:
+		return glow
+	var lc := c.srgb_to_linear()
+	return minf(glow, 1.1 / maxf(maxf(lc.r, lc.g), maxf(lc.b, 0.001)))
 
 
 ## Put the materials on a mesh whose surfaces are named by their material.
@@ -2967,7 +2996,7 @@ static func set_night(k: float, sun_dir: Vector3, zenith: Color = DAY_ENV.env_ze
 	for halo in [false, true]:
 		_headlens_mat(halo).emission_energy_multiplier = lerpf(2.2, 6.0, k)
 	for bl in _beam_lamps:
-		(bl[0] as StandardMaterial3D).emission_energy_multiplier = float(bl[1]) * lerpf(BEAM_DAY, 1.0, k)
+		(bl[0] as ShaderMaterial).set_shader_parameter("lamp_glow", (bl[1] as Vector3) * lerpf(float(bl[2]), 1.0, k))
 	if _mirror_mat:
 		_mirror_mat.albedo_color = Color.WHITE.lerp(Color(0.22, 0.22, 0.25), k)
 	for key in _mats:

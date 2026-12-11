@@ -1072,7 +1072,7 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 		return _meshes[key]
 	if lq:
 		var t1 := PerfProbe.t()
-		var lm := _wheel_mesh_lq(key, r, width, rim_frac)
+		var lm := _wheel_mesh_lq(key, r, width, rim_frac, style)
 		PerfProbe.note("wheel mesh (far)", t1)
 		return lm
 	var t0 := PerfProbe.t()
@@ -1195,8 +1195,9 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 	return m
 
 
-## The far-away wheel: a plain tyre, a rim disc and a dark centre.
-static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float) -> ArrayMesh:
+## The far-away wheel: a plain tyre, the rim's face inside a dark ring (its barrel) round a dark centre, and on a wheel
+## with spokes the dark gaps between five of them, so it still reads as a wheel rather than a disc.
+static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float, style := "") -> ArrayMesh:
 	var hw := width / 2.0
 	var rr := r * rim_frac
 	var tire := _new_st()
@@ -1204,9 +1205,19 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float)
 		Vector2(lerpf(rr, r, 0.55), hw + 0.01), Vector2(rr, hw - 0.02)], 14)
 	var rim := _new_st()
 	var dark := _new_st()
+	var spoked := not ["steel", "aero", "hubcap", "vent"].has(style)
 	for side in [-1.0, 1.0]:
-		_cyl(rim, Vector3(side * (hw - 0.03), 0, 0), rr, 0.02, Vector3.RIGHT, 14)
-		_cyl(dark, Vector3(side * (hw - 0.018), 0, 0), rr * 0.45, 0.006, Vector3.RIGHT, 10)
+		_cyl(rim, Vector3(side * (hw - 0.03), 0, 0), rr * 0.9, 0.02, Vector3.RIGHT, 14)
+		_cyl(dark, Vector3(side * (hw - 0.04), 0, 0), rr, 0.02, Vector3.RIGHT, 14)
+		_cyl(dark, Vector3(side * (hw - 0.018), 0, 0), rr * (0.3 if spoked else 0.45), 0.006, Vector3.RIGHT, 10)
+		if spoked:
+			var x: float = side * (hw - 0.0185)
+			for k in 5:
+				var a := TAU * (k + 0.5) / 5.0
+				var q: Array = []
+				for c in [[0.36, -0.2], [0.36, 0.2], [0.8, 0.32], [0.8, -0.32]]:
+					q.append(Vector3(x, cos(a + float(c[1])) * rr * float(c[0]), sin(a + float(c[1])) * rr * float(c[0])))
+				_quad(dark, q[0], q[1], q[2], q[3], Vector3(side, 0, 0))
 	var m := ArrayMesh.new()
 	tire.commit(m)
 	rim.commit(m)
@@ -2654,7 +2665,9 @@ var paint_color := Color(0.8, 0.8, 0.82)  # its body colour (the bits that fly o
 var _sig_l: MeshInstance3D
 var _sig_r: MeshInstance3D
 var _body: Node3D
-var _wheels: Array[Node3D] = []
+var _wheels: Array[Node3D] = []     # by wheel: its knuckle (where its hub is; the front ones steer), which holds its calliper
+var _spinners: Array[Node3D] = []   # ...and what turns with the wheel, on the knuckle
+var _wheel_rs: Array[float] = []    # ...and its radius (a model with bigger tyres at the back has two)
 var _wheel_steer := 0.0  # road-wheel angle of the front wheels, radians (+ = right)
 var _wheel_r := 0.32
 var _spin := 0.0
@@ -2961,23 +2974,37 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	var wnear: float = float(kit.get("lod_near", LOD_NEAR)) if factory or not wkit.is_empty() else LOD_NEAR
 	for p in kit.wheels:
 		var ww: float = p[2] if p.size() > 2 else kit.ww
+		var wr := float(kit.r)        # this wheel's own radius...
+		var w_frac := rim_frac        # ...and its rim's, as a fraction of it
+		# the knuckle: where the wheel's hub is, turning with the steering (the front axle) and holding the brake calliper;
+		# what turns with the wheel is on `sp`
 		var wn := Node3D.new()
 		wn.position = Vector3(p[0], kit.r, p[1])
+		var sp := Node3D.new()
+		wn.add_child(sp)
 		var rim_r: float = float(kit.r) * rim_frac
 		var mirror := 1.0 if float(p[0]) < 0.0 else -1.0   # (a design's face looks to -x: the outside of a left wheel)
 		var mi := MeshInstance3D.new()
 		if factory:
-			mi.mesh = _nearest_part(own_wheels, wn.position)[0]
+			# the model's own wheel, where the model has it: a car with bigger tyres at the back has its front hubs lower and its
+			# rear ones higher than the average the profile gives, and each tyre then stands on the road
+			var own: Array = _nearest_part(own_wheels, wn.position)
+			mi.mesh = own[0]
+			wn.position = own[1]
 			dress(mi)
 			var ft := _factory_tyre(mi.mesh as ArrayMesh)
 			if not ft.is_empty():
 				mi.set_surface_override_material(ft[0], _tyre_mat(ft[1]))
+				var dims: Vector4 = ft[1]
+				wr = dims.z
+				ww = dims.x * 2.0
+				w_frac = dims.y / dims.z
 			# the rim in the car's wheel finish, as the workshop's designs are: a lacquered alloy (a dark one keeps its
 			# sheen and the horizon in it rather than going black) or polished chrome
 			var fr := _factory_rim(mi.mesh as ArrayMesh)
 			if not fr.is_empty():
 				mi.set_surface_override_material(fr[0], _alloy(rim_col, true))
-			wn.add_child(mi)
+			sp.add_child(mi)
 		elif not wkit.is_empty():
 			# one of the workshop's designs, fitted to this car's own rims and tyre width, in a tyre made for it
 			var sz := wheel_kit_size()
@@ -2985,57 +3012,59 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			mi.mesh = wkit[0]
 			mi.scale = Vector3(ww / float(sz.width) * mirror, s_r, s_r)
 			_dress_kit(mi, rim_col)
-			wn.add_child(mi)
+			sp.add_child(mi)
 			var ty := MeshInstance3D.new()
 			ty.mesh = _designer_tyre(float(kit.r), rim_r, ww)
-			wn.add_child(ty)
+			sp.add_child(ty)
 			_lod(ty, 0.0, wnear)
 		else:
 			mi.mesh = _wheel_mesh(kit.r, ww, rim_style, rim_frac)
 			mi.set_surface_override_material(1, _rim_mat(rim_style, rim_col))
-			wn.add_child(mi)
-		var mf := MeshInstance3D.new()
-		mf.mesh = _wheel_mesh(kit.r, ww, rim_style, rim_frac, true)
+			sp.add_child(mi)
+		var mf := MeshInstance3D.new()   # (the far wheel: this one's size, in its colour)
+		mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true)
 		mf.set_surface_override_material(1, _rim_mat(rim_style, rim_col, true))
-		wn.add_child(mf)
+		sp.add_child(mf)
 		_lod(mi, 0.0, wnear)
 		_lod(mf, wnear, DRAW_DISTANCE)
 		add_child(wn)  # wheels stay level when the body rolls
 		_wheels.append(wn)
+		_spinners.append(sp)
+		_wheel_rs.append(wr)
 		_gone.append(false)
 		_calipers.append(null)
+		# the brake calliper is on the knuckle: it steers with the wheel, but does not turn with it
 		if factory and own_parts.has("calipers"):
 			var cp: Array = _nearest_part(own_parts.calipers, wn.position)
 			var mc := MeshInstance3D.new()
 			mc.mesh = cp[0]
 			dress(mc)
-			mc.position = cp[1]
+			mc.position = (cp[1] as Vector3) - wn.position
 			_lod(mc, 0.0, wnear)
-			add_child(mc)
+			wn.add_child(mc)
 			_calipers[_calipers.size() - 1] = mc
 		elif not wkit.is_empty() and wkit[1] != null:
-			# the design's own brake calliper, where its disc is: fixed to the car (it does not turn with the wheel)
+			# the design's own brake calliper, where its disc is
 			var kc := MeshInstance3D.new()
 			kc.mesh = wkit[1]
 			kc.material_override = _car_shader_mat("caliper|" + cal_col, {"base_color": Color(cal_col), "metallic": 0.1,
 				"roughness": 0.3, "coat": 0.8, "reflect_amount": 0.7, "reflect_f0": 0.05})
 			var csz := wheel_kit_size()
 			kc.scale = Vector3(ww / float(csz.width) * mirror, rim_r / float(csz.rim), rim_r / float(csz.rim))
-			kc.position = wn.position
 			_lod(kc, 0.0, wnear)
-			add_child(kc)
+			wn.add_child(kc)
 			_calipers[_calipers.size() - 1] = kc
 		elif not kit.get("truck", false):
-			# brake caliper: fixed to the car, curving round the disc behind the spokes
+			# brake caliper: curving round the disc behind the spokes
 			var cal := MeshInstance3D.new()
 			cal.mesh = _caliper_mesh(kit.r * rim_frac * 0.8, 0.055)
 			cal.material_override = _car_shader_mat("caliper|" + cal_col, {"base_color": Color(cal_col), "metallic": 0.1,
 				"roughness": 0.3, "coat": 0.8, "reflect_amount": 0.7, "reflect_f0": 0.05})
 			var outward := signf(p[0])
-			cal.position = Vector3(p[0] + outward * (ww / 2.0 - 0.012 - 0.085 + 0.045), kit.r, p[1])
+			cal.position = Vector3(outward * (ww / 2.0 - 0.012 - 0.085 + 0.045), 0.0, 0.0)
 			cal.rotation.x = 0.35
 			_lod(cal, 0.0, LOD_NEAR)
-			add_child(cal)
+			wn.add_child(cal)
 			_calipers[_calipers.size() - 1] = cal
 
 	if style.has("plate") or style.has("badge"):
@@ -3790,7 +3819,7 @@ func wheel_contacts() -> Array[Vector3]:
 	var out: Array[Vector3] = []
 	for i in _wheels.size():
 		if not _gone[i]:
-			out.append(_wheels[i].global_position - global_transform.basis.y * _wheel_r)
+			out.append(_wheels[i].global_position - global_transform.basis.y * _wheel_rs[i])
 	return out
 
 
@@ -4150,16 +4179,17 @@ func spin(v: float, dt: float) -> void:
 	if _spin == _applied_spin and _wheel_steer == _applied_steer:
 		return  # nothing turned since last time
 	_applied_spin = _spin
+	# the wheels turn on their knuckles, and the front knuckles steer (with the brake callipers on them)
+	var b_spin := Basis(Vector3.RIGHT, _spin)
+	var steered := _wheel_steer != _applied_steer
 	_applied_steer = _wheel_steer
-	# (the same turn as setting rotation.x and rotation.y on each wheel, in one go, worked out once for the
-	# wheels that steer and once for the ones that do not)
-	var b_front := Basis.from_euler(Vector3(_spin, -_wheel_steer, 0.0))
-	var b_rear := Basis.from_euler(Vector3(_spin, 0.0, 0.0))
+	var b_steer := Basis(Vector3.UP, -_wheel_steer)
 	for i in _wheels.size():
 		if _gone[i]:
 			continue
-		var wn := _wheels[i]
-		wn.transform = Transform3D(b_front if _wheel_front[i] else b_rear, wn.position)
+		_spinners[i].basis = b_spin
+		if steered and _wheel_front[i]:
+			_wheels[i].basis = b_steer
 
 
 ## Turn the front wheels to a road-wheel angle (radians, + = right).

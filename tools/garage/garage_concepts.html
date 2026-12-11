@@ -605,7 +605,7 @@ function makeKit(api,S,parts){
     mirrorPart:(x,y,matCap,matArm='trim',size=[.085,.06,.115])=>{
       const yb=api.cab.baseY(x),z=Math.max(api.hwAt(x,yb-.04),api.hwAt(x,yb-.1))-.015,yc=yb+.02+size[1];
       const cap=rbox(matCap,size[0],size[1],size[2],.38);cap.xf(M3.ry(-.1),[x+.03,yc,z+size[2]*.72]);
-      const gl=rbox('chrome',.01,size[1]*.8,size[2]*.84,.25);gl.xf(M3.ry(-.1),[x+.03+size[0]*.93,yc,z+size[2]*.72]);
+      const gl=rbox('mirror',.01,size[1]*.8,size[2]*.84,.25);gl.xf(M3.ry(-.1),[x+.03+size[0]*.93,yc,z+size[2]*.72]);
 
       const arm=rbox(matArm,.045,.016,.055,.3);arm.xf(M3.I(),[x+.02,yb+.02,z+.03]);
       sym(cap);sym(gl);sym(arm);},
@@ -666,6 +666,7 @@ const LIB={
   cyan:{c:'#46ecff',m:0,r:.1,e:[.35,2.6,3.6]},
   rubber:{c:'#0a0a0b',m:0,r:.8},
   tip:{c:'#c8ccd0',m:1,r:.25},   // exhaust tips: brushed stainless
+  mirror:{c:'#a0a7ae',m:1,r:.03},   // door mirror glass: darker than the chrome trim, as a silvered pane behind glass is
 };
 function mat(def){
   const c=hexLin(def.c||'#808080');

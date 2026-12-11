@@ -495,8 +495,10 @@ CARS.push({
   extras(k){const L=k.L;
     const hT=[28,.14];
     // the horseshoe grille in its chrome frame, the two big intakes either side, four lamps in each housing
-    const hs=[[-.17,.24],[.17,.24],[.2,.36],[.18,.5],[.11,.575],[0,.59],[-.11,.575],[-.18,.5],[-.2,.36]];
-    k.F(pg(hs.map(([u,v])=>[u*1.12,.24+(v-.24)*1.1]),.02),'chrome',0,false);
+    // (kept on the nose's face, its top just where the bonnet starts to fall back: higher up, the bonnet is so shallow that the
+    // horseshoe and its frame stretch far back along it, and their tops miss the body)
+    const hs=[[-.17,.24],[.17,.24],[.2,.36],[.18,.5],[.11,.575],[0,.59],[-.11,.575],[-.18,.5],[-.2,.36]].map(([u,v])=>[u,.24+(v-.24)*.66]);
+    k.F(pg(hs.map(([u,v])=>[u*1.12,.24+(v-.24)*1.06]),.02),'chrome',0,false);
     k.F(pg(hs,.02),'grille',1,false);
     k.F(pg([[.3,.2],[.8,.22],[.82,.42],[.36,.42]],[.03,.04,.04,.03]),'grille');
     k.F(rr(0,.17,1.2,.014,.006),'gloss',0,false);

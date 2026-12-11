@@ -46,7 +46,7 @@ const DET = {
   silverarrow:{badge: {y: .44, rx: .045, ry: .045, layer: 2, round: true}, chmsl: 'glass', fuel: {side: -1}},
   sidewinder: {badge: {top: .26, rx: .032, ry: .02}, chmsl: 'glass'},
   oldflame:   {badge: {top: .22, rx: .02, ry: .03}},
-  apex:       {badge: {y: .46, rx: .04, ry: .022, layer: 2}, chmsl: 'glass'},
+  apex:       {badge: {y: .4, rx: .04, ry: .022, layer: 2}, chmsl: 'glass'},
 };
 // the lenses the details add (the designer's own amberLens is darker: a lamp's unlit corner)
 const DET_MATS = {

@@ -5417,6 +5417,7 @@ var _inside := true
 const POLICE_LIVERY := {
 	"sedan": {"door": [-2.95, -0.92, -1.43, 0.68], "roof": [0.86, -3.05, -0.5], "name_y": 0.615, "name_z": -2.36},
 }
+const POLICE_BLACK := Color("#16181c")   # the livery's black: the game's black paint (Black Ice's), so its panels keep their form
 
 
 ## Paint `base` (a car paint shader material) in the police black-and-white for body `shape_id` (kept: built once).
@@ -5432,6 +5433,7 @@ static func police_paint(base: Material, shape_id: String) -> Material:
 		m.set_shader_parameter("livery", 1)
 		m.set_shader_parameter("livery_door", Vector4(d[0], d[1], d[2], d[3]))
 		m.set_shader_parameter("livery_roof", Vector3(r[0], r[1], r[2]))
+		m.set_shader_parameter("livery_color", POLICE_BLACK)
 		_mats[key] = m
 	return _mats[key]
 

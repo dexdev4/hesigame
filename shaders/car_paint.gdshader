@@ -91,6 +91,117 @@ vec2 _pattern_uv(vec3 p, vec3 n) {
 	return vec2(p.z, p.y);
 }
 
+// ---------------------------------------------------------------- details: liveries (CarModel.police_paint)
+// A livery paints part of the body in a second colour, by where the pixel is on the body (its own space: x across, y up,
+// z along, the tail at 0 and the nose at -length). livery 1, the police black-and-white: the paint colour stays on the
+// doors (from z livery_door.x back to livery_door.y, or to livery_door.z below the height livery_door.w, where the rear
+// door meets its wheel arch) and on the roof and pillars (above the height livery_roof.x, from z livery_roof.y to
+// livery_roof.z); the rest is livery_color. The edge is a pixel soft, so it never crawls.
+uniform int livery = 0;
+uniform vec4 livery_color : source_color = vec4(0.012, 0.013, 0.015, 1.0);
+uniform vec4 livery_door = vec4(0.0);
+uniform vec3 livery_roof = vec3(0.0);
+
+// How much of the paint colour a pixel keeps (1) against the livery's second colour (0).
+float _livery_keep(vec3 p, float px) {
+	float rear = p.y > livery_door.w ? livery_door.y : livery_door.z;
+	float door = min(min(p.z - livery_door.x, rear - p.z), livery_roof.x - p.y);
+	float roof = min(min(p.y - livery_roof.x, p.z - livery_roof.y), livery_roof.z - p.z);
+	return clamp(max(door, roof) / px + 0.5, 0.0, 1.0);
+}
+// ---------------------------------------------------------------- end of the liveries
+
+// ---------------------------------------------------------------- details: a box trailer's panelling (CarModel.trailer_paint)
+// The lorry's box is a plain box of a few triangles: its panelling is drawn here, by where the pixel is on the box (its own
+// space; the box from trailer_lo to trailer_hi). On the sides: the seams between its panels, an aluminium rail along the top
+// and the bottom, and red and white reflective tape along the bottom rail. On the back: the door frame (corner posts, header,
+// sill), two doors with the split between them, four hinges each, two lock rods each with their keepers and a handle, the
+// tape along the sill and white corners at the top. Every line is drawn as much of the pixel as it covers, so far off it
+// thins and dims instead of flickering.
+uniform bool trailer = false;
+uniform vec3 trailer_lo = vec3(-1.25, 1.15, -8.5);
+uniform vec3 trailer_hi = vec3(1.25, 3.9, 0.0);
+
+// How much of the pixel (px m across) a band half `hw` m wide covers, `d` m from its middle.
+float _tr_band(float d, float hw, float px) {
+	return clamp((hw + 0.5 * px - abs(d)) / px, 0.0, 1.0) * min(1.0, 2.0 * hw / px);
+}
+
+// Inside the rectangle from lo to hi (antialiased).
+float _tr_box(vec2 p, vec2 lo, vec2 hi, float px) {
+	vec2 c = (lo + hi) * 0.5;
+	vec2 h = (hi - lo) * 0.5;
+	return _tr_band(p.x - c.x, h.x, px) * _tr_band(p.y - c.y, h.y, px);
+}
+
+void _trailer(vec3 p, vec3 n, float px, inout vec3 albedo, inout float rough, inout float metal, inout float dark) {
+	vec3 alu = vec3(0.56, 0.58, 0.6);   // the aluminium of the frame and rails
+	vec3 steel = vec3(0.3, 0.31, 0.33); // hinges and keepers
+	vec3 tape_r = vec3(0.62, 0.03, 0.02);
+	vec3 tape_w = vec3(0.86, 0.87, 0.85);
+	float al = 0.0;    // how much of the pixel is aluminium
+	float st = 0.0;    // ...steel
+	float sh = 0.0;    // ...shadow (a seam, the edge of a part)
+	float tr = 0.0;    // ...red tape
+	float tw = 0.0;    // ...white tape
+	if (abs(n.x) > 0.6) {   // a side
+		float len = trailer_hi.z - trailer_lo.z;
+		float period = len / max(round(len / 1.2), 1.0);   // (panels about 1.2 m wide, a whole number of them)
+		float zs = (fract((p.z - trailer_lo.z) / period + 0.5) - 0.5) * period;
+		sh = _tr_band(zs, 0.004, px) * 0.9;
+		al = max(_tr_band(p.y - (trailer_hi.y - 0.07), 0.07, px), _tr_band(p.y - (trailer_lo.y + 0.08), 0.08, px));
+		sh = max(sh * (1.0 - al), max(_tr_band(p.y - (trailer_hi.y - 0.142), 0.004, px), _tr_band(p.y - (trailer_lo.y + 0.162), 0.004, px)));
+		float tape = _tr_band(p.y - (trailer_lo.y + 0.075), 0.025, px);
+		float red = step(0.5, fract((p.z - trailer_lo.z) / 0.46));   // (red 23 cm, white 23 cm)
+		tr = tape * red;
+		tw = tape * (1.0 - red);
+	} else if (n.z > 0.6) {   // the back: the doors
+		float post = 0.09;
+		float x = abs(p.x);
+		float in_x = trailer_hi.x - post;
+		float y0 = trailer_lo.y + 0.16;   // the sill's top
+		float y1 = trailer_hi.y - 0.14;   // the header's underside
+		float frame = 1.0 - _tr_box(vec2(x, p.y), vec2(-1.0, y0), vec2(in_x, y1), px);
+		al = frame;
+		// the doors' edges and the split between them
+		sh = max(_tr_band(x, 0.005, px), max(_tr_band(x - in_x, 0.005, px), max(_tr_band(p.y - y0, 0.005, px), _tr_band(p.y - y1, 0.005, px))));
+		sh *= step(p.y, y1 + 0.01) * step(y0 - 0.01, p.y) * step(x, in_x + 0.01);
+		float h = y1 - y0;
+		for (int i = 0; i < 4; i++) {   // hinges, on the outer edge of each door
+			float hy = y0 + h * (0.08 + 0.28 * float(i));
+			st = max(st, _tr_box(vec2(x, p.y), vec2(in_x - 0.17, hy - 0.025), vec2(in_x + 0.03, hy + 0.025), px));
+		}
+		for (int i = 0; i < 2; i++) {   // lock rods, their keepers top and bottom, and the handles
+			float rx = in_x * (i == 0 ? 0.28 : 0.72);
+			float rod = _tr_band(x - rx, 0.013, px) * step(y0 + 0.03, p.y) * step(p.y, y1 - 0.03);
+			al = max(al, rod);
+			sh = max(sh, _tr_band(x - rx - 0.02, 0.005, px) * step(y0 + 0.03, p.y) * step(p.y, y1 - 0.03) * 0.6);
+			st = max(st, max(_tr_box(vec2(x, p.y), vec2(rx - 0.035, y0 + 0.02), vec2(rx + 0.035, y0 + 0.11), px),
+				_tr_box(vec2(x, p.y), vec2(rx - 0.035, y1 - 0.11), vec2(rx + 0.035, y1 - 0.02), px)));
+			st = max(st, _tr_box(vec2(x, p.y), vec2(rx - 0.02, y0 + 0.95), vec2(rx + 0.2, y0 + 0.98), px));
+		}
+		// the tape: red and white along the sill, white round the top corners
+		float tape = _tr_band(p.y - (trailer_lo.y + 0.075), 0.025, px);
+		float red = step(0.5, fract((p.x - trailer_lo.x) / 0.46));
+		tr = tape * red;
+		tw = max(tape * (1.0 - red), max(_tr_box(vec2(x, p.y), vec2(trailer_hi.x - 0.075, trailer_hi.y - 0.32), vec2(trailer_hi.x - 0.025, trailer_hi.y - 0.04), px),
+			_tr_box(vec2(x, p.y), vec2(trailer_hi.x - 0.32, trailer_hi.y - 0.09), vec2(trailer_hi.x - 0.025, trailer_hi.y - 0.04), px)));
+	}
+	albedo = mix(albedo, alu, al);
+	rough = mix(rough, 0.32, al);
+	metal = mix(metal, 0.85, al);
+	albedo = mix(albedo, steel, st);
+	rough = mix(rough, 0.45, st);
+	metal = mix(metal, 0.7, st);
+	albedo = mix(albedo, tape_r, tr);
+	albedo = mix(albedo, tape_w, tw);
+	rough = mix(rough, 0.6, tr + tw);
+	metal = mix(metal, 0.0, tr + tw);
+	albedo *= 1.0 - sh * 0.8;
+	dark = max(dark, sh * 0.7);
+}
+// ---------------------------------------------------------------- end of the trailer
+
 void fragment() {
 #ifdef TWO_SIDED
 	// A mirrored instance (a negative scale: the workshop wheels on the right of the car) has its winding reversed, so
@@ -177,6 +288,9 @@ void fragment() {
 	}
 	if (candy > 0.0) {
 		albedo = mix(albedo, albedo * albedo * 1.7, candy);  // deeper and richer than the same colour in plain paint
+	}
+	if (livery > 0) {   // (a livery: see _livery_keep)
+		albedo = mix(livery_color.rgb, albedo, _livery_keep(obj_p, max(length(fwidth(obj_p)), 1e-5)));
 	}
 	float rough_p = roughness;
 	float coat_p = coat;
@@ -285,6 +399,9 @@ void fragment() {
 		rough_p = mix(rough_p, roughness, fine);   // (too fine to draw: the part's own finish all over)
 		coat_p = mix(coat_p, coat, fine);
 		metal_p = mix(metal_p, metallic, fine);
+	}
+	if (trailer) {   // (a box trailer's panelling: see _trailer)
+		_trailer(obj_p, normalize(obj_n), max(length(fwidth(obj_p)), 1e-5), albedo, rough_p, metal_p, pat_dark);
 	}
 	if (gap + gap_shade > 0.0) {   // the gap: dark and dull, nothing of the surroundings in it
 		albedo *= (1.0 - gap * 0.93) * (1.0 - gap_shade);

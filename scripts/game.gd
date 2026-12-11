@@ -201,6 +201,7 @@ var _inspect: PackedStringArray = []
 var _inspect_ref := ""  # --inspect-ref=PATH.glb: --inspect shows that model file as it is, instead of the game's car (test aid: to compare the two)
 var _inspect_aim := Vector3(0, 0.6, 0)  # where the --inspect camera looks (the 7th part "tail": at the name on the tail)
 var _inspect_at := ""  # --inspect-aim=X,Y,Z: the --inspect camera looks at this point of the car (car space: z = -d from the tail) (test aid)
+var _inspect_bar := ""  # --inspect-bar[=red|blue|off]: the car shown by --inspect wears the police light bar, lit so (test aid)
 var _test_win := Vector2i.ZERO
 var shots: Array = []
 var burst: Array = []  # --burst=START:COUNT:DIR saves COUNT consecutive frames (test aid)
@@ -354,6 +355,8 @@ func _ready() -> void:
 			_sc_finish = float(a.substr(12))
 		if a.begins_with("--inspect-aim="):
 			_inspect_at = a.substr(14)
+		if a == "--inspect-bar" or a.begins_with("--inspect-bar="):
+			_inspect_bar = a.substr(14) if a.length() > 14 else "red"
 		if a.begins_with("--inspect-ref="):
 			_inspect_ref = a.substr(14)
 		if a.begins_with("--inspect="):  # one car, camera orbiting it: ID:YAW:PITCH:DIST[:FOV] (test aid)
@@ -605,7 +608,7 @@ func _build_showroom() -> void:
 	if showroom == "inspect":
 		var car: Dictionary
 		if _inspect[0] == "police":  # the police car
-			car = {"shape": "sedan", "color": "#f2f3f5", "style": {"rim": "hubcap", "badge": "POLICE", "plate": "PD 911"}}
+			car = {"shape": "sedan", "color": "#f2f3f5", "style": {"rim": "hubcap", "badge": "POLICE", "plate": "PD 911", "livery": "police"}}
 		elif _inspect[0].begins_with("t_"):  # a traffic model: t_SHAPE
 			car = {"shape": _inspect[0].substr(2), "color": "#2f5d8c", "style": CarModel.traffic_style(_inspect[0].substr(2))}
 		else:
@@ -645,6 +648,12 @@ func _build_showroom() -> void:
 		if _inspect_at != "":
 			var at := _inspect_at.split(",")
 			_inspect_aim = Vector3(float(at[0]), float(at[1]), float(at[2]) + float(Data.SHAPES[car.shape].l) / 2.0)
+		if _inspect_bar != "":   # the police light bar, as the pursuit and the speed check put it on
+			m.add_lightbar()
+			if _inspect_bar == "off":
+				m.lightbar_off()
+			else:
+				m.flash_lightbar(0.0 if _inspect_bar == "red" else 0.32)
 		return
 	if showroom.begins_with("t_"):  # traffic models instead of the player cars
 		list = []
@@ -3154,6 +3163,7 @@ func _warm_up_list() -> void:
 		_warm.append(CarLettering.warm_plate.bind(String(car.style.plate)))
 	_warm.append(CarLettering.warm.bind("sedan", "POLICE"))
 	_warm.append(CarLettering.warm_plate.bind("PD 911"))
+	_warm.append(CarModel.warm_police)
 	for shape in ["sedan", "hatch", "suv", "van"]:
 		for make in CarModel.MAKES:
 			_warm.append(CarLettering.warm.bind(shape, String(make)))
@@ -3510,9 +3520,9 @@ func _start_cop(gap := COP_GAP, from_trap := false) -> void:
 	_cop_reversing = false
 	boss.model = CarModel.new()
 	var t_build := PerfProbe.t()
-	boss.model.build("sedan", Color("#f2f3f5"), Color("#b5322a"), {"rim": "hubcap", "badge": "POLICE", "plate": "PD 911"})
+	boss.model.build("sedan", Color("#f2f3f5"), Color("#b5322a"), {"rim": "hubcap", "badge": "POLICE", "plate": "PD 911", "livery": "police"})
 	PerfProbe.note("build police car", t_build)
-	boss.model.add_lightbar(sh.t)
+	boss.model.add_lightbar()
 	var tag := Label3D.new()
 	tag.text = "POLICE"
 	tag.font = Fonts.display()
@@ -3791,8 +3801,8 @@ func _trap_next() -> void:
 func _trap_spawn(z: float) -> void:
 	var sh: Dictionary = Data.SHAPES.sedan
 	var m := CarModel.new()
-	m.build("sedan", Color("#f2f3f5"), Color("#b5322a"), {"rim": "hubcap", "badge": "POLICE", "plate": "PD 911"})
-	m.add_lightbar(sh.t)
+	m.build("sedan", Color("#f2f3f5"), Color("#b5322a"), {"rim": "hubcap", "badge": "POLICE", "plate": "PD 911", "livery": "police"})
+	m.add_lightbar()
 	m.lightbar_off()
 	m.position = Vector3(0.0, 0.0, float(sh.l) / 2.0)  # (the node stands at its middle, so that it turns about that)
 	var node := Node3D.new()

@@ -31,7 +31,8 @@ CARS.push({
     for(const u of [.47,.58,.69])k.F(el(u,.618,.022),'proj',1);
     k.F(rr(.73,.4,.1,.035,.012),'amber');
     k.F(el(.7,.33,.03),'warm',1);
-    k.F(rr(0,.2,.46,.1,.008),'plate',0,false);
+    // the front plate upright on the bumper's face (on the grille: a layer over it), not round under the chin
+    k.F(rr(0,.37,.46,.1,.008),'plate',1,false);
     // the hoop wing: two tall uprights on the boot lid and a wing between them, higher than the roof's back
     {const x=4.18,y=k.topY(x);
       for(const z of [-.66,.66])k.add(k.rbox('paint',[x,y+.13,z],[.055,.14,.02],.3,M3.rz(.12)));
@@ -79,7 +80,8 @@ CARS.push({
     k.F(pg([[.6,.65],[.85,.66],[.86,.672],[.61,.662]],.004),'drl',1);
     k.F(pg([[.82,.66],[.86,.664],[.875,.705],[.85,.703]],.003),'drl',1);
     k.F(el(.66,.67,.024),'proj',1);k.F(el(.74,.676,.024),'proj',1);
-    k.F(rr(0,.25,.5,.11,.008),'plate',0,false);
+    // the front plate upright on the bumper's face (on the grille: a layer over it), not round under the chin
+    k.F(rr(0,.39,.5,.11,.008),'plate',2,false);
     // gills behind the front wheels
     for(let i=0;i<3;i++)k.S(pg([[1.36+i*.045,.56],[1.38+i*.045,.56],[1.41+i*.045,.72],[1.39+i*.045,.72]],.004),'vent');
     // four round tail lamps, four exhausts, a wing on the boot lid
@@ -125,7 +127,8 @@ CARS.push({
     k.F(pg([[.5,.665],[.88,.685],[.9,.745],[.55,.728]],[.012,.03,.02,.012]),'hl');
     k.F(pg([[.54,.712],[.88,.722],[.89,.734],[.55,.724]],.004),'drl',1);
     for(const u of [.62,.69,.76])k.F(rr(u,.695,.04,.012,.004),'proj',1);
-    k.F(rr(0,.22,.5,.11,.008),'plate',0,false);
+    // the front plate upright on the bumper's face (on the grille: a layer over it), not round under the chin
+    k.F(rr(0,.375,.5,.11,.008),'plate',1,false);
     // light bar across the tailgate, a dark diffuser and two big exhausts
     k.R(pg([[-.8,.84],[.8,.84],[.82,.9],[-.82,.9]],.012),'tl',0,false);
     k.R(rr(0,.87,1.56,.012,.004),'tlGlow',1,false);
@@ -279,7 +282,8 @@ CARS.push({
     k.F(pg([[.6,.648],[.86,.656],[.87,.668],[.61,.66]],.003),'drl',1);
     k.F(el(.7,.645,.02),'proj',1);k.F(el(.78,.65,.02),'proj',1);
     k.F(pg([[.6,.22],[.84,.24],[.85,.36],[.62,.34]],.02),'grille');
-    k.F(rr(0,.2,.46,.08,.008),'plate',0,false);
+    // the front plate upright on the bumper's face (on the grille: a layer over it), not round under the chin
+    k.F(rr(0,.375,.46,.08,.008),'plate',2,false);
     k.T(pg([[.95,.22],[1.3,.25],[1.3,.32],[.95,.29]],.015),'vent');
     // the curling vent behind each front wheel, with a chrome strake across it
     k.S(pg([[1.28,.5],[1.52,.56],[1.56,.68],[1.34,.62]],[.03,.04,.03,.02]),'vent');
@@ -329,7 +333,8 @@ CARS.push({
     k.F(pg([[.48,.56],[.86,.6],[.9,.66],[.56,.63]],[.012,.03,.02,.012]),'hl');
     k.F(pg([[.52,.592],[.86,.616],[.87,.628],[.53,.604]],.003),'drl',1);
     k.F(el(.66,.605,.02),'proj',1);k.F(el(.76,.613,.02),'proj',1);
-    k.F(rr(0,.18,.4,.08,.008),'plate',0,false);
+    // the front plate upright on the bumper's face (on the grille: a layer over it), not round under the chin
+    k.F(rr(0,.37,.4,.08,.008),'plate',2,false);
     k.T(pg([[.7,.12],[1.15,.14],[1.15,.36],[.7,.34]],.03),'vent');
     k.T(pg([[1.25,.5],[1.6,.5],[1.6,.62],[1.25,.62]],.02),'vent');
     // the two-tier wing on tall posts, slim tail lamps, four exhausts

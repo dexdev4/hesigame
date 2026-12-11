@@ -24,7 +24,7 @@ MANIFEST = {
 TRAFFIC = {"suv", "van", "sedan", "hatch", "truck"}
 # where the name goes on the tail of a body whose usual place for it (0.74 up) is taken by its lamps, its plate, an emblem or
 # its exhausts: a clear stretch of the tail panel, measured on the model
-BADGE_Y = {"halcyon": 0.78, "sidewinder": 0.775, "lastexit": 0.78, "kingpin": 0.88, "overdrive": 0.68, "hot_hatch": 0.765,
+BADGE_Y = {"halcyon": 0.78, "sidewinder": 0.80, "lastexit": 0.78, "kingpin": 0.88, "overdrive": 0.68, "hot_hatch": 0.765,
            "compact": 0.77, "apex": 0.67, "static": 0.63, "copperhead": 0.67, "oldflame": 0.63}
 # where the game makes a plate on a body that has none of its own (on the grille under the name)
 PLATE_Y = {"lastexit": 0.47}

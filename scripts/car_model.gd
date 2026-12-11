@@ -467,7 +467,7 @@ const PROFILES := {
 		"wheel": [0.345, 0.972, 3.694],
 		"wheel_x": [0.835, 0.855],
 		"plate_y": 0.42,
-		"badge_y": 0.775,
+		"badge_y": 0.8,
 		"eye_back": 1.3,
 		"eye_y": 1.06,
 		"dash_drop": 0.17,

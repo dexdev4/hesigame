@@ -297,6 +297,8 @@ _bz = [(j["accessors"][q["attributes"]["POSITION"]]["min"][2], j["accessors"][q[
        for q in j["meshes"][j["nodes"][next(i for i in root["children"] if j["nodes"][i].get("name") == "Body")]["mesh"]]["primitives"]]
 ENDS = (min(a for a, b in _bz), max(b for a, b in _bz))   # the nose and the tail of the body, along z
 parts = {}      # surface -> [positions (n*3,3) model space, normals]
+tips = {}       # surface -> [whether each corner is an exhaust's (its steel tip, the soot and bore in it)]
+EXHAUST = ("chrome:tip", "dark:void")   # (the light version keeps a tip an open ring: see tools/lq_weld.py)
 wheels = []     # [name, translation, tyre width, radius]
 extras = []     # the parts the body leaves out: [name, node, rotation, translation] (written to the car's parts folder)
 for ci in root.get("children", []):
@@ -328,6 +330,7 @@ for ci in root.get("children", []):
         s = parts.setdefault(exact(kind, j["materials"][q["material"]]), [[], []])
         s[0].append(P[T])
         s[1].append(N[T])
+        tips.setdefault(exact(kind, j["materials"][q["material"]]), []).append(np.full(len(T), mname in EXHAUST))
 
 # the rearmost point of the car (a chrome bumper, the exhausts) goes to z = 0, so the hit box takes in all of it; where the
 # model's own number plate is goes into the profile ("plate": [y, z]), and the game puts its plate there
@@ -451,7 +454,7 @@ def write_cpe2(path, res, lq=False):
         return (ORDER.index(c) if c in ORDER else len(ORDER), k)
     names = sorted(res, key=rank)
     if lq:   # (merged on the grid: see tools/lq_weld.py)
-        lq_weld.write_cpe2(path, lq_weld.weld(names, res, GRID))
+        lq_weld.write_cpe2(path, lq_weld.weld(names, res, GRID, exhaust={k: np.concatenate(v) for k, v in tips.items()}))
         return
     with open(path, "wb") as f:
         f.write(b"CPE2")

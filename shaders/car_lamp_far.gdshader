@@ -7,6 +7,8 @@ render_mode unshaded, cull_back, skip_vertex_transform, shadows_disabled;
 // Each vertex: VERTEX the lamp's centre, UV which corner (-1/1), UV2 the lamp's half size (m), COLOR.a 1 for a lamp
 // lit only while braking (the third brake light), COLOR.g 0 for a marker lamp (a lorry's clearance markers: lit with the
 // tail lamps, no brighter braking, and whole from the hand-over, as the light body has no marker of its own).
+// NORMAL is which way the quad faces: back, or for the part of a lamp that wraps round the tail's corner, back and out
+// (its quad slants forward along the corner: across it, the quad runs at right angles to its normal).
 
 uniform vec3 lamp_color = vec3(1.0, 0.0, 0.015);
 uniform float level_tail = 0.4;    // how bright the tail lamps are (CarModel.set_night: day .. night)
@@ -21,7 +23,7 @@ void vertex() {
 	vec3 c = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float d = max(-c.z, 0.01);
 	float px = 2.0 * d / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);   // a pixel, in metres at that distance
-	vec3 right = mat3(MODELVIEW_MATRIX) * vec3(1.0, 0.0, 0.0);
+	vec3 right = mat3(MODELVIEW_MATRIX) * normalize(vec3(NORMAL.z, 0.0, -NORMAL.x));
 	vec3 up = mat3(MODELVIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
 	float s = length(right);   // (the car is drawn smaller as it fades into the haze: so is this)
 	vec2 h = max(UV2, vec2(min_px * 0.5 * px / max(s, 1e-4)));

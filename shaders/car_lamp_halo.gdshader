@@ -6,7 +6,8 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, skip_vertex_tr
 // which adds next to nothing over a dark road and sky: this is what makes a braking car ahead read at night.
 // Only drawn after dark (set_night shows it); at any distance, as a lamp's glow is.
 // Each vertex: VERTEX the lamp's centre, UV which corner (-1/1), UV2 the lamp's half size (m), COLOR.a 1 for a lamp
-// lit only while braking (the third brake light), COLOR.g 0 for a marker lamp, which braking does not brighten.
+// lit only while braking (the third brake light), COLOR.g 0 for a marker lamp, which braking does not brighten, COLOR.b 0
+// for the part of a lamp that wraps round the tail's corner (it has no glow of its own: its lamp's glow covers it).
 //
 // Light, not a panel: it falls away smoothly from the lamp's middle line (its spine: the lamp's long side, less its short
 // one) in every direction, brightest on the lamp and with no flat top or ring round it, and hardly at all beyond the lamp's
@@ -24,9 +25,19 @@ uniform float reach_chmsl = 0.045; // ...and the third brake light, a thin strip
 uniform float chmsl_level = 0.6;   // the third brake light's glow, as a part of a braking tail lamp's
 uniform float outer = 0.45;        // the reach beyond a lamp's outer end, toward the flank, as a part of the rest...
 uniform float vert = 0.6;          // ...and above and below it (a lamp is a strip across the tail: so is its glow)
-uniform float reach_px = 4.0;      // ...and at least this many pixels (a far lamp's glow)
+uniform float reach_px = 4.0;      // ...and at least this many pixels (a far lamp's glow)...
+// ...and while braking, this many in towards the car's middle. Far off (30 to 60 m), a braking car with no third brake
+// light hardly changed: its glow was a few pixels like the tail lamps'. Now a braking far lamp's glow reaches three times as far
+// inwards (not up and down, so it never climbs over the boot onto the rear window, nor further out towards the flank),
+// and is brighter by far_brake_boost; up close, where its own reach is wider than these, braking is as it was. Its core
+// is the far lamp's quad (car_lamp_far), which covers the glow over the lamp: it stays as red as it was. So both come in
+// only as that quad does, over the 6 m from `near`: nearer, the detailed lamp's own bright lens is the core, which the
+// stronger glow turned orange (a wide view at 18 m, where the reach is already 12 pixels wide).
+uniform float reach_px_brake = 12.0;
+uniform float far_brake_boost = 0.8;
 uniform float lift = 0.02;         // how far in front of its lamp the glow stands, metres
 instance uniform float lit = 0.0;  // 0 the tail lamps, 1 braking, -1 smashed (CarModel.set_brake, break_lamps)
+instance uniform float near = 22.0;   // where the far lamps' quads start to grow in (car_lamp_far's, set with it)
 
 varying vec2 v_p;      // where in the glow, metres from the lamp's centre (x along the car's width)
 varying vec2 v_half;   // the lamp's half size, metres
@@ -39,7 +50,9 @@ varying float v_level;
 void vertex() {
 	vec3 c = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float d = max(-c.z, 0.01);
-	float px = 2.0 * d / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);   // a pixel, in metres at that distance
+	// (a pixel, in metres at that distance: the renderer flips the projection's y, so its [1][1] is less than 0 here, which
+	// made this less than 0 and every least size in pixels below did nothing)
+	float px = 2.0 * d / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 	vec3 right = mat3(MODELVIEW_MATRIX) * vec3(1.0, 0.0, 0.0);
 	vec3 up = mat3(MODELVIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
 	float s = max(length(right), 1e-4);
@@ -47,23 +60,31 @@ void vertex() {
 	bool brake_only = COLOR.a > 0.5;
 	bool braking = lit > 0.5 && COLOR.g > 0.5;
 	v_half = max(UV2, vec2(0.8 * pxm));   // (the far lamps are never less than a pixel and a half: car_lamp_far)
-	float r = max(brake_only ? reach_chmsl : (braking ? reach_brake : reach_tail), reach_px * pxm);
+	float r0 = brake_only ? reach_chmsl : (braking ? reach_brake : reach_tail);
+	float r = max(r0, reach_px * pxm);   // (inwards)
+	float far_b = 0.0;   // (how far the braking glow is pinned at its least size: 0 up close, 1 far off)
+	if (braking && !brake_only) {
+		float quad = smoothstep(near, near + 6.0, d);   // (how far the far lamp's quad has grown in)
+		far_b = smoothstep(1.0, 1.6, reach_px_brake * pxm / r0) * quad;
+		r = max(r, mix(r0, reach_px_brake * pxm, quad));
+	}
 	float inner = abs(VERTEX.x) - UV2.x;   // (how far the lamp's inner end is from the middle)
 	v_side = inner > -0.005 ? sign(VERTEX.x) : 0.0;
 	float fade = max(0.03, 2.0 * pxm);
-	v_r = vec3(inner < 0.015 ? -fade : r, max(r * outer, 1.5 * pxm), max(r * vert, 1.5 * pxm));
+	float r_t = max(r0, reach_px * pxm);   // (outwards, up and down: as the tail lamps' least reach allows)
+	v_r = vec3(inner < 0.015 ? -fade : r, max(r_t * outer, 1.5 * pxm), max(r_t * vert, 1.5 * pxm));
 	v_cx = VERTEX.x;
-	float x_out = v_half.x + (v_side == 0.0 ? r : v_r.y);
-	float x_in = v_side == 0.0 ? v_half.x + r : (v_r.x < 0.0 ? abs(VERTEX.x) + fade : v_half.x + v_r.x);
+	float x_out = v_half.x + (v_side == 0.0 ? r_t : v_r.y);   // (a lamp across the middle: no further either way)
+	float x_in = v_side == 0.0 ? v_half.x + r_t : (v_r.x < 0.0 ? abs(VERTEX.x) + fade : v_half.x + v_r.x);
 	v_p = vec2(UV.x * v_side < 0.0 ? x_in : x_out, v_half.y + v_r.z) * UV;
 	VERTEX = c + right * v_p.x + up * v_p.y - normalize(c) * lift * s;
 	NORMAL = normalize(mat3(MODELVIEW_MATRIX) * NORMAL);
-	v_level = lit < -0.5 ? 0.0 : (brake_only ? (lit > 0.5 ? level_brake * chmsl_level : 0.0) : (braking ? level_brake : level_tail));
+	v_level = lit < -0.5 ? 0.0 : (brake_only ? (lit > 0.5 ? level_brake * chmsl_level : 0.0) : (braking ? level_brake * (1.0 + far_brake_boost * far_b) : level_tail));
 	// (a lamp's light goes out behind the car: the glow fades as the car turns side on, sooner round the third brake
 	// light, which the roof and the rear window's frame hide; and it fades into the haze far off, which does not touch what
 	// is drawn added, fog_disabled)
 	float facing = dot(NORMAL, -normalize(c));
-	v_level *= smoothstep(brake_only ? 0.75 : 0.5, brake_only ? 0.97 : 0.95, facing) * (1.0 - smoothstep(120.0, 360.0, d));
+	v_level *= smoothstep(brake_only ? 0.75 : 0.5, brake_only ? 0.97 : 0.95, facing) * (1.0 - smoothstep(120.0, 360.0, d)) * step(0.5, COLOR.b);
 	if (v_level <= 0.0) {
 		VERTEX = vec3(0.0, 0.0, 1.0);   // (nothing to draw: behind the eye)
 	}

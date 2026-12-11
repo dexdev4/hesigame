@@ -30,11 +30,14 @@ uniform float reach_px = 4.0;      // ...and at least this many pixels (a far la
 // light hardly changed: its glow was a few pixels like the tail lamps'. Now a braking far lamp's glow reaches three times as far
 // inwards (not up and down, so it never climbs over the boot onto the rear window, nor further out towards the flank),
 // and is brighter by far_brake_boost; up close, where its own reach is wider than these, braking is as it was. Its core
-// is the far lamp's quad (car_lamp_far), which covers the glow over the lamp: it stays as red as it was.
+// is the far lamp's quad (car_lamp_far), which covers the glow over the lamp: it stays as red as it was. So both come in
+// only as that quad does, over the 6 m from `near`: nearer, the detailed lamp's own bright lens is the core, which the
+// stronger glow turned orange (a wide view at 18 m, where the reach is already 12 pixels wide).
 uniform float reach_px_brake = 12.0;
 uniform float far_brake_boost = 0.8;
 uniform float lift = 0.02;         // how far in front of its lamp the glow stands, metres
 instance uniform float lit = 0.0;  // 0 the tail lamps, 1 braking, -1 smashed (CarModel.set_brake, break_lamps)
+instance uniform float near = 22.0;   // where the far lamps' quads start to grow in (car_lamp_far's, set with it)
 
 varying vec2 v_p;      // where in the glow, metres from the lamp's centre (x along the car's width)
 varying vec2 v_half;   // the lamp's half size, metres
@@ -61,8 +64,9 @@ void vertex() {
 	float r = max(r0, reach_px * pxm);   // (inwards)
 	float far_b = 0.0;   // (how far the braking glow is pinned at its least size: 0 up close, 1 far off)
 	if (braking && !brake_only) {
-		far_b = smoothstep(1.0, 1.6, reach_px_brake * pxm / r0);
-		r = max(r0, reach_px_brake * pxm);
+		float quad = smoothstep(near, near + 6.0, d);   // (how far the far lamp's quad has grown in)
+		far_b = smoothstep(1.0, 1.6, reach_px_brake * pxm / r0) * quad;
+		r = max(r, mix(r0, reach_px_brake * pxm, quad));
 	}
 	float inner = abs(VERTEX.x) - UV2.x;   // (how far the lamp's inner end is from the middle)
 	v_side = inner > -0.005 ? sign(VERTEX.x) : 0.0;

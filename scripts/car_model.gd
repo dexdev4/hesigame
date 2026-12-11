@@ -3906,6 +3906,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		_lamp_far.set_instance_shader_parameter("near", lnear if _tails_far else lnear - 6.0)
 		_lod(_lamp_far, lnear, DRAW_DISTANCE)
 		_lamp_halo = _light(tf, _lamp_halo_mat())   # (on the same quads: shown only after dark, as the beams are)
+		_lamp_halo.set_instance_shader_parameter("near", lnear if _tails_far else lnear - 6.0)   # (its braking boost comes in with them)
 		_lamp_halo.extra_cull_margin = 1.0   # (a far lamp's glow reaches a few pixels round it)
 		_lamp_halo.visible = night > 0.01
 		_lamp_halo.add_to_group("car_halos")

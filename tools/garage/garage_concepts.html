@@ -1029,7 +1029,7 @@ CARS.push({
     mats:{roof:'paint',a:'paint',c:'paint',b:'trim'}},
   mats:{rim:{c:'#c4c9cf',m:1,r:.22,cc:.6},caliper:{c:'#3b3d41',m:.4,r:.55}},
   mask:(p,n,api)=>{const [x,y]=p;
-    const bumpF=X(.505-y,.36-x),bumpR=X(.5-y,x-3.66);
+    const bumpF=X(.505-y,.80-x),bumpR=X(.5-y,x-3.27);   // (to the wheel centres: the arches cut them)
     const rub=X(band(y,.47,.51),sideN(n),x-.3,3.7-x);
     return [-1,U(bumpF,bumpR,rub),-1];},
   archTrim:.035,
@@ -1372,7 +1372,7 @@ CARS.push({
   mats:{rim:{c:'#0e0f11',m:.6,r:.18,cc:1},caliper:{c:'#f5c400',m:0,r:.3,cc:1}},
   mask:(p,n,api,e)=>{const [x,y]=p,LN=api.LN;
     const vent=X((-n[0]-.25)*.3,x-3.05,3.38-x,y-(LN.sillY(x)+.03),(LN.wY(x)-.025)-y);
-    return [-1,U(X(LN.sillY(x)+.01-y,x-.3,4.35-x),X(.3-y,.45-x),X(.44-y,x-4.3)),U(vent,X((e-.045)*.5,x-2.75))];},
+    return [-1,U(X(LN.sillY(x)+.01-y,x-.3,4.35-x),X(.3-y,.45-x),X(.44-y,x-3.8)),U(vent,X((e-.045)*.5,x-2.75))];},
   seams:[seamX(1.56,.3,.72,-.35,.5)],
   extras(k){const L=k.L;
     const hT=[30,.14];

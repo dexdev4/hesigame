@@ -26,14 +26,20 @@ const SONGS := [
 	{"name": "Weight of the Maw", "path": "res://assets/audio/weight_of_the_maw.mp3", "start": 49.985, "gain": 0.7},
 ]
 
-## The game's sound setting: nothing plays (or is loaded) while it is off.
+## The game's sound setting: nothing plays (or is loaded) while it is off. Switched back on while an encounter is still on,
+## its music comes back in.
 var enabled := true:
 	set(v):
 		enabled = v
 		if not v:
+			var wanted := on or _wanted
 			halt()
-		elif _next >= 0:
-			_ask(_next)
+			_wanted = wanted
+		else:
+			if _next >= 0:
+				_ask(_next)
+			if _wanted:
+				play()
 ## Test aid (--music=): always this song (-1: pick at random).
 var forced := -1
 var current := -1   # the song that is playing, or that played last
@@ -42,6 +48,8 @@ var on := false     # an encounter is on: the music is wanted
 var _players: Array[AudioStreamPlayer] = []
 var _tweens: Array = [null, null]
 var _cur := 0           # which of the two players has `current` (the other may still be fading out the song before)
+var _wanted := false    # an encounter is on while the sound is off (its music starts when the sound is switched on)
+var _paused := false    # paused with the game: the songs stand still, and so do their fades
 var _next := -1         # the song picked for the next encounter, being loaded
 var _asked: Dictionary = {}  # the files the loader thread has been asked for
 var _rng := RandomNumberGenerator.new()  # (its own: picking a song must not move the simulation's random numbers)
@@ -82,9 +90,13 @@ static func find(text: String) -> int:
 
 ## An encounter starts (or goes on): the music comes in.
 func play() -> void:
-	if not enabled or _players.is_empty():
+	if not enabled:
+		_wanted = true
 		return
-	if on and _players[_cur].playing:
+	if _players.is_empty():
+		return
+	_wanted = false
+	if on and _live(_cur):
 		_fade(_cur, DB + float(SONGS[current].gain), FADE_IN)  # (the same encounter: back up to full volume)
 		return
 	var i := _next if _next >= 0 else pick(SONGS.size(), current, _rng.randf())
@@ -97,7 +109,7 @@ func play() -> void:
 	if s == null:
 		return
 	var old := _cur
-	if _players[old].playing:
+	if _live(old):
 		_fade(old, -60.0, SWAP_FADE, true)  # (a rematch, say: the song of the encounter before is still dying away)
 	_cur = 1 - _cur
 	current = i
@@ -109,29 +121,43 @@ func play() -> void:
 	p.stream = s
 	p.volume_db = -40.0
 	p.play(float(SONGS[i].start))
+	p.stream_paused = _paused  # (a player's pause does not outlast its playback: a new one starts unpaused)
 	_fade(_cur, DB + float(SONGS[i].gain), FADE_IN)
 	started.emit(i)
 	_pick_next()
 
 
-## The encounter is over: the music fades out over `fade` seconds.
+## The encounter is over: the music fades out over `fade` seconds. Once it is fading out, asking again changes nothing (the
+## game asks at every run start and every return to the menu): it keeps the fade it has, which the theme's return was
+## timed to.
 func stop(fade := 6.0) -> void:
+	var was := on
 	on = false
-	if _players.size() == 2 and _players[_cur].playing:
+	_wanted = false
+	if was and _players.size() == 2 and _live(_cur):
 		_fade(_cur, -60.0, fade, true)
 
 
 ## Silence at once.
 func halt() -> void:
 	on = false
+	_wanted = false
 	for i in _players.size():
 		_kill(i)
 		_release(i)
 
 
+## Paused with the game: the songs stand still, and their fades wait too (so a crossfade with the theme stays in step).
 func set_paused(paused: bool) -> void:
-	for p in _players:
-		p.stream_paused = paused
+	_paused = paused
+	for i in _players.size():
+		_players[i].stream_paused = paused
+		var tw: Tween = _tweens[i]
+		if tw != null and tw.is_valid():
+			if paused:
+				tw.pause()
+			else:
+				tw.play()
 
 
 ## Choose the song for the next encounter, and have it loaded while the current one plays.
@@ -165,7 +191,14 @@ func _fade(i: int, db: float, secs: float, then_release := false) -> void:
 	if then_release:
 		step.set_trans(Tween.TRANS_SINE)
 		tw.tween_callback(_release.bind(i))
+	if _paused:
+		tw.pause()
 	_tweens[i] = tw
+
+
+## The player has a song going: playing, or paused with the game (a paused player does not count as `playing`).
+func _live(i: int) -> bool:
+	return _players[i].has_stream_playback()
 
 
 func _kill(i: int) -> void:

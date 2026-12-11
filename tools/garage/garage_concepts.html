@@ -366,9 +366,13 @@ function buildBody(S){
   for(const a of arches)for(const sg of [1,-1]){
     // (the tub ends where the body's underside is at the tub's inner wall, not at the floor in the middle: below that it would
     // hang under the car like a mud flap)
-    // (the inner wall still reaches down to the floor: it is inboard, behind the wheel, and closes the well, so the cabin floor
-    // can't be seen through the arch from the side)
+    // (the inner wall still closes the well down to the body's underside, so the cabin floor can't be seen through the arch
+    // from the side: it runs round as far as the floor in the middle, but no point of it more than a few millimetres below the
+    // underside where the wall stands, which has tucked up there; just through it, so the two meet without a gap a ray from the
+    // floor could slip through, and no further, or it too would hang under the car)
     const fl=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return y>sec(x).bot+.002;};
+    const zw=sg*a.zWell,yUnder=x=>{let lo=sec(x).bot,hi=a.cy;if(!inside(x,hi,zw))return lo;
+      for(let k=0;k<16;k++){const m=(lo+hi)/2;if(inside(x,m,zw))hi=m;else lo=m;}return hi;};
     const ok=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return fl(t)&&inside(x,y-.006,sg*(a.zWell-.003));};
     const sweep=f=>{let a0=0;while(a0>-Math.PI/2&&f(a0-.005))a0-=.005;let a1=Math.PI;while(a1<1.5*Math.PI&&f(a1+.005))a1+=.005;return [a0,a1];};
     const [a0,a1]=sweep(ok),[b0,b1]=sweep(fl);
@@ -377,8 +381,11 @@ function buildBody(S){
     const t0=liner.I.length;
     grid(liner,N+1,C,(i,j)=>{const q=arc[i];return [q[0],q[1],sg*lerp(a.zWell,q[2],j/(C-1))];});
     const c=liner.v(a.x,a.cy,sg*a.zWell),s0=liner.count;
-    for(let i=0;i<=N;i++){const t=b0+(b1-b0)*i/N;liner.v(a.x+a.Ra*Math.cos(t),a.cy+a.Ra*Math.sin(t),sg*a.zWell);}
-    for(let i=0;i<N;i++)liner.t(c,s0+i,s0+i+1);liner.t(c,s0+N,s0);
+    for(let i=0;i<=N;i++){const t=b0+(b1-b0)*i/N,x=a.x+a.Ra*Math.cos(t);liner.v(x,Math.max(a.cy+a.Ra*Math.sin(t),yUnder(x)-.004),sg*a.zWell);}
+    // (and back along the underside under the axle, not straight across: the underside dips there, and a chord would leave a slot)
+    const xe=a.x+a.Ra*Math.cos(b1),xs=a.x+a.Ra*Math.cos(b0),M=10;
+    for(let i=1;i<M;i++){const x=xe+(xs-xe)*i/M;liner.v(x,Math.min(a.cy-.01,yUnder(x)-.004),sg*a.zWell);}
+    for(let i=0;i<N+M-1;i++)liner.t(c,s0+i,s0+i+1);liner.t(c,s0+N+M-1,s0);
     // (the right-hand tub is the left one mirrored: its corners reversed, so that it too faces the wheel)
     if(sg<0)for(let i=t0;i<liner.I.length;i+=3){const s=liner.I[i+1];liner.I[i+1]=liner.I[i+2];liner.I[i+2]=s;}}
   liner.normals();
@@ -471,8 +478,17 @@ function buildWheel(S,front){
   const bz=zf(r0)-.05;
   parts.push(lathe('disc',[[.09,bz],[rim*.8,bz],[rim*.8,bz-.026],[.09,bz-.026]],48));
   parts.push(lathe('rimInner',[[0,bz+.012],[.085,bz+.012],[.09,bz]],24));
-  {const c=rbox('caliper',.034,.075,.026,.22),a=front?.75:.65;
-    c.xf(M3.rz(a),[Math.cos(a)*rim*.72,Math.sin(a)*rim*.72,bz+.028]);parts.push(c);}
+  // (the calliper: a sector that hugs the disc, outboard of it, with a bridge over its edge and two piston bulges on its face)
+  {const a=front?.75:.65,zo=bz+.034,sector=(r0,r1,a0,a1,n)=>{const o=[];
+      for(let k=0;k<=n;k++){const t=a0+(a1-a0)*k/n;o.push([Math.cos(t)*r1,Math.sin(t)*r1]);}
+      for(let k=n;k>=0;k--){const t=a0+(a1-a0)*k/n;o.push([Math.cos(t)*r0,Math.sin(t)*r0]);}return o;};
+    const c=extrude('caliper',sector(rim*.6,rim*.84,a-.38,a+.38,6),bz+.004,zo,false);
+    c.append(extrude('caliper',sector(rim*.8,rim*.84,a-.16,a+.16,2),bz-.03,bz+.004,false));
+    for(const s of [-1,1]){const t=a+s*.18,d=new Part('caliper'),top=d.v(0,0,.006);   // (a low six-sided dome)
+      for(let k=0;k<6;k++){const u=k/6*Math.PI*2;d.v(Math.cos(u)*.011,Math.sin(u)*.011,.0042);d.v(Math.cos(u)*.016,Math.sin(u)*.016,0);}
+      for(let k=0;k<6;k++){const i=1+2*k,j=1+2*((k+1)%6);d.t(top,i,j);d.q(i,i+1,j+1,j);}
+      d.normals().orientOut([0,0,0]).xf(M3.I(),[Math.cos(t)*rim*.72,Math.sin(t)*rim*.72,zo]);c.append(d);}
+    parts.push(c);}
   // face
   const face=new Part('rim');
   function spoke(a0,twist,w0,w1,depth=.022,crown=.004){
@@ -505,6 +521,11 @@ function buildWheel(S,front){
 }
 
 // ---------- decals projected onto the body ----------
+// the lamps' lenses laid so far on a car (by the way they were projected): their outlines as drawn and as pulled back
+const __LENS0=new Set(['hl','hlChrome','tl','tlDim','amberLens']),__lensRegs=new WeakMap();
+function __lensReg(api){if(!__lensRegs.has(api))__lensRegs.set(api,new Map());return __lensRegs.get(api);}
+function __inPoly(u,v,poly){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];
+  if((a[1]>v)!==(b[1]>v)&&u<(b[0]-a[0])*(v-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;}
 function makeDecal(api,shape0,mat,frame,layer=0){
   // densify the outline so long edges follow curved panels instead of cutting through them
   const shape=[];for(let i=0;i<shape0.length;i++){const a=shape0[i],b=shape0[(i+1)%shape0.length],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.014));
@@ -518,15 +539,22 @@ function makeDecal(api,shape0,mat,frame,layer=0){
   // grazes a corner may land or not by the step it starts from)
   const land=(u,v,g=-1)=>{const o=frame.o(u,v),h=api.ray(o,frame.d,frame.maxT,g),t=h?Math.hypot(h[0]-o[0],h[1]-o[1],h[2]-o[2]):1e9;return t<frame.maxT-.012?{t,h}:null;};
   const c0=land(cu,cv),sl=frame.slope||0;
+  // what lies on a lamp's lens (a glow strip, a bulb, its bezel: a layer over it) ends where the lens was pulled back to,
+  // and is left out if its middle lies on the part of the lens that was cut away (a corner hook on bare paint)
+  const fk=[...frame.d,...frame.o(0,0),...frame.o(1,1)].map(x=>x.toFixed(4)).join(),reg=__lensReg(api),
+    on=layer>0?(reg.get(fk)||[]).find(r=>__inPoly(cu,cv,r.orig)):null,par=on&&on.clip;
+  if(par&&!__inPoly(cu,cv,par))return null;
+  const orig=__LENS0.has(mat)&&layer===0?shape.map(s=>[s[0],s[1]]):null;
   if(c0)for(const s of shape){const du=s[0]-cu,dv=s[1]-cv,len=Math.hypot(du,dv),n=Math.max(1,Math.ceil(len/.015));
     // (march out from the middle; then halve the step between the last good place and the first bad one. A light whose
     // middle already lies on a steep panel is left to cover it: the slope counts only once the panel has faced the rays.)
-    let a=0,ha=c0,b=-1,lim=sl;const bad=(m,q)=>!q||(lim&&Math.abs(q.t-ha.t)>lim*(m-a)*len+.001);
+    let a=0,ha=c0,b=-1,lim=sl;const bad=(m,q)=>!q||(lim&&Math.abs(q.t-ha.t)>lim*(m-a)*len+.001)||(par&&!__inPoly(cu+du*m,cv+dv*m,par));
     for(let k=1;k<=n;k++){const m=k/n,q=land(cu+du*m,cv+dv*m,ha.t);
       if(k===1&&q&&Math.abs(q.t-ha.t)>sl*m*len+.001)lim=0;
       if(bad(m,q)){b=m;break;}a=m;ha=q;}
     if(b>=0)for(let k=0;k<8;k++){const m=(a+b)/2,q=land(cu+du*m,cv+dv*m,ha.t);if(bad(m,q))b=m;else{a=m;ha=q;}}
     s[0]=cu+du*a;s[1]=cv+dv*a;s[2]=ha.h;}
+  if(orig&&c0){if(!reg.has(fk))reg.set(fk,[]);reg.get(fk).push({orig,clip:shape.map(s=>[s[0],s[1]])});}
   const pts=[[cu,cv]];for(let k=1;k<=K;k++)for(const s of shape)pts.push(k===K?s:[cu+(s[0]-cu)*k/K,cv+(s[1]-cv)*k/K]);
   const p=new Part(mat),off=.0022+layer*.0026;let miss=0,tg=-1;
   for(const [u,v,hs] of pts){const o=frame.o(u,v),h=hs||api.ray(o,frame.d,frame.maxT,tg);
@@ -603,22 +631,29 @@ function makeKit(api,S,parts){
     sideZ:(x,y)=>api.hwAt(x,y),
     topY:(x,z=0)=>api.topY(x,z),
     roofY:x=>api.cab.roofF(x),
-    // exhaust tip pointing rearward: a brushed steel sleeve with a polished rolled lip, sooty inside, coming out of a dark
-    // bezel in the bodywork. A tip that would hang below the bumper is raised until its top tucks in behind the bumper's
-    // lower edge (tuck:false keeps it where it is: a pipe meant to show under the car); a tip set into the tail stands
-    // at least 3.5 cm proud of it.
+    // exhaust tip pointing rearward: a brushed steel sleeve with a polished rolled lip, sooty inside, on a dark pipe. A tip
+    // that would hang below the bumper is raised until its top tucks in behind the bumper's lower edge (tuck:false keeps it
+    // where it is: a pipe meant to show under the car); a tip set into the tail stands at least 3.5 cm proud of it.
+    // Only the last few centimetres are steel. Where the tail really stands round the tip (flush), they come out of a dark
+    // bezel set in it; under a rounded tail, where a bezel would hang in the air behind the bodywork, the tip is a short
+    // steel can on the end of the dark pipe, as a real under-bumper tip is (a tucked tip is first raised a little, up to
+    // the bumper's lower edge, if that brings the tail round it).
     exhaust:(z,y,r,len=.12,mat='tip',shape='round',o={})=>{
       let yb=null;for(let yy=.05;yy<1.2;yy+=.0025)if(api.inside(L-.05,yy,z)){yb=yy;break;}
       if(o.tuck!==false&&yb!=null&&y+r<yb+.4*r)y=yb-.6*r;
-      let xs=null;for(let xx=L+.1;xx>L-.3;xx-=.002)if(api.inside(xx,y,z)){xs=xx;break;}   // (the tail, along the tip's axis)
+      const tailAt=y=>{for(let xx=L+.1;xx>L-.3;xx-=.002)if(api.inside(xx,y,z))return xx;return null;};   // (along the tip's axis)
+      const isFlush=xs=>xs!=null&&xs+.035-len>=L-.02-len*.55-.006;
+      let xs=tailAt(y);
+      if(o.tuck!==false&&yb!=null&&!isFlush(xs))for(let k=1;k<=4&&y+k*.25*r<=yb;k++){const x2=tailAt(y+k*.25*r);if(isFlush(x2)){y+=k*.25*r;xs=x2;break;}}
+      const flush=isFlush(xs)&&o.tuck!==false;
       const x0=Math.max(L-.02-len*.55,xs==null?-1:xs+.035-len),bx=M3.basis([0,0,-1],[0,1,0],[1,0,0]),at=[x0,y,z];
-      const tip=lathe(mat,[[r*.82,0],[r,0],[r,len],[r*1.04,len+.004],[r*.9,len+.006]],28);tip.xf(bx,at);
+      const zb=len-.035;   // (the bezel face, 3.5 cm in front of the lip: on the tail where the tip comes out of it)
+      const tip=lathe(mat,[[r*.82,zb-.03],[r,zb-.03],[r,len],[r*1.04,len+.004],[r*.9,len+.006]],28);tip.xf(bx,at);
       const soot=lathe('void',[[r*.9,len+.006],[r*.86,len+.002],[r*.83,len*.4]],28);soot.xf(bx,at);
       const bore=lathe('void',[[r*.83,len*.4],[0,len*.4]],20);bore.xf(bx,at);
-      // the bezel round it: its face 3.5 cm in front of the lip (flush with the tail where the tip comes out of it)
-      const zb=len-.035,bz=lathe(o.bezel||'trim',[[r*1.3,zb-.03],[r*1.3,zb],[r*1.03,zb]],28);bz.xf(bx,at);
-      add(tip);add(soot);add(bore);add(bz);
-      add(cyl('chassis',[L-.15,y+.004,z*.97],[x0+.01,y,z],r*.72,r*.72,12));},
+      add(tip);add(soot);add(bore);
+      if(flush){const bz=lathe(o.bezel||'trim',[[r*1.3,zb-.03],[r*1.3,zb],[r*1.03,zb]],28);bz.xf(bx,at);add(bz);}
+      add(cyl('chassis',[L-.15,y+.004,z*.97],[x0+zb-.03,y,z],r*.9,r*.9,12));},
     // airfoil wing spanning z, chord along x
     wing:(mat,xLead,y,span,chord,thick,aoa=.12)=>{const pf=[];const n=16;
       for(let i=0;i<=n;i++){const t=i/n,xx=t*chord,yy=thick*5*chord*(.2969*Math.sqrt(t)-.126*t-.3516*t*t+.2843*t*t*t-.1015*t*t*t*t);pf.push([xx,yy*1.0]);}
@@ -1003,7 +1038,7 @@ CARS.push({
     mats:{roof:'paint',a:'paint',c:'paint',b:'trim'}},
   mats:{rim:{c:'#c4c9cf',m:1,r:.22,cc:.6},caliper:{c:'#3b3d41',m:.4,r:.55}},
   mask:(p,n,api)=>{const [x,y]=p;
-    const bumpF=X(.505-y,.36-x),bumpR=X(.5-y,x-3.66);
+    const bumpF=X(.505-y,.80-x),bumpR=X(.5-y,x-3.27);   // (to the wheel centres: the arches cut them)
     const rub=X(band(y,.47,.51),sideN(n),x-.3,3.7-x);
     return [-1,U(bumpF,bumpR,rub),-1];},
   archTrim:.035,
@@ -1346,7 +1381,7 @@ CARS.push({
   mats:{rim:{c:'#0e0f11',m:.6,r:.18,cc:1},caliper:{c:'#f5c400',m:0,r:.3,cc:1}},
   mask:(p,n,api,e)=>{const [x,y]=p,LN=api.LN;
     const vent=X((-n[0]-.25)*.3,x-3.05,3.38-x,y-(LN.sillY(x)+.03),(LN.wY(x)-.025)-y);
-    return [-1,U(X(LN.sillY(x)+.01-y,x-.3,4.35-x),X(.3-y,.45-x),X(.44-y,x-4.3)),U(vent,X((e-.045)*.5,x-2.75))];},
+    return [-1,U(X(LN.sillY(x)+.01-y,x-.3,4.35-x),X(.3-y,.45-x),X(.44-y,x-3.8)),U(vent,X((e-.045)*.5,x-2.75))];},
   seams:[seamX(1.56,.3,.72,-.35,.5)],
   extras(k){const L=k.L;
     const hT=[30,.14];

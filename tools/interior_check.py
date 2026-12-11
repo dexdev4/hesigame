@@ -4,8 +4,8 @@
 For every car with its own interior (assets/models/car_X_parts/: the interior mesh, and the steering wheel where it sits),
 each vertex of it looks out along the five ways out of a car (left, right, up, forwards, backwards): if it can see out
 along any of them without meeting the body or the glass, it is outside the car. Tested against the body drawn near
-(car_X.mesh) and against the light one drawn far away (car_X_lq.mesh, whose vertices are merged on a 6 cm grid, so its
-skin can lie a few centimetres inside the real one): the game draws the interior only as near as the first (see
+(car_X.mesh) and against the light one drawn far away (car_X_lq.mesh, whose vertices are merged on a grid, tools/lq_weld.py,
+so its skin can lie a few centimetres inside the real one): the game draws the interior only as near as the first (see
 CarModel.build), but it is checked against both.
 
     python3 tools/interior_check.py [car_X ...]       (no names: every car with an interior)

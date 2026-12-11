@@ -16,8 +16,12 @@ edge each moved their side of it to a point of their own (gaps along every windo
   model's own open edge, where a surface ends without sharing its points (the paint tucked under a window's chrome
   strip, the lip of a wheel arch): both sides of a seam the model has not joined stand on it, so it stays shut (on the
   shared edge alone, the paint under Copperhead's side windows stood on its edge with the trim below and opened a slit
-  under the glass). A triangle turned over only by its corners standing on the edge (the middle of its cells kept it) is
-  laid the other way round with the one it folded into, two triangles over the same four points, so no seam opens;
+  under the glass). But a seam of a surface with itself (two runs of its triangles meeting without sharing points, the
+  surface going on past the side) whose other side is in the same point closes by itself: where the point also has an
+  edge with another surface, it does not pull the point off that edge (the lorry's cab, strips that meet so, pulled the
+  paint 2 cm off the windscreen's side and opened a wedge by the glass). A triangle turned over only by its corners
+  standing on the edge (the middle of its cells kept it) is laid the other way round with the one it folded into, two
+  triangles over the same four points, so no seam opens;
 - a thin piece (a roof rail, a wing's post, a mirror) keeps a point per way it faces (its top and its sides), and the
   number plate and the lamps (plate~, tail~, brake~) are merged only on a fine grid: a plate stays a plate; and an exhaust
   (its steel tip and the soot and bore in it, which the converter marks) on one TIP times finer: on the coarse grid a tip,
@@ -154,15 +158,21 @@ def weld(names, res, grid, fine=5, exhaust=None):
     # ...but a point with a run of an edge in it stands on that edge (at the middle of its run), so the edge is a line
     # through the cells, not a staircase round them: the edge between two surfaces (positions two surfaces use), and the
     # model's open edge (positions on a side only one triangle has), so that both sides of a seam the model has not joined
-    # stand on it. A point the plate or a lamp uses keeps to the shared edge alone (those surfaces stay as they were).
+    # stand on it. A point the plate or a lamp uses keeps to the shared edge alone (those surfaces stay as they were). An
+    # open side that is a seam of the surface with itself, its other side in the same point, does not take a point that
+    # has a shared edge off it.
     top = np.full(U, -1)
     np.maximum.at(top, pu, S)
     shared = (top != own) & (level == 0)
     tp = pu.reshape(-1, 3)
-    sides, uses = np.unique(np.sort(np.concatenate([tp[:, [0, 1]], tp[:, [1, 2]], tp[:, [2, 0]]]), 1), axis=0,
-                            return_counts=True)
+    sides, hs, ht = _open_sides(S, tp, upos)
     rim = np.zeros(U, bool)
-    rim[sides[uses == 1].reshape(-1)] = True
+    rim[sides.reshape(-1)] = True
+    has = np.bincount(cl, weights=shared.astype(np.float64), minlength=C) > 0
+    for j in range(2):
+        a = sides[hs, j]
+        inner = a[np.any(cl[tp[ht]] == cl[a][:, None], 1)]
+        rim[inner[has[cl[inner]]]] = False
     lamp = np.array([k.split("~")[0] in LAMPS for k in names])
     lit = np.zeros(U, bool)
     lit[pu[lamp[S]]] = True
@@ -214,6 +224,56 @@ def weld(names, res, grid, fine=5, exhaust=None):
         remap[used] = np.arange(len(used))
         out.append((k, cpos[vpt[used]].astype(np.float32), vn[used].astype(np.float32), remap[tri].reshape(-1).astype(np.uint32)))
     return out
+
+
+def _open_sides(S, tp, upos, probe=0.003, tol=0.0015, h=0.05):
+    """S: each corner's surface, tp: each triangle's corners (positions), upos: the positions. Gives the sides only one
+    triangle has (n, 2), and the pairs (side, triangle) where the side is a seam of its surface with itself: probe metres
+    beyond the side, in its triangle's plane, lies within tol of that other triangle of the same surface."""
+    tri = np.tile(np.arange(len(tp)), 3)
+    sides = np.concatenate([tp[:, [0, 1]], tp[:, [1, 2]], tp[:, [2, 0]]])
+    far = np.concatenate([tp[:, 2], tp[:, 0], tp[:, 1]])
+    _, inv, uses = np.unique(np.sort(sides, 1), axis=0, return_inverse=True, return_counts=True)
+    one = uses[inv.reshape(-1)] == 1
+    sides, far, tri = sides[one], far[one], tri[one]
+    a, b = upos[sides[:, 0]], upos[sides[:, 1]]
+    e = b - a
+    w = (a + b) / 2 - upos[far]
+    w -= e * (np.sum(w * e, 1) / np.maximum(np.sum(e * e, 1), 1e-18))[:, None]
+    pr = (a + b) / 2 + probe * w / np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-12)
+    T = upos[tp]
+    ts = S[::3]
+    # (each triangle listed in the cells of a grid h that its box, grown by tol, touches; a probe looks in its own cell)
+    lo = np.floor((T.min(1) - tol) / h).astype(np.int64)
+    span = np.floor((T.max(1) + tol) / h).astype(np.int64) - lo + 1
+    n = np.prod(span, 1)
+    ti = np.repeat(np.arange(len(T)), n)
+    k = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
+    cc = lo[ti] + np.stack([k % span[ti, 0], k // span[ti, 0] % span[ti, 1], k // (span[ti, 0] * span[ti, 1])], 1)
+    key = np.array([1, 1 << 12, 1 << 24], np.int64)   # (12 bits a way: 200 m of cells)
+    kt = (cc + 2048) @ key + ts[ti].astype(np.int64) * (1 << 36)
+    kp = (np.floor(pr / h).astype(np.int64) + 2048) @ key + S[tri * 3].astype(np.int64) * (1 << 36)
+    o = np.argsort(kt)
+    kt = kt[o]
+    first = np.searchsorted(kt, kp, "left")
+    n = np.searchsorted(kt, kp, "right") - first
+    pi = np.repeat(np.arange(len(pr)), n)
+    tj = ti[o[np.repeat(first, n) + np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)]]
+    pi, tj = pi[tj != tri[pi]], tj[tj != tri[pi]]
+    t = T[tj]
+    nn = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    ln = np.linalg.norm(nn, axis=1)
+    nn /= np.maximum(ln, 1e-18)[:, None]
+    dp = np.sum((pr[pi] - t[:, 0]) * nn, 1)
+    q = pr[pi] - dp[:, None] * nn
+    ins = (np.abs(dp) < tol) & (ln > 1e-12)
+    for j in range(3):
+        u, v, z = t[:, j], t[:, (j + 1) % 3], t[:, (j + 2) % 3]
+        m = np.cross(nn, v - u)
+        m *= np.sign(np.sum((z - u) * m, 1))[:, None]
+        m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-18)
+        ins &= np.sum((q - u) * m, 1) > -tol / 3
+    return sides, pi[ins], tj[ins]
 
 
 def _turn(tri, tc, ok, was, fs, cpos):

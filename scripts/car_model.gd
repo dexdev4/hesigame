@@ -884,6 +884,19 @@ static func _box(st: SurfaceTool, center: Vector3, size: Vector3, basis := Basis
 
 
 ## Cylinder along X (wheels) or Z (exhaust tips), with end caps.
+## A flat ring from radius r0 to r1 round `center`, facing `n`.
+static func _annulus(st: SurfaceTool, center: Vector3, r0: float, r1: float, n: Vector3, segs := 14) -> void:
+	var a := n.normalized()
+	var u := Vector3.UP if absf(a.y) < 0.9 else Vector3.FORWARD
+	var v := a.cross(u).normalized()
+	u = v.cross(a).normalized()
+	for i in segs:
+		var d0 := u * cos(TAU * i / segs) + v * sin(TAU * i / segs)
+		var d1 := u * cos(TAU * (i + 1) / segs) + v * sin(TAU * (i + 1) / segs)
+		_tri(st, center + d0 * r0, center + d1 * r0, center + d1 * r1, a, a, a)
+		_tri(st, center + d0 * r0, center + d1 * r1, center + d0 * r1, a, a, a)
+
+
 static func _cyl(st: SurfaceTool, center: Vector3, r: float, length: float, axis: Vector3, segs := 14, caps := true) -> void:
 	var a := axis.normalized()
 	var u := Vector3.UP if absf(a.y) < 0.9 else Vector3.FORWARD
@@ -1255,6 +1268,25 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float,
 	return m
 
 
+## What the far wheel of each of the workshop's designs shows (_wheel_mesh_lq): its spokes (the gaps between them) or its
+## holes, how many, and its cap, as the designer builds them (tools/garage/wheels_core.js DESIGNS: laced and forked spokes
+## as split ones, a vented disc as a ring of holes). The models' own wheels say so themselves (parts.json).
+const WHEEL_FAR := {
+	"steel": {"style": "steel", "n": 6, "cap": ""}, "5spoke": {"style": "spoke", "n": 5, "cap": ""},
+	"multi": {"style": "spoke", "n": 10, "cap": ""}, "mesh": {"style": "split", "n": 10, "cap": ""},
+	"turbine": {"style": "spoke", "n": 14, "cap": ""}, "double": {"style": "split", "n": 5, "cap": ""},
+	"split": {"style": "split", "n": 5, "cap": ""}, "blade": {"style": "spoke", "n": 7, "cap": ""},
+	"aero": {"style": "disc", "n": 10, "cap": ""}, "wire": {"style": "split", "n": 16, "cap": "chrome"},
+	"tri": {"style": "spoke", "n": 3, "cap": ""}, "star": {"style": "spoke", "n": 8, "cap": ""},
+	"vent": {"style": "holes", "n": 10, "cap": ""}, "deep": {"style": "classic", "n": 6, "cap": ""},
+	"y5": {"style": "split", "n": 5, "cap": ""}, "twist10": {"style": "spoke", "n": 10, "cap": ""},
+	"classic": {"style": "classic", "n": 5, "cap": ""}, "pepper": {"style": "holes", "n": 6, "cap": ""},
+	"forged": {"style": "split", "n": 6, "cap": ""}, "rally": {"style": "spoke", "n": 6, "cap": ""},
+	"hubcap": {"style": "steel", "n": 8, "cap": "chrome"}, "mono12": {"style": "spoke", "n": 12, "cap": ""},
+	"directional": {"style": "spoke", "n": 5, "cap": ""}, "track7": {"style": "spoke", "n": 7, "cap": ""},
+}
+
+
 ## The workshop's wheel designs, built with the garage designer's own wheel (tools/garage/export_wheels.js) at one size
 ## (WHEELS_DIR + "wheels.json": a rim of that radius in a tyre of that width) and fitted to each car's own: what turns with
 ## the wheel (surfaces "rim", "barrel", "void", "disc", "chrome", its face towards -x) and the brake calliper, which does not.
@@ -1353,9 +1385,23 @@ static func _designer_tyre(r: float, rim: float, width: float) -> ArrayMesh:
 	return m
 
 
+## A dark rim far off (_rim_mat): how much of the sky its flat face mirrors, and how much lighter than the rim it is, a
+## satin face lit as the near wheel's dished spokes are on average from any side.
+const RIM_FAR_REFLECT := 0.15
+const RIM_FAR_LIFT := 0.1
+
+
 ## The material of a wheel's rim (surface 1 of its mesh): the alloy in the rim's colour, or plain steel. The distant wheel
-## (`lq`) is a plain disc in the same colour (steel is a grey alloy there).
+## (`lq`) is a plain disc in the same colour (steel is a grey alloy there; one of the workshop's designs, style "design",
+## is in its own colour, as it is up close, whatever it is).
 static func _rim_mat(style: String, col: Color, lq := false) -> Material:
+	if lq and style != "steel" and col.get_luminance() < 0.3:
+		# (a dark rim far off: its face is one flat disc, side on to the eye from behind, and at that grazing angle the alloy
+		# mirrored the sky as a mid grey, where the near wheel's dished spokes and the dark between them read black from the
+		# chase camera's height; and seen square on, in the shade, it was black where the near wheel's spokes catch the sky.
+		# A satin face a shade lighter than the rim, with a faint reflection, reads as the near wheel does from both)
+		return _car_shader_mat("alloy_far|" + col.to_html(), {"base_color": col.lightened(RIM_FAR_LIFT), "metallic": 0.0, "roughness": 0.55,
+			"coat": 0.0, "reflect_amount": RIM_FAR_REFLECT, "reflect_f0": 0.06, "metal_tint": 0.0, "flake": 0.0, "env_near": 0.0})
 	if lq:
 		return _alloy(col if style != "steel" else Color("#6f7378"))
 	return _alloy(col) if style != "steel" else mat(Color("#6f7378"), 0.0, 0.5, 0.5)
@@ -2049,6 +2095,19 @@ const AMBER_LENS := "dark~6a3404"
 const SIGNAL_AMBER := Color("#ff6a00")
 
 
+## Whether the third brake light (box: its lamp) stands inside the car, behind the glass: some of the glass is right behind
+## it (as the car is seen from behind), as most cars' do; a van's stands on its roof, out in the open.
+static func _behind_glass(surfs: Array, box: AABB) -> bool:
+	var c := box.get_center()
+	for sf in surfs:
+		if String(sf[0]).get_slice("~", 0) != "glass":
+			continue
+		for v: Vector3 in sf[1]:
+			if absf(v.x - c.x) < 0.15 and absf(v.y - c.y) < 0.12 and v.z > box.end.z:
+				return true
+	return false
+
+
 ## The indicators of a model, left and right (`surfs`: its surfaces, [full name, P, N, idx]; `ln`: its length): copies laid
 ## just over its amber lenses (and amber parking lamps), each side's lit together. An end of the car with no amber lens
 ## flashes the outer third of its own lamps instead (the white lamps at the front, the tail lamps at the back: the US way),
@@ -2133,26 +2192,52 @@ static func _signal_tri(st: SurfaceTool, P: PackedVector3Array, N: PackedVector3
 ## Where a model's tail lamps are, for their far-away stand-ins (_lamp_quads): the corners of the lamp faces that look
 ## back, gathered into 1 cm strips across the car, each side on its own ([lowest, highest, rearmost] of each strip).
 const LAMP_BINS := 160
+const LAMP_TAIL := 0      # (what lamp a far quad is: _lamp_quads)
+const LAMP_BRAKE := 1
+const LAMP_MARKER := 2
+const LAMP_WRAP := 0.025   # how far forward of a lamp's rear plane its back still reaches (more: it wraps round the corner)
 
 
 static func _lamp_bin(bins: Array, P: PackedVector3Array, N: PackedVector3Array, idx: PackedInt32Array) -> void:
 	for t in range(0, idx.size(), 3):
 		if (N[idx[t]] + N[idx[t + 1]] + N[idx[t + 2]]).z < 1.5:
 			continue   # (only what faces back, half-way at least: a side marker's faces turn back a little, and are not the lamp)
+		var lo := INF
+		var hi := -INF
+		var y0 := INF
+		var y1 := -INF
+		var z0 := INF
 		for k in 3:
 			var p := P[idx[t + k]]
 			if p.y < 0.5:
 				continue   # (a lamp low in the bumper is not what is seen from afar)
-			var i := (0 if p.x < 0.0 else LAMP_BINS) + clampi(int(absf(p.x) * 100.0), 0, LAMP_BINS - 1)
-			var e: Variant = bins[i]
-			bins[i] = Vector3(minf(e.x, p.y), maxf(e.y, p.y), maxf(e.z, p.z)) if e != null else Vector3(p.y, p.y, p.z)
+			_lamp_put(bins, p.x, p.y, p.y, p.z)
+			lo = minf(lo, p.x)
+			hi = maxf(hi, p.x)
+			y0 = minf(y0, p.y)
+			y1 = maxf(y1, p.y)
+			z0 = minf(z0, p.z)
+		# (and the strips between its corners: a big face, a lorry's lamp strip, has no corner of its own in them; taken as
+		# far forward as the face goes, so a face that wraps round a corner does not hold its strips at the rear plane)
+		var x := lo + 0.01
+		while x < hi:
+			_lamp_put(bins, x, y0, y1, z0)
+			x += 0.01
 
 
-## The tail lamps far away: a quad for each lamp (a run of strips with no gap of 8 cm in it) and one for the third brake
-## light (`chmsl`, lit only while braking), drawn by shaders/car_lamp_far.gdshader. Every vertex of a quad is at its
-## centre; the shader spreads them out.
-static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
-	var quads: Array = []   # [centre, half size, lit only while braking]
+static func _lamp_put(bins: Array, x: float, ya: float, yb: float, z: float) -> void:
+	var i := (0 if x < 0.0 else LAMP_BINS) + clampi(int(absf(x) * 100.0), 0, LAMP_BINS - 1)
+	var e: Variant = bins[i]
+	bins[i] = Vector3(minf(e.x, ya), maxf(e.y, yb), maxf(e.z, z)) if e != null else Vector3(ya, yb, z)
+
+
+## The tail lamps far away: a quad for each lamp (a run of strips with no gap of 8 cm in it), one for the third brake
+## light (`chmsl`, lit only while braking) and one for each marker lamp (`markers`, their boxes: a lorry's clearance
+## markers, lit with the tail lamps and no brighter braking), drawn by shaders/car_lamp_far.gdshader (and their glow,
+## car_lamp_halo). Every vertex of a quad is at its centre; the shader spreads them out. Its colour says what lamp it is:
+## alpha 1 the third brake light, green 0 a marker.
+static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = []) -> ArrayMesh:
+	var quads: Array = []   # [centre, half size, LAMP_TAIL / LAMP_BRAKE / LAMP_MARKER]
 	for side in 2:
 		var sx := -1.0 if side == 0 else 1.0
 		var first := -1
@@ -2167,15 +2252,30 @@ static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
 				box = Vector3(minf(box.x, e.x), maxf(box.y, e.y), maxf(box.z, e.z))
 				last = k
 			elif first >= 0 and k - last >= 8:
-				var x0 := first / 100.0
-				var x1 := (last + 1) / 100.0
+				# (only what of the lamp faces back from its rear plane: the part of a lamp that wraps round the tail's
+				# corner turns forward, and taken in, it made the quad wider than the lamp's back, standing out past the
+				# body's side in the air)
+				var kept := Vector3(INF, -INF, box.z)
+				var k0 := -1
+				var k1 := -1
+				for kb in range(first, last + 1):
+					var eb: Variant = bins[side * LAMP_BINS + kb]
+					if eb != null and float(eb.z) >= box.z - LAMP_WRAP:
+						kept = Vector3(minf(kept.x, eb.x), maxf(kept.y, eb.y), box.z)
+						k0 = kb if k0 < 0 else k0
+						k1 = kb
+				var x0 := k0 / 100.0
+				var x1 := (k1 + 1) / 100.0
 				# (no taller than a lamp is: 32 cm, the van's tall ones)
-				quads.append([Vector3(sx * (x0 + x1) / 2.0, (box.x + box.y) / 2.0, box.z + 0.004),
-					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((box.y - box.x) / 2.0, 0.02, 0.16)), false])
+				quads.append([Vector3(sx * (x0 + x1) / 2.0, (kept.x + kept.y) / 2.0, box.z + 0.004),
+					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((kept.y - kept.x) / 2.0, 0.02, 0.16)), LAMP_TAIL])
 				first = -1
 	if chmsl.size != Vector3.ZERO:
 		var c := chmsl.get_center()
-		quads.append([Vector3(c.x, c.y, chmsl.end.z + 0.004), Vector2(maxf(chmsl.size.x / 2.0, 0.02), maxf(chmsl.size.y / 2.0, 0.02)), true])
+		quads.append([Vector3(c.x, c.y, chmsl.end.z + 0.004), Vector2(maxf(chmsl.size.x / 2.0, 0.02), maxf(chmsl.size.y / 2.0, 0.02)), LAMP_BRAKE])
+	for mb: AABB in markers:
+		var c := mb.get_center()
+		quads.append([Vector3(c.x, c.y, mb.end.z + 0.004), Vector2(maxf(mb.size.x / 2.0, 0.02), maxf(mb.size.y / 2.0, 0.02)), LAMP_MARKER])
 	var V := PackedVector3Array()
 	var NN := PackedVector3Array()
 	var UV := PackedVector2Array()
@@ -2189,7 +2289,7 @@ static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
 			NN.append(Vector3.BACK)
 			UV.append(cr)
 			UV2.append(q[1])
-			CC.append(Color(1, 1, 1, 1.0 if q[2] else 0.0))
+			CC.append(Color(1, 0.0 if q[2] == LAMP_MARKER else 1.0, 1, 1.0 if q[2] == LAMP_BRAKE else 0.0))
 		bb = bb.merge(AABB(q[0], Vector3.ZERO)) if bb.size != Vector3.ZERO else AABB(q[0], Vector3.ZERO).grow(0.01)
 	var m := ArrayMesh.new()
 	if V.is_empty():
@@ -2244,6 +2344,7 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 	lamp_bins.resize(LAMP_BINS * 2)
 	var lens_arr: Array = []    # (the lit part of the lens: the last surface of the tails, after the lamps themselves)
 	var brake_hood: SurfaceTool = null
+	var hood_in := false
 	for sf in surfs:
 		var full: String = sf[0]
 		var sname := full.get_slice("~", 0)   # ("gloss~0b0c0e~0.00~0.42": a gloss part, drawn in the model's own material)
@@ -2310,6 +2411,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			var hw := _truck_hardware(sname)
 			if not hw.is_empty():
 				_append_arrays(arr, hw)
+			if (sname == "dark" or sname == "gloss") and not lq:
+				_append_arrays(arr, _truck_gaskets(surfs)[sname])
 			if sname == "chrome" and lq:
 				_append_arrays(arr, _truck_hardware("mirror_far"))
 			P = arr[Mesh.ARRAY_VERTEX]
@@ -2337,14 +2440,16 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			continue
 		if full.begins_with(TAIL_LENS) and not lq:
 			# the tail lamps' red lens: what is of the lamps goes with them (lit with them, and brighter when braking); the
-			# third brake light's housing stays on the body, unlit, with a copy just over it lit while braking; reflectors
-			# low on a bumper stay on the body
+			# third brake light's housing stays on the body, unlit, with a copy just over it lit while braking (inside the
+			# rear window the copy stands for it unlit too, drawn after the glass: kit.brake_off); reflectors low on a
+			# bumper stay on the body
 			var lit_i := PackedInt32Array()
 			var keep_i := PackedInt32Array()
 			var hood := _new_st()
 			var n_hood := 0
 			var chmsl := brake_box.grow(0.1)
 			var name_box := _name_box(id).grow(0.005)
+			var chmsl_in := has_brake and _behind_glass(surfs, brake_box)   # (its housing then goes with the lit copy: below)
 			for t in range(0, idx.size(), 3):
 				var pa := P[idx[t]]
 				var pb := P[idx[t + 1]]
@@ -2355,7 +2460,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 						or name_box.has_point(Vector2(pc.x, pc.y))):
 					keep_i.append_array(tri)   # (behind the car's name, which lies on the lens: the lamp bar's dark middle)
 				elif has_brake and chmsl.has_point(ct):
-					keep_i.append_array(tri)
+					if not chmsl_in:
+						keep_i.append_array(tri)
 					_tri(hood, pa + N[idx[t]] * 0.0015, pb + N[idx[t + 1]] * 0.0015, pc + N[idx[t + 2]] * 0.0015, N[idx[t]], N[idx[t + 1]], N[idx[t + 2]])
 					n_hood += 1
 				elif ct.y < 0.5:
@@ -2368,6 +2474,7 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 				lens_arr[Mesh.ARRAY_INDEX] = lit_i
 			if n_hood > 0:
 				brake_hood = hood
+				hood_in = chmsl_in
 			if keep_i.is_empty():
 				continue
 			arr[Mesh.ARRAY_INDEX] = keep_i
@@ -2439,8 +2546,12 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 		var ha := brake_hood.commit_to_arrays()
 		bm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ha)
 		_keep_arrays(bm, Mesh.PRIMITIVE_TRIANGLES, ha)
+		if hood_in:   # (inside the rear window: the housing, unlit, is the copy too, drawn after the glass: build())
+			var hm := ArrayMesh.new()
+			hm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ha)
+			kit["brake_off"] = hm
 	if not lq:
-		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB())
+		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB(), kit.get("tail_markers", []))
 	# number plate on the tail
 	var bbm := BodyBuilder.new(id, pr, sh, style)
 	var plate_y: float = pr.get("plate_y", bbm.floor_y + 0.29)
@@ -2713,6 +2824,8 @@ const TRUCK_LENS_Z := 0.0255
 ## ...and its front lamps (its cab's face is flat to x 0.76, then turns back round the corner): the headlamps' middle (x)
 ## and the front of their housings (z), where the corner's face is (its middle, on the right) and how it turns (dz/dx).
 const TRUCK_HEAD_X := 0.64
+const TRUCK_HEAD_U := 0.063   # (each headlamp is two round units, this far either side of its middle...)
+const TRUCK_HEAD_R := 0.05    # (...and this big)
 const TRUCK_HEAD_Z := -10.957
 const TRUCK_CORNER := Vector3(0.8975, 0.81, -10.9245)
 const TRUCK_CORNER_TURN := 0.145
@@ -2721,12 +2834,13 @@ const TRUCK_PARK_SURFACE := "headlens~ff9a1a~0.00~0.20~0.00~0.00~ffac3b~5.0~0~1"
 
 
 ## The lorry's hardware for one of its surfaces (arrays, built once; [] for a surface that gets none). In "dark": the housings
-## of its rear lamp clusters and of its front lamps, a bracket behind the number plate, and the cab's mirrors on their
-## arms, each head with a rim standing proud round its glass. In "chrome": the reversing lamps. In "headlens" (amber
-## lenses): the rear indicators. "front_head" is the headlamps (the "head" surface's, in place of the mesh's own) and
-## "front_amber" the amber lamps on the cab's corners (a surface of their own, near). "mirror" is the mirrors' glass, set
-## into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far", for the light body, is the same
-## glass darkened in its vertex colour, laid in with the chrome). ~300 triangles.
+## of its rear lamp clusters and of its front lamps (with the ring round each headlamp's bulb and the bar that splits each
+## amber lamp in two), a bracket behind the number plate, and the cab's mirrors on their arms, each head with a rim standing
+## proud round its glass. In "chrome": the reversing lamps and the bright rim of each headlamp's bowl. In "headlens" (amber
+## lenses): the rear indicators. "front_head" is the headlamps, two round units each (the "head" surface's, in place of the
+## mesh's own) and "front_amber" the amber lamps on the cab's corners (a surface of their own, near). "mirror" is the mirrors'
+## glass, set into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far", for the light body, is the
+## same glass darkened in its vertex colour, laid in with the chrome). ~800 triangles.
 static var _truck_parts := {}
 
 
@@ -2753,6 +2867,10 @@ static func _truck_hardware(sname: String) -> Array:
 				_box(st, Vector3(s * (lx0 + lx1) / 2.0, (ly0 + ly1) / 2.0, 0.01), Vector3(lx1 - lx0, ly1 - ly0, 0.03))
 				_box(st, Vector3(s * TRUCK_HEAD_X, TRUCK_CORNER.y, TRUCK_HEAD_Z + 0.015), Vector3(0.28, 0.15, 0.03))
 				_box(st, cf + corner.z * 0.005, Vector3(0.29, 0.17, 0.03), corner)   # (1 cm proud of the corner: it curves)
+				# (the amber lamp's divider, 3 mm proud of its glass: a side lamp and an indicator in one)
+				_box(st, cf - corner.z * 0.014 + corner.x * (s * 0.045), Vector3(0.01, 0.085, 0.004), corner)
+				for u in [-1.0, 1.0]:   # (and the dark ring round each headlamp's bulb, 2 mm proud of its bowl)
+					_annulus(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z - 0.005), 0.012, 0.024, Vector3.FORWARD, 16)
 				for y in [1.98, 2.32]:   # the mirror's two arms, out from the cab's side
 					_box(st, Vector3(s * 1.27, y, -10.4), Vector3(0.24, 0.026, 0.026))
 				_box(st, Vector3(s * 1.47, 2.15, -10.42), Vector3(0.22, 0.42, 0.06))   # (its head: a tall lorry mirror)
@@ -2760,14 +2878,18 @@ static func _truck_hardware(sname: String) -> Array:
 					_box(st, Vector3(s * 1.47, y, -10.387), Vector3(0.22, 0.015, 0.006))
 				for x in [1.3675, 1.5725]:
 					_box(st, Vector3(s * x, 2.15, -10.387), Vector3(0.015, 0.39, 0.006))
-			"front_head":   # (3 mm proud of its housing)
-				_box(st, Vector3(s * TRUCK_HEAD_X, TRUCK_CORNER.y, TRUCK_HEAD_Z), Vector3(0.25, 0.115, 0.006))
+			"front_head":   # (two round units, 3 mm proud of their housing: a bulb in a silvered bowl)
+				for u in [-1.0, 1.0]:
+					_cyl(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z), TRUCK_HEAD_R, 0.006, Vector3.BACK, 16)
 			"front_amber":
 				_box(st, cf - corner.z * 0.0095 + corner.x * (s * 0.02), Vector3(0.21, 0.085, 0.006), corner)
 			"mirror", "mirror_far":   # (the glass, inside the rim, 5 mm behind its edge)
 				var gz := -10.389
 				_quad(st, Vector3(s * 1.375, 1.955, gz), Vector3(s * 1.565, 1.955, gz), Vector3(s * 1.565, 2.345, gz), Vector3(s * 1.375, 2.345, gz), back)
 			"chrome":
+				for u in [-1.0, 1.0]:   # (the bright rim of each headlamp's bowl, which catches the sky)
+					_annulus(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z - 0.0045), TRUCK_HEAD_R - 0.007,
+						TRUCK_HEAD_R + 0.004, Vector3.FORWARD, 16)
 				_quad(st, Vector3(s * (lx0 + 0.01), 0.6, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.1), 0.6, TRUCK_LENS_Z),
 					Vector3(s * (lx0 + 0.1), 0.67, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.01), 0.67, TRUCK_LENS_Z), back)
 			"headlens":
@@ -2780,11 +2902,188 @@ static func _truck_hardware(sname: String) -> Array:
 	return out
 
 
-## The lorry's rear lamps: in each cluster a red lens with a lit strip on it (TAIL_SURFACE), and a red marker lamp at each
-## top corner of the box (a lens with a small lit strip on its face): the same materials as every other car's tail lamps.
-## Near, the lens is the last surface of the tail lamps (kit.tail_lens), lit with them and brighter when braking, as a
-## model's lens is; on the light body (`lq`) it is a surface of the body (LENS_SURFACE), which build() lights the same.
-## Returns the lit strips' arrays (the far lamps are binned from them).
+## The lorry cab's windows, which the mesh has ragged at the edges (slivers of glass and paint comb into each other along
+## the side windows, the windscreen's top corners go up in steps, and the black band under it is sawtoothed): the outline
+## of each, for the dark rubber surround laid over its edge (_truck_gaskets). The windscreen's right half (x, y) seen from
+## in front, from the middle of its foot round to the middle of its top; the right side window (z, y), all round.
+const TRUCK_SCREEN := [Vector2(0.0, 1.21), Vector2(0.79, 1.21), Vector2(0.8, 1.3), Vector2(0.84, 1.38), Vector2(0.9, 1.44),
+	Vector2(0.97, 1.53), Vector2(1.02, 1.62), Vector2(1.06, 1.7), Vector2(1.075, 1.8), Vector2(1.08, 2.0), Vector2(1.08, 2.28),
+	Vector2(1.06, 2.35), Vector2(1.02, 2.42), Vector2(0.97, 2.49), Vector2(0.92, 2.53), Vector2(0.84, 2.575), Vector2(0.76, 2.615),
+	Vector2(0.64, 2.665), Vector2(0.52, 2.695), Vector2(0.36, 2.725), Vector2(0.2, 2.74), Vector2(0.0, 2.75)]
+const TRUCK_SIDE_WINDOW := [Vector2(-10.4, 1.905), Vector2(-10.3, 1.94), Vector2(-10.2, 1.955), Vector2(-10.0, 1.97),
+	Vector2(-9.7, 1.985), Vector2(-9.15, 1.995), Vector2(-9.15, 2.575), Vector2(-9.6, 2.585), Vector2(-10.0, 2.585),
+	Vector2(-10.1, 2.575), Vector2(-10.2, 2.56), Vector2(-10.3, 2.53), Vector2(-10.4, 2.48)]
+const TRUCK_GASKET := [0.03, 0.015]   # half the surround's width: round the windscreen (a black border too), a side window
+const TRUCK_GRILLE := Vector4(1.025, 1.215, 0.81, 0.5)   # the panel under the windscreen: from y, to y, half wide, at its foot
+const SKIN_CELL := 0.05               # (the cab's skin, bucketed for _skin_depth)
+
+
+## The surround over the edges of the lorry cab's windows (`surfs`: the near mesh's surfaces), for its "dark" surface (no
+## draw of its own): a band round each outline (rounded off), standing 4 mm proud of the cab and following its curve; and
+## for its "gloss" (the black trim), a panel over the band under the windscreen, whose ends were ragged with paint.
+static func _truck_gaskets(surfs: Array) -> Dictionary:
+	if _truck_parts.has("gaskets"):
+		return _truck_parts["gaskets"]
+	var front := PackedVector3Array()   # (the cab's skin round the windows: its paint, glass and black trim)
+	var side := PackedVector3Array()
+	for sf in surfs:
+		if not String(sf[0]).get_slice("~", 0) in ["paint", "glass", "gloss"]:
+			continue
+		var P: PackedVector3Array = sf[1]
+		var idx: PackedInt32Array = sf[3]
+		for t in range(0, idx.size(), 3):
+			var a := P[idx[t]]
+			var b := P[idx[t + 1]]
+			var c := P[idx[t + 2]]
+			var lo := a.min(b).min(c)
+			var hi := a.max(b).max(c)
+			if hi.y < 0.95 or lo.y > 2.85 or lo.z > -9.0:
+				continue
+			if lo.z < -10.3 and lo.x < 1.2 and hi.x > -1.2:
+				front.append_array([a, b, c])
+			if (hi.x > 0.95 or lo.x < -0.95) and hi.z > -10.55 and hi.y > 1.75 and lo.y < 2.75:
+				side.append_array([a, b, c])
+	var st := _new_st()
+	# the windscreen: its outline whole (the left half the right's mirror), seen from in front (depth: -z)
+	var loop: Array = TRUCK_SCREEN.duplicate()
+	for i in range(TRUCK_SCREEN.size() - 2, 0, -1):
+		loop.append(Vector2(-TRUCK_SCREEN[i].x, TRUCK_SCREEN[i].y))
+	var fgrid := _skin_grid(front, 0, 1)
+	_gasket(st, _chaikin(_densify(loop, 0.1), 1), TRUCK_GASKET[0], 4, front, fgrid, 0, 1, 2, -1.0, 10.95)
+	# each side window, seen from its side (depth: x outward, the outermost of both sides' skin there)
+	var grid := _skin_grid(side, 2, 1)
+	for s in [-1.0, 1.0]:
+		_gasket(st, _chaikin(_densify(TRUCK_SIDE_WINDOW, 0.06), 1), TRUCK_GASKET[1], 2, side, grid, 2, 1, 0, s, 1.14)
+	# the panel under the windscreen, 3 mm proud of the band (under the surround's foot): narrower at its own foot
+	var gl := _new_st()
+	var rows := 6
+	var cols := 16
+	var grid_pts: Array = []
+	for r in rows + 1:
+		var y := lerpf(TRUCK_GRILLE.x, TRUCK_GRILLE.y, float(r) / rows)
+		var hw := lerpf(TRUCK_GRILLE.w, TRUCK_GRILLE.z, clampf((y - TRUCK_GRILLE.x) / 0.05, 0.0, 1.0))
+		var row: Array = []
+		for k in cols + 1:
+			var x := hw * (2.0 * k / cols - 1.0)
+			row.append(Vector3(x, y, -(_skin_depth(front, fgrid, 0, 1, 2, -1.0, Vector2(x, y), 10.95) + 0.003)))
+		grid_pts.append(row)
+	for r in rows:
+		for k in cols:
+			_quad(gl, grid_pts[r][k], grid_pts[r][k + 1], grid_pts[r + 1][k + 1], grid_pts[r + 1][k], Vector3.FORWARD)
+	var out := {"dark": st.commit_to_arrays(), "gloss": gl.commit_to_arrays()}
+	_truck_parts["gaskets"] = out
+	return out
+
+
+## A closed outline with a point at least every `step` along it (so that rounding it off rounds only its corners).
+static func _densify(loop: Array, step: float) -> Array:
+	var out: Array = []
+	for i in loop.size():
+		var a: Vector2 = loop[i]
+		var b: Vector2 = loop[(i + 1) % loop.size()]
+		var k := maxi(1, ceili(a.distance_to(b) / step))
+		for j in k:
+			out.append(a.lerp(b, float(j) / k))
+	return out
+
+
+## A closed outline rounded off: each pass cuts every corner (Chaikin).
+static func _chaikin(loop: Array, passes: int) -> Array:
+	var out := loop
+	for k in passes:
+		var nxt: Array = []
+		for i in out.size():
+			var a: Vector2 = out[i]
+			var b: Vector2 = out[(i + 1) % out.size()]
+			nxt.append(a.lerp(b, 0.25))
+			nxt.append(a.lerp(b, 0.75))
+		out = nxt
+	return out
+
+
+## The skin's triangles (flat, three points each) bucketed by where they fall seen along an axis (iu, iv: the two axes
+## across it), for _skin_depth.
+static func _skin_grid(tris: PackedVector3Array, iu: int, iv: int) -> Dictionary:
+	var g := {}
+	for t in range(0, tris.size(), 3):
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for k in 3:
+			var q := Vector2(tris[t + k][iu], tris[t + k][iv])
+			lo = lo.min(q)
+			hi = hi.max(q)
+		for cu in range(floori(lo.x / SKIN_CELL), floori(hi.x / SKIN_CELL) + 1):
+			for cv in range(floori(lo.y / SKIN_CELL), floori(hi.y / SKIN_CELL) + 1):
+				var key := Vector2i(cu, cv)
+				if not g.has(key):
+					g[key] = []
+				(g[key] as Array).append(t)
+	return g
+
+
+## How far out the skin is at (u, v), along axis `id` (times `sgn`: the outermost of what is there), or `fallback` where
+## nothing is.
+static func _skin_depth(tris: PackedVector3Array, g: Dictionary, iu: int, iv: int, id: int, sgn: float, uv: Vector2, fallback: float) -> float:
+	var best := -INF
+	for t: int in g.get(Vector2i(floori(uv.x / SKIN_CELL), floori(uv.y / SKIN_CELL)), []):
+		var a := tris[t]
+		var b := tris[t + 1]
+		var c := tris[t + 2]
+		var e1 := Vector2(b[iu] - a[iu], b[iv] - a[iv])
+		var e2 := Vector2(c[iu] - a[iu], c[iv] - a[iv])
+		var den := e1.x * e2.y - e2.x * e1.y
+		if absf(den) < 1e-12:
+			continue
+		var px := uv.x - a[iu]
+		var py := uv.y - a[iv]
+		var l1 := (px * e2.y - e2.x * py) / den
+		var l2 := (e1.x * py - px * e1.y) / den
+		if l1 < -1e-4 or l2 < -1e-4 or l1 + l2 > 1.0001:
+			continue
+		best = maxf(best, (a[id] + l1 * (b[id] - a[id]) + l2 * (c[id] - a[id])) * sgn)
+	return best if best > -INF else fallback
+
+
+## A band `half_w` either side of a closed outline (2D, in the iu/iv axes), `rows` quads across, each point on the skin
+## (tris, g: _skin_grid) 4 mm out along axis `id` (`sgn` the outward way, `depth` where the skin is if none is found).
+static func _gasket(st: SurfaceTool, loop: Array, half_w: float, rows: int, tris: PackedVector3Array, g: Dictionary, iu: int,
+		iv: int, id: int, sgn: float, depth: float) -> void:
+	var n := loop.size()
+	var mid := Vector2.ZERO
+	for p: Vector2 in loop:
+		mid += p
+	mid /= n
+	var out_n := Vector3.ZERO
+	out_n[id] = sgn
+	var pts: Array = []
+	for i in n:
+		var p: Vector2 = loop[i]
+		var t: Vector2 = (loop[(i + 1) % n] as Vector2) - (loop[(i - 1 + n) % n] as Vector2)
+		var nn := Vector2(t.y, -t.x).normalized()
+		if nn.dot(p - mid) < 0.0:
+			nn = -nn
+		var row: Array = []
+		for k in rows + 1:
+			var q := p + nn * half_w * (2.0 * k / rows - 1.0)
+			var v := Vector3.ZERO
+			v[iu] = q.x
+			v[iv] = q.y
+			v[id] = (_skin_depth(tris, g, iu, iv, id, sgn, q, depth) + 0.004) * sgn
+			row.append(v)
+		pts.append(row)
+	for i in n:
+		var a: Array = pts[i]
+		var b: Array = pts[(i + 1) % n]
+		for k in rows:
+			_quad(st, a[k], b[k], b[k + 1], a[k + 1], out_n)
+
+
+## The lorry's rear lamps: in each cluster a red lens with a lit strip on it (TAIL_SURFACE), the same materials as every
+## other car's tail lamps, and a red clearance marker at each top corner of the box. Near, the lens is the last surface
+## of the tail lamps (kit.tail_lens), lit with them and brighter when braking, as a model's lens is, and the markers the
+## one before it (kit.tail_keep, which braking leaves at the tail lamps' level; kit.tail_markers their boxes, for their
+## far quads). On the light body (`lq`) the lens is a surface of the body (LENS_SURFACE), which build() lights the same,
+## and the markers are left to their far quads. Returns the lit strips' arrays (the far lamps are binned from them).
 static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_names: Array, lq := false) -> Array:
 	var lx0: float = TRUCK_LAMP_X[0]
 	var lx1: float = TRUCK_LAMP_X[1]
@@ -2793,6 +3092,8 @@ static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_nam
 	var back := Vector3(0, 0, 1)
 	var lens := _new_st()
 	var lit := _new_st()
+	var marks := _new_st()
+	var mark_boxes: Array = []
 	for s in [-1.0, 1.0]:
 		var a := lx0 + 0.11
 		var b := lx1 - 0.13
@@ -2800,10 +3101,13 @@ static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_nam
 			Vector3(s * a, ly1 - 0.012, TRUCK_LENS_Z), back)
 		_box(lit, Vector3(s * (a + b) / 2.0, (ly0 + ly1) / 2.0, TRUCK_LENS_Z + 0.002), Vector3(b - a - 0.03, 0.034, 0.004))
 		_box(lit, Vector3(s * (a + b) / 2.0, ly1 - 0.03, TRUCK_LENS_Z + 0.002), Vector3(b - a - 0.03, 0.012, 0.004))
+		# the clearance marker on each top corner: a position lamp, lit with the tail lamps and no brighter when the lorry
+		# brakes (a glowing red lens, a surface of its own that braking leaves alone; from afar its quad, which braking
+		# leaves alone too: _lamp_quads)
 		var cb: AABB = kit.get("cargo_box", AABB(Vector3(-1.25, 1.15, -8.5), Vector3(2.5, 2.75, 8.5)))
-		var mk := Vector3(s * (cb.end.x - 0.07), cb.end.y - 0.06, cb.end.z + 0.012)   # (the marker: its red lens, a strip on its face)
-		_box(lens, mk, Vector3(0.1, 0.05, 0.03))
-		_box(lit, mk + Vector3(0, 0, 0.016), Vector3(0.07, 0.016, 0.004))
+		var mk := Vector3(s * (cb.end.x - 0.07), cb.end.y - 0.06, cb.end.z + 0.012)
+		_box(marks, mk, Vector3(0.1, 0.05, 0.03))
+		mark_boxes.append(AABB(mk - Vector3(0.05, 0.025, 0.015), Vector3(0.1, 0.05, 0.03)))
 	var ta := lit.commit_to_arrays()
 	var uv := PackedVector2Array()
 	uv.resize((ta[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
@@ -2820,6 +3124,11 @@ static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_nam
 		names.append("dark")
 		mat_names.append(LENS_SURFACE)
 	else:
+		var ma := marks.commit_to_arrays()   # (the markers: not drawn on the light body, where their quads stand for them)
+		tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ma)
+		_keep_arrays(tm, Mesh.PRIMITIVE_TRIANGLES, ma)
+		kit["tail_keep"] = tm.get_surface_count() - 1
+		kit["tail_markers"] = mark_boxes
 		tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, la)
 		_keep_arrays(tm, Mesh.PRIMITIVE_TRIANGLES, la)
 		kit["tail_lens"] = tm.get_surface_count() - 1
@@ -2993,10 +3302,12 @@ var _far_mi: MeshInstance3D
 var _surface_names: Array = []
 var _surface_names_far: Array = []
 var _tail_lens_i := -1                  # which surface of _tails is the lit part of the tail lamps' lens (-1: none)
+var _tail_keep_i := -1                  # ...and which is marker lamps, lit with them and no brighter braking (the lorry's)
 var _far_lens_i := -1                   # ...and of the light body, its lens
 var _tails_lq: ArrayMesh                # the light body's own tail lamps (when it has them)...
 var _tails_far: MeshInstance3D          # ...drawn past where the detailed ones hand over
 var _brake_mi: MeshInstance3D           # a model's lamps lit only while braking (its third brake light)
+var _brake_off: MeshInstance3D          # ...and its housing while it is not lit, where it stands inside the rear window
 var _lamp_far: MeshInstance3D           # the tail lamps seen from afar (_lamp_quads)
 var _lamp_halo: MeshInstance3D          # ...and their glow after dark, near and far (_lamp_halo_mat)
 var _own_cabin := false        # the cabin seen through the glass is the model's own interior (see set_inside)
@@ -3381,6 +3692,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	# the tail lamps: the lamps themselves, and the lit part of their red lens (the last surface, when the model has one)
 	var lnear := float(kit.get("lod_near", LOD_NEAR))
 	_tail_lens_i = int(kit.get("tail_lens", -1))
+	_tail_keep_i = int(kit.get("tail_keep", -1))
 	_tails = _light(kit.tails, null)
 	if _tail_lens_i >= 0 and _tails_lq:   # (past that, the light body's own lamps, lit the same)
 		_tails_far = _light(_tails_lq, null)
@@ -3394,6 +3706,10 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		for i in nb:   # (the lamp, and over it the copy of its lens: all of it lights, in front of the glass)
 			_brake_mi.set_surface_override_material(i, _chmsl_mat())
 		_brake_mi.visible = false
+	if kit.has("brake_off"):   # (its housing, unlit, where it stands inside the rear window: with the detailed body)
+		_brake_off = _light(kit.brake_off, _chmsl_off_mat())
+		_lod(_brake_off, 0.0, float(kit.get("lod_near", LOD_NEAR)))
+		_brake_off.custom_aabb = body.mesh.get_aabb()   # (so it hands over with the body, not by its own middle)
 	var tf: ArrayMesh = kit.get("tail_far")
 	if tf and tf.get_surface_count() > 0:   # the tail lamps from afar: never less than a pixel or two
 		_lamp_far = _light(tf, _lamp_far_mat())
@@ -3405,6 +3721,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		_lamp_halo.extra_cull_margin = 1.0   # (a far lamp's glow reaches a few pixels round it)
 		_lamp_halo.visible = night > 0.01
 		_lamp_halo.add_to_group("car_halos")
+	_share_lamp_box()
 	_sig_l = _light(kit.sig_l, _signal_mat())
 	_sig_r = _light(kit.sig_r, _signal_mat())
 	_sig_l.visible = false
@@ -3479,13 +3796,15 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			mi.set_surface_override_material(1, _rim_mat(rim_style, rim_col))
 			sp.add_child(mi)
 		var mf := MeshInstance3D.new()   # (the far wheel: this one's size, in its colour)
+		if far_rim.is_empty() and not wkit.is_empty():
+			far_rim = WHEEL_FAR.get(rim_style, {})   # (one of the workshop's designs: its spokes or holes, and its cap)
 		if far_rim.is_empty():
 			mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true)
 		else:   # (a model's own wheel: its design's spokes or holes, and its chrome cap)
 			var fr := [snappedf(wr, 0.005), snappedf(ww, 0.005), snappedf(w_frac, 0.01), String(far_rim.style), int(far_rim.n), String(far_rim.cap)]
 			mf.mesh = _wheel_mesh_lq("wheel%s_%s_%s_%s_true_%s_%s" % [fr[0], fr[1], fr[3], fr[2], fr[4], fr[5]], fr[0], fr[1], fr[2], fr[3],
 				fr[4], fr[5])
-		mf.set_surface_override_material(1, _rim_mat(rim_style, rim_col, true))
+		mf.set_surface_override_material(1, _rim_mat(rim_style if wkit.is_empty() else "design", rim_col, true))
 		sp.add_child(mf)
 		_lod(mi, 0.0, wnear)
 		_lod(mf, wnear, DRAW_DISTANCE)
@@ -3822,6 +4141,27 @@ static func traffic_style(shape: String) -> Dictionary:
 	return st
 
 
+## The tail lamps hand over from the detailed ones (_tails) to the light body's (_tails_far) and the far quads (_lamp_far)
+## at one distance: Godot measures a visibility range from the centre of each instance's box, and the detailed lamps' box
+## (every vertex of the lens, the third brake light's hood with them) sat half a metre forward of the far ones', so
+## between the two hand-overs neither was drawn and every car's lamps blinked dim as it passed 23-25 m. One box for all
+## three (it holds each of them, so none is culled early): tools/lamp_test.gd checks they switch together.
+func _share_lamp_box() -> void:
+	var box := AABB()
+	var gis: Array[GeometryInstance3D] = []
+	for gi: GeometryInstance3D in [_tails, _tails_far, _lamp_far]:
+		if gi == null or (gi as MeshInstance3D).mesh == null:
+			continue
+		var m := (gi as MeshInstance3D).mesh
+		var b: AABB = (m as ArrayMesh).custom_aabb if m is ArrayMesh and (m as ArrayMesh).custom_aabb.has_volume() else m.get_aabb()
+		box = b if gis.is_empty() else box.merge(b)
+		gis.append(gi)
+	if gis.size() < 2:
+		return
+	for gi in gis:
+		gi.custom_aabb = box
+
+
 ## Draw gi only between `begin` and `end` metres from the camera.
 func _lod(gi: GeometryInstance3D, begin: float, end: float) -> void:
 	gi.visibility_range_begin = begin
@@ -4105,13 +4445,15 @@ static func _grille_mat() -> StandardMaterial3D:
 ## The tail lamps' light: one red for every car's tail lamps, one brighter while braking (and the third brake light).
 ## Pure red, with no green in it: the tone mapping turns a red with any green in it orange, then peach, then white, the
 ## brighter it is. So a lamp is only so bright, and braking shows mostly as more of it lighting (its whole lens: _tail_lens).
-## set_night turns both up after dark, enough to glow. Even pure red slides orange past about 1.2: so braking is only a
-## little brighter, by day, and after dark hardly at all, as the glow round a braking lamp shows it (_lamp_halo_mat).
+## set_night turns both up after dark, enough to glow. Even pure red slides orange past about 1.2, and after dark the glow
+## (_lamp_halo_mat) adds to the lamp where it is brightest: so braking is only a little brighter by day, and at night
+## hardly at all, both low enough that a braking lamp, glow and all, stays red (its green under a fifth of its red).
+## Braking shows as its whole lens lighting brighter and a wider glow round it.
 const TAIL_RED := Color(1.0, 0.0, 0.015)
-const TAIL_GLOW := [0.6, 1.15]    # the tail lamps by day, at night
-const BRAKE_GLOW := [1.15, 1.3]   # ...and braking
-const LENS_GLOW := {"off": [0.0, 0.0], "lit": [0.1, 0.5], "brake": [0.85, 0.9]}   # their lens (_tail_lens)
-const FAR_GLOW := [[0.55, 1.0], [1.6, 1.4]]   # the far lamps (_lamp_far_mat): tail, braking; by day, at night (as the near ones look)
+const TAIL_GLOW := [0.6, 0.9]     # the tail lamps by day, at night
+const BRAKE_GLOW := [1.15, 0.95]   # ...and braking
+const LENS_GLOW := {"off": [0.0, 0.0], "lit": [0.1, 0.5], "brake": [0.85, 0.75]}   # their lens (_tail_lens)
+const FAR_GLOW := [[0.55, 1.0], [1.6, 1.2]]   # the far lamps (_lamp_far_mat): tail, braking; by day, at night (as the near ones look)
 
 
 static func _tail_mat(on: bool) -> StandardMaterial3D:
@@ -4141,6 +4483,21 @@ static func _chmsl_mat() -> StandardMaterial3D:
 		m.render_priority = 1
 		_mats[key] = m
 	(_mats[key] as StandardMaterial3D).emission_energy_multiplier = _tail_mat(true).emission_energy_multiplier
+	return _mats[key]
+
+
+## The third brake light's housing while it is not lit, where it stands inside the rear window (_brake_off: the same copy
+## of its lens that lights while braking): a dark red lens, drawn after the glass as the lit one is. Drawn before it, on
+## the body, the glass's tint and the sky in it lay over the lens and it read as a mauve line under the roof's edge by day.
+static func _chmsl_off_mat() -> StandardMaterial3D:
+	var key := "tail_lamp|chmsl_off"
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color("#3c0509")
+		m.roughness = 0.3
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.render_priority = 1
+		_mats[key] = m
 	return _mats[key]
 
 
@@ -4186,8 +4543,9 @@ static func _lamp_far_mat() -> ShaderMaterial:
 
 
 ## The glow round lit tail lamps after dark (shaders/car_lamp_halo.gdshader), shared: none by day, and braking brings
-## more of it rather than a brighter (and, tone mapped, oranger) lamp.
-const HALO_GLOW := [0.25, 0.9]   # at night: round the tail lamps, braking
+## more of it and further out rather than a brighter (and, tone mapped, oranger) lamp. It is brightest on the lamp, so it
+## adds to the lamp's own light there: enough to read as a lamp's light, not so much that a braking lamp slides orange.
+const HALO_GLOW := [0.15, 0.28]   # at night: on the tail lamps, braking
 
 
 static func _lamp_halo_mat() -> ShaderMaterial:
@@ -4235,6 +4593,8 @@ func set_brake(on: bool) -> void:
 	_dress_tails(on)
 	if _brake_mi:
 		_brake_mi.visible = on
+	if _brake_off:
+		_brake_off.visible = not on
 	for mi in [_lamp_far, _lamp_halo]:
 		if mi:
 			mi.set_instance_shader_parameter("lit", 1.0 if on else 0.0)
@@ -4244,7 +4604,7 @@ func set_brake(on: bool) -> void:
 func _dress_tails(on: bool) -> void:
 	var lens := _tail_lens("brake" if on else "lit")
 	for i in _tails.mesh.get_surface_count():
-		_tails.set_surface_override_material(i, lens if i == _tail_lens_i else _tail_mat(on))
+		_tails.set_surface_override_material(i, lens if i == _tail_lens_i else _tail_mat(on and i != _tail_keep_i))
 	if _tails_far:
 		_tails_far.material_override = _tail_mat(on)
 	if _far_mi and _far_lens_i >= 0:
@@ -4471,6 +4831,8 @@ func break_lamps() -> void:
 		_far_mi.set_surface_override_material(_far_lens_i, mat(Color("#3a1210"), 0.0, 0.5))
 	if _brake_mi:
 		_brake_mi.visible = false
+	if _brake_off:
+		_brake_off.visible = true
 	for mi in [_lamp_far, _lamp_halo]:
 		if mi:
 			mi.set_instance_shader_parameter("lit", -1.0)

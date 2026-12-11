@@ -498,9 +498,13 @@ CARS.push({
     k.F(pg([[.36,.46],[.82,.49],[.86,.54],[.42,.52]],[.01,.03,.02,.01]),'hl',0,true,hT);
     for(const u of [.48,.58,.68,.77])k.F(rr(u,.502+(u-.48)*.06,.05,.016,.005),'proj',1,true,hT);
     k.F(pg([[.42,.485],[.82,.508],[.83,.516],[.43,.493]],.003),'drl',1,true,hT);
-    // the C line round the cabin, in a dark band edged in chrome
-    {const c=[3.0,.66],r=.42,arc=[],arcI=[];for(let i=0;i<=24;i++){const a=Math.PI*(.62+.76*i/24);arc.push([c[0]+r*Math.cos(a)*.75,c[1]+r*Math.sin(a)]);arcI.push([c[0]+(r-.045)*Math.cos(a)*.75,c[1]+(r-.045)*Math.sin(a)]);}
-      k.S(arc.concat(arcI.reverse()),'chrome');}
+    // the C line round the door, in a dark band edged in chrome: up to just under the belt line (above it a side decal would
+    // miss the body and land on whatever is deeper in)
+    {const c=[3.0,.66],top=Math.min(k.api.cab.baseY(2.65),k.api.cab.baseY(2.85))-.012;
+      // (laid as short quads: a decal is fanned out from its middle, which a curved band does not contain)
+      const band=(r0,r1,mat,layer)=>{const at=(r,i)=>{const s0=Math.asin(clamp((top-c[1])/r,-1,1)),a=Math.PI-s0+(Math.PI*1.38-(Math.PI-s0))*i/24;return [c[0]+r*Math.cos(a)*.75,c[1]+r*Math.sin(a)];};
+        for(let i=0;i<24;i++)k.S([at(r0,i),at(r0,i+1),at(r1,i+1),at(r1,i)],mat,layer);};
+      band(.43,.38,'trim',0);band(.43,.418,'chrome',1);}
     // the roof spine
     {const x0=2.2,x1=3.6,n=14;for(let i=0;i<n;i++){const x=lerp(x0,x1,(i+.5)/n),s=(k.roofY(x+.01)-k.roofY(x-.01))/.02;k.add(k.rbox('paint',[x,k.roofY(x)+.006,0],[(x1-x0)/n/2+.03,.012,.012],.15,M3.rz(Math.atan(s))));}}
     // a single blade of light across the tail, the mesh panel, the diffuser and the wide exhaust

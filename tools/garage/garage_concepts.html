@@ -364,7 +364,9 @@ function buildBody(S){
   // wheel-well tubs, visible through the arch cut-outs (the cut itself is done per pixel in the shader)
   const liner=new Part('liner');
   for(const a of arches)for(const sg of [1,-1]){
-    const ok=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return y>sec(x).bot+.002;};
+    // (the tub ends where the body's underside is at the tub's inner wall, not at the floor in the middle: below that it would
+    // hang under the car like a mud flap)
+    const ok=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return y>sec(x).bot+.002&&inside(x,y-.006,sg*(a.zWell-.003));};
     let a0=0;while(a0>-Math.PI/2&&ok(a0-.005))a0-=.005;let a1=Math.PI;while(a1<1.5*Math.PI&&ok(a1+.005))a1+=.005;
     const N=110,C=5,arc=[];
     for(let i=0;i<=N;i++){const t=a0+(a1-a0)*i/N,x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);let ze=hwAt(x,y);if(!(ze>a.zWell+.01))ze=a.zWell+.01;arc.push([x,y,ze+.007]);}
@@ -520,7 +522,8 @@ function makeDecal(api,shape0,mat,frame,layer=0){
 const FR={
   F:(L)=>({maxT:.75,d:[1,0,0],o:(u,v)=>[-.4,v,u],shrink:(u,v,k)=>[u*(1-.015*k),v]}),
   R:(L)=>({maxT:.75,d:[-1,0,0],o:(u,v)=>[L+.4,v,u],shrink:(u,v,k)=>[u*(1-.015*k),v]}),
-  S:(L,sg=1)=>({maxT:1.1,d:[0,0,-sg],o:(u,v)=>[u,v,sg*1.4],shrink:(u,v,k)=>[u,v+(.55-v)*.02*k]}),
+  // (a side decal lands on the side of the body: a ray that goes deeper than 0.6 m from the middle has missed it)
+  S:(L,sg=1)=>({maxT:.8,d:[0,0,-sg],o:(u,v)=>[u,v,sg*1.4],shrink:(u,v,k)=>[u,v+(.55-v)*.02*k]}),
   // tilted front/rear projections for lights that sit on sloping noses/decks:
   // the outline is drawn as seen from the front at the plane x=xr; rays come down at `deg` degrees.
   FT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[Math.cos(a),-Math.sin(a),0];return {maxT:1.1,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u],shrink:(u,v,k)=>[u*(1-.015*k),v]};},

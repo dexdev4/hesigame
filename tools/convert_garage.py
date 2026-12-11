@@ -264,6 +264,30 @@ def same_way(P, N, T, label):
     return N, tri.reshape(-1)
 
 
+def glass_up(P, N, T, label):
+    """A sheet of glass high on the car that faces down into it (Old Flame's window over the engine) is turned to face up: the
+    game draws a model's glass from the front only."""
+    tri = T.reshape(-1, 3).copy()
+    if not len(tri):
+        return N, T
+    comp = _pieces(P, tri)
+    A, B, C = P[tri[:, 0]], P[tri[:, 1]], P[tri[:, 2]]
+    g = np.cross(B - A, C - A)
+    flip = np.zeros(len(tri), bool)
+    for u in np.unique(comp):
+        sel = comp == u
+        n = g[sel].sum(0)
+        n /= max(np.linalg.norm(n), 1e-12)
+        if n[1] < -0.5 and float(((A[sel] + B[sel] + C[sel]) / 3)[:, 1].mean()) > 0.8:
+            flip |= sel
+    if flip.any():
+        print("turning", label, "up:", int(flip.sum()), "triangles faced down into the car")
+        N = N.copy()
+        N[np.unique(tri[flip])] *= -1.0
+        tri[flip] = tri[flip][:, [0, 2, 1]]
+    return N, tri.reshape(-1)
+
+
 root = j["nodes"][j["scenes"][j.get("scene", 0)]["nodes"][0]]
 assert "matrix" not in root and root.get("translation", [0, 0, 0]) == [0, 0, 0] or "translation" not in root, "a moved root node is not handled"
 _bz = [(j["accessors"][q["attributes"]["POSITION"]]["min"][2], j["accessors"][q["attributes"]["POSITION"]]["max"][2])
@@ -296,6 +320,8 @@ for ci in root.get("children", []):
         N, T = right_way_out(P, N, T, name + " " + mname, kind == "under", ENDS)
         if not mname.endswith(":seam"):   # (the panel lines lie flat on the paint: the game draws them from the paint shader)
             N, T = same_way(P, N, T, name + " " + mname)
+        if kind == "glass":
+            N, T = glass_up(P, N, T, name + " " + mname)
         s = parts.setdefault(exact(kind, j["materials"][q["material"]]), [[], []])
         s[0].append(P[T])
         s[1].append(N[T])

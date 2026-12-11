@@ -2902,6 +2902,8 @@ var _surface_names: Array = []
 var _surface_names_far: Array = []
 var _tail_lens_i := -1                  # which surface of _tails is the lit part of the tail lamps' lens (-1: none)
 var _far_lens_i := -1                   # ...and of the light body, its lens
+var _tails_lq: ArrayMesh                # the light body's own tail lamps (when it has them)...
+var _tails_far: MeshInstance3D          # ...drawn past where the detailed ones hand over
 var _brake_mi: MeshInstance3D           # a model's lamps lit only while braking (its third brake light)
 var _lamp_far: MeshInstance3D           # the tail lamps seen from afar (_lamp_quads)
 var _own_cabin := false        # the cabin seen through the glass is the model's own interior (see set_inside)
@@ -3227,6 +3229,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			body.set_instance_shader_parameter("line_row", float(kit.line_row))
 		# the light version of the body takes over beyond LOD_NEAR
 		var kit_lq := _kit(shape_id, style, true)
+		_tails_lq = kit_lq.tails if (kit_lq.tails as ArrayMesh).get_surface_count() > 0 else null
 		var far := MeshInstance3D.new()
 		_far_mi = far
 		far.mesh = kit_lq.body
@@ -3283,9 +3286,12 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	var lnear := float(kit.get("lod_near", LOD_NEAR))
 	_tail_lens_i = int(kit.get("tail_lens", -1))
 	_tails = _light(kit.tails, null)
+	if _tail_lens_i >= 0 and _tails_lq:   # (past that, the light body's own lamps, lit the same)
+		_tails_far = _light(_tails_lq, null)
+		_lod(_tails_far, lnear, DRAW_DISTANCE)
 	_dress_tails(false)
 	if _tail_lens_i >= 0:
-		_lod(_tails, 0.0, lnear)   # (past that, the light body's own lens, lit the same, and the far lamps)
+		_lod(_tails, 0.0, lnear)   # (past that, the light body's own lens and lamps, lit the same, and the far lamps)
 	if kit.has("brake"):   # the third brake light (and a copy of its housing's lens), lit only while braking
 		_brake_mi = _light(kit.brake, null)
 		var nb := (kit.brake as ArrayMesh).get_surface_count()
@@ -3296,7 +3302,9 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	var tf: ArrayMesh = kit.get("tail_far")
 	if tf and tf.get_surface_count() > 0:   # the tail lamps from afar: never less than a pixel or two
 		_lamp_far = _light(tf, _lamp_far_mat())
-		_lamp_far.set_instance_shader_parameter("near", lnear)
+		# (they grow in over 6 m where the light body has lamps of its own to show till then; where it has only their
+		# lens, they are there whole from the hand-over)
+		_lamp_far.set_instance_shader_parameter("near", lnear if _tails_far else lnear - 6.0)
 		_lod(_lamp_far, lnear, DRAW_DISTANCE)
 	_sig_l = _light(kit.sig_l, _signal_mat())
 	_sig_r = _light(kit.sig_r, _signal_mat())
@@ -3981,17 +3989,17 @@ static func _grille_mat() -> StandardMaterial3D:
 ## brighter it is. So a lamp is only so bright, and braking shows mostly as more of it lighting (its whole lens: _tail_lens).
 ## set_night turns both up after dark, enough to glow.
 const TAIL_RED := Color(1.0, 0.0, 0.015)
-const TAIL_GLOW := [1.0, 1.3]    # the tail lamps by day, at night
+const TAIL_GLOW := [0.6, 1.3]    # the tail lamps by day, at night
 const BRAKE_GLOW := [1.5, 2.0]   # ...and braking
 const LENS_GLOW := {"off": [0.0, 0.0], "lit": [0.1, 0.5], "brake": [0.85, 1.1]}   # their lens (_tail_lens)
-const FAR_GLOW := [[0.3, 1.0], [1.6, 2.2]]   # the far lamps (_lamp_far_mat): tail, braking; by day, at night
+const FAR_GLOW := [[0.55, 1.0], [1.6, 2.2]]   # the far lamps (_lamp_far_mat): tail, braking; by day, at night (as the near ones look)
 
 
 static func _tail_mat(on: bool) -> StandardMaterial3D:
 	var key := "tail_lamp|%s" % on
 	if not _mats.has(key):
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color("#b0101a")
+		m.albedo_color = Color("#4a060c")   # (dark red: the sun does not lift it to orange; its light is its own)
 		m.roughness = 0.2
 		m.emission_enabled = true
 		m.emission = TAIL_RED
@@ -4084,6 +4092,8 @@ func _dress_tails(on: bool) -> void:
 	var lens := _tail_lens("brake" if on else "lit")
 	for i in _tails.mesh.get_surface_count():
 		_tails.set_surface_override_material(i, lens if i == _tail_lens_i else _tail_mat(on))
+	if _tails_far:
+		_tails_far.material_override = _tail_mat(on)
 	if _far_mi and _far_lens_i >= 0:
 		_far_mi.set_surface_override_material(_far_lens_i, lens)
 
@@ -4203,7 +4213,7 @@ func wheel_contacts() -> Array[Vector3]:
 ## The meshes of the shell that a crash dents (the body, its light version, the tail and signal lamps).
 func damage_targets() -> Array[MeshInstance3D]:
 	var out: Array[MeshInstance3D] = []
-	for mi: MeshInstance3D in [_body_mi, _far_mi, _tails, _sig_l, _sig_r, _cabin_mi]:
+	for mi: MeshInstance3D in [_body_mi, _far_mi, _tails, _tails_far, _sig_l, _sig_r, _cabin_mi]:
 		if mi != null and is_instance_valid(mi):
 			out.append(mi)
 	# the lettering is pressed in with the panel it stands on, and does not hang in the air over a dent
@@ -4302,6 +4312,8 @@ func break_lamps() -> void:
 				mi.set_surface_override_material(i, dull)
 	if _tails:
 		_tails.material_override = mat(Color("#3a1210"), 0.0, 0.5)
+	if _tails_far:
+		_tails_far.material_override = mat(Color("#3a1210"), 0.0, 0.5)
 	if _far_mi and _far_lens_i >= 0:
 		_far_mi.set_surface_override_material(_far_lens_i, mat(Color("#3a1210"), 0.0, 0.5))
 	if _brake_mi:

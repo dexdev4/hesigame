@@ -48,6 +48,8 @@ func _check_tails(id: String, m: CarModel, names: Array) -> void:
 		_fail("%s: has a tail lamp lens, but none of it lights" % id)
 	if has_lens and m._tails.visibility_range_end <= 0.0:
 		_fail("%s: its detailed tail lamps are drawn at any distance" % id)
+	if m._tail_lens_i >= 0 and m._tails_lq != null and m._tails_far == null:
+		_fail("%s: its light body's own tail lamps are not drawn past the hand-over" % id)
 	if m._lamp_far == null:
 		_fail("%s: no far-away tail lamps" % id)
 	else:
@@ -65,6 +67,8 @@ func _check_tails(id: String, m: CarModel, names: Array) -> void:
 	var dull := m._tails.material_override as StandardMaterial3D
 	if dull == null or dull.emission_enabled:
 		_fail("%s: smashed tail lamps light again when it brakes" % id)
+	if m._tails_far and (m._tails_far.material_override as StandardMaterial3D).emission_enabled:
+		_fail("%s: its smashed tail lamps still light from afar" % id)
 
 
 ## The far lamps stand where the lamps are: no higher or lower than what of the tail lamps faces back (a side marker's

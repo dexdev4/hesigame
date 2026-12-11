@@ -12,7 +12,13 @@ extends Node
 ##   a crash has put the lamps out;
 ## - every tail lamp surface of the model is drawn (none is dropped when a model has more than one);
 ## - the lorry's clearance markers stay lit at the tail lamps' level when it brakes, near and far;
-## - a third brake light inside the rear window shows its unlit housing, drawn after the glass, whenever it is not lit.
+## - a third brake light inside the rear window shows its unlit housing, drawn after the glass, whenever it is not lit;
+## - the lamps read the same just either side of every hand-over (the body's, the detailed lamps', the far quads', the
+##   third brake light's), seen from behind and from the rear three-quarters, lit and braking, by day and at night: what of
+##   them is lit on screen, drawn as the renderer draws it (_check_handover_area), neither loses more than a third nor gains
+##   more than half (the light body's own lamps are a tenth of the detailed ones' triangles, and of most cars a few scraps:
+##   the lamps of every car once shrank by up to 97% where they handed over, and its third brake light went behind the
+##   light body's opaque glass).
 ## Exits 1 if anything is wrong.
 
 var _bad := 0
@@ -150,6 +156,300 @@ func _check_handover(id: String, m: CarModel) -> void:
 		if gi.custom_aabb.has_volume() and not gi.custom_aabb.grow(0.001).encloses(own):
 			_fail("%s: the box of %s %s does not hold their mesh %s (culled early)" % [id, what[gi], gi.custom_aabb, own])
 
+## What is lit of a car's tail lamps on screen just inside and just outside each of its hand-overs: every instance of the
+## car drawn as the renderer would at that distance (by the centre of its box, _range_centre), its triangles rasterized
+## into a depth buffer (HO_SS samples a pixel each way, a 1280x720 view with a 62 degree field) from one eye half a metre
+## past the hand-over, once with what is drawn half a metre inside it and once with what is drawn there (so the two differ
+## only in what is drawn, not in how far off it is); the far quads as their shader spreads
+## them (car_lamp_far.gdshader: grown in by smoothstep(near, near + 6, d), at least min_px across, culled from behind);
+## the light body's lens lit only where its vertex alpha is not CarModel.LENS_DARK; the glass, see-through, left out. Each
+## lit sample counts as bright as it is (the lamps, the lens, the far quads, the third brake light: by day and at night,
+## lit and braking).
+const HO_YAWS := [150.0, 165.0, 180.0, 195.0, 210.0]   # (180: straight behind; 150 and 210: a rear three-quarter)
+const HO_PITCH := 5.0
+const HO_FOV := 62.0
+const HO_H := 720.0
+const HO_SS := 3.0
+const HO_LOSE := 0.65   # what is lit outside, against inside: no less than this...
+const HO_GAIN := 1.5    # ...and no more
+const HO_OCC := 0       # (what a sample is of)
+const HO_TAIL := 1
+const HO_KEEP := 2
+const HO_LENS := 3
+const HO_CHMSL := 4
+const HO_FQ := 5
+const HO_MARK := 6
+const HO_FQ_CHMSL := 7
+
+
+static func _ho_see_through(mat: Material) -> bool:
+	if mat is StandardMaterial3D:
+		return (mat as StandardMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
+	if mat is ShaderMaterial and (mat as ShaderMaterial).shader:
+		var code := (mat as ShaderMaterial).shader.code
+		return code.contains("blend_") or code.contains("ALPHA =")
+	return false
+
+
+## The car's instances and their triangles (car space), each surface's with what it is of: [instance, kinds, triangles].
+## (Only what stands behind the most forward lit point can hide a lamp from behind: the rest is left out.)
+static func _ho_parts(m: CarModel) -> Array:
+	var out: Array = []
+	var zmin := INF
+	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or mi == m._lamp_halo or mi == m._sig_l or mi == m._sig_r:
+			continue
+		if mi == m._lamp_far:
+			out.append([mi, [], []])
+			continue
+		var kinds: Array = []
+		var tris: Array = []
+		for s in mi.mesh.get_surface_count():
+			var k := HO_OCC
+			if mi == m._tails:
+				k = HO_LENS if s == m._tail_lens_i else (HO_KEEP if s == m._tail_keep_i else HO_TAIL)
+			elif mi == m._tails_far:
+				k = HO_TAIL
+			elif mi == m._brake_mi or mi == m._brake_far:
+				k = HO_CHMSL
+			elif mi == m._far_mi and s == m._far_lens_i:
+				k = HO_LENS
+			elif mi != m._brake_off and _ho_see_through(mi.get_active_material(s)):
+				continue
+			var a: Array = CarModel.pristine(mi.mesh as ArrayMesh)[s][1] if mi.mesh is ArrayMesh else mi.mesh.surface_get_arrays(s)
+			var P: PackedVector3Array = mi.global_transform * (a[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+			var I: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(P.size()))
+			var C: Variant = a[Mesh.ARRAY_COLOR]
+			var lit := PackedVector3Array()
+			var dark := PackedVector3Array()
+			for t in range(0, I.size(), 3):
+				var to := lit
+				if k == HO_LENS and mi == m._far_mi and C != null:
+					var CA: PackedColorArray = C
+					if (CA[I[t]].a + CA[I[t + 1]].a + CA[I[t + 2]].a) / 3.0 < 0.375:
+						to = dark
+				to.append_array([P[I[t]], P[I[t + 1]], P[I[t + 2]]])
+			if k != HO_OCC:
+				for p in lit:
+					zmin = minf(zmin, p.z)
+			kinds.append(k)
+			tris.append(lit)
+			if not dark.is_empty():
+				kinds.append(HO_OCC)
+				tris.append(dark)
+		out.append([mi, kinds, tris])
+	if m._lamp_far:
+		var V: PackedVector3Array = (m._lamp_far.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for v in V:
+			zmin = minf(zmin, v.z - 0.3)
+	for e in out:
+		for s in (e[2] as Array).size():
+			if e[1][s] != HO_OCC:
+				continue
+			var T: PackedVector3Array = e[2][s]
+			var K := PackedVector3Array()
+			for t in range(0, T.size(), 3):
+				if maxf(T[t].z, maxf(T[t + 1].z, T[t + 2].z)) >= zmin - 0.05:
+					K.append_array([T[t], T[t + 1], T[t + 2]])
+			e[2][s] = K
+	return out
+
+
+static func _ho_drawn(gi: GeometryInstance3D, eye: Vector3) -> bool:
+	if not gi.is_visible_in_tree():
+		return false
+	var d := eye.distance_to(_range_centre(gi))
+	return not (gi.visibility_range_end > 0.0 and d > gi.visibility_range_end) and not (gi.visibility_range_begin > 0.0 and d < gi.visibility_range_begin)
+
+
+## The far quads' triangles as car_lamp_far.gdshader spreads them for an eye at `eye` (`view`: car space to the eye's), and
+## what each is of (braking: the third brake light's is drawn).
+static func _ho_quads(m: CarModel, view: Transform3D, eye: Vector3, braking: bool) -> Array:
+	var fa := (m._lamp_far.mesh as ArrayMesh).surface_get_arrays(0)
+	var V: PackedVector3Array = fa[Mesh.ARRAY_VERTEX]
+	var NN: PackedVector3Array = fa[Mesh.ARRAY_NORMAL]
+	var UV: PackedVector2Array = fa[Mesh.ARRAY_TEX_UV]
+	var UV2: PackedVector2Array = fa[Mesh.ARRAY_TEX_UV2]
+	var C: PackedColorArray = fa[Mesh.ARRAY_COLOR]
+	# (where they grow in from, as build() sets it: the instance parameter is not kept by a headless renderer)
+	var lnear := _lod_near(m)
+	var near := lnear if m._tails_far else lnear - CarModel.LAMP_GROW
+	var lf := m._lamp_far.get_active_material(0) as ShaderMaterial
+	var mp: Variant = lf.get_shader_parameter("min_px")
+	if mp == null:
+		mp = RenderingServer.shader_get_parameter_default(lf.shader.get_rid(), "min_px")
+	var min_px: float = mp if mp != null else 1.5
+	var tanh := tan(deg_to_rad(HO_FOV) / 2.0)
+	var tris := PackedVector3Array()
+	var kinds := PackedByteArray()
+	for i in range(0, V.size(), 3):
+		var marker := C[i].g < 0.5
+		var brake_only := C[i].a > 0.5
+		if (brake_only and not braking) or NN[i].dot(eye - (V[i] + V[i + 1] + V[i + 2]) / 3.0) <= 0.0:
+			continue   # (not lit; or seen from behind: cull_back)
+		for j in range(i, i + 3):
+			var d := maxf(-(view * V[j]).z, 0.01)
+			var h := UV2[j].max(Vector2.ONE * (min_px * 0.5 * 2.0 * d * tanh / HO_H))
+			if not marker:
+				h *= smoothstep(near, near + CarModel.LAMP_GROW, d)
+			var r := Vector3(NN[j].z, 0.0, -NN[j].x).normalized()
+			tris.append(eye + (V[j] + r * UV[j].x * h.x + Vector3.UP * UV[j].y * h.y - eye) * 0.998)
+		kinds.append(HO_FQ_CHMSL if brake_only else (HO_MARK if marker else HO_FQ))
+	return [tris, kinds]
+
+
+## The lit samples of each kind (in pixels) seen from `eye` looking at `at`, of what is drawn at `vis` from the car.
+static func _ho_view(m: CarModel, parts: Array, eye: Vector3, at: Vector3, vis: Vector3) -> PackedFloat32Array:
+	var view := Transform3D(Basis(), eye).looking_at(at, Vector3.UP).affine_inverse()
+	var f := (HO_H / 2.0) / tan(deg_to_rad(HO_FOV) / 2.0) * HO_SS
+	var lists: Array = []   # [triangles, kind, kinds of each (the far quads)]
+	for e in parts:
+		var gi: MeshInstance3D = e[0]
+		if not _ho_drawn(gi, vis):
+			continue
+		if gi == m._lamp_far:
+			var q := _ho_quads(m, view, eye, true)
+			lists.append([q[0], -1, q[1]])
+			continue
+		for s in (e[2] as Array).size():
+			if not (e[2][s] as PackedVector3Array).is_empty():
+				lists.append([e[2][s], e[1][s], null])
+	var proj: Array = []
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for L in lists:
+		var vp: PackedVector3Array = view * (L[0] as PackedVector3Array)
+		var sp := PackedVector3Array()
+		sp.resize(vp.size())
+		for k in vp.size():
+			var z := maxf(-vp[k].z, 0.05)
+			sp[k] = Vector3(vp[k].x / z * f, -vp[k].y / z * f, 1.0 / z)
+		proj.append(sp)
+		if L[1] != HO_OCC:
+			for p in sp:
+				lo = lo.min(Vector2(p.x, p.y))
+				hi = hi.max(Vector2(p.x, p.y))
+	var counts := PackedFloat32Array()
+	counts.resize(8)
+	if lo.x == INF:
+		return counts
+	var o := lo.floor() - Vector2(2, 2)
+	var w := int(ceilf(hi.x) - o.x) + 3
+	var h := int(ceilf(hi.y) - o.y) + 3
+	var zb := PackedFloat32Array()
+	zb.resize(w * h)
+	var kb := PackedByteArray()
+	kb.resize(w * h)
+	for li in lists.size():
+		var sp: PackedVector3Array = proj[li]
+		var each: PackedByteArray = lists[li][2] if lists[li][2] != null else PackedByteArray()
+		for t in range(0, sp.size(), 3):
+			var a := sp[t]
+			var b := sp[t + 1]
+			var c := sp[t + 2]
+			var ax := a.x - o.x
+			var ay := a.y - o.y
+			var bx := b.x - o.x
+			var by := b.y - o.y
+			var cx := c.x - o.x
+			var cy := c.y - o.y
+			var ix0 := maxi(int(floorf(minf(ax, minf(bx, cx)) - 0.5)), 0)
+			var ix1 := mini(int(ceilf(maxf(ax, maxf(bx, cx)) - 0.5)), w - 1)
+			var iy0 := maxi(int(floorf(minf(ay, minf(by, cy)) - 0.5)), 0)
+			var iy1 := mini(int(ceilf(maxf(ay, maxf(by, cy)) - 0.5)), h - 1)
+			var area := (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+			if ix0 > ix1 or iy0 > iy1 or absf(area) < 1e-9:
+				continue
+			var inv := 1.0 / area
+			var kind: int = lists[li][1] if lists[li][1] >= 0 else each[t / 3]
+			for iy in range(iy0, iy1 + 1):
+				var py := iy + 0.5
+				for ix in range(ix0, ix1 + 1):
+					var px := ix + 0.5
+					var w0 := ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv
+					var w1 := ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv
+					if w0 < 0.0 or w1 < 0.0 or w0 + w1 > 1.0:
+						continue
+					var iz := w0 * a.z + w1 * b.z + (1.0 - w0 - w1) * c.z
+					var pi := iy * w + ix
+					if iz > zb[pi]:
+						zb[pi] = iz
+						kb[pi] = kind
+	for k in kb:
+		counts[k] += 1.0 / (HO_SS * HO_SS)
+	return counts
+
+
+## How bright what is lit adds up to ([by day, at night][lit, braking]), as the lamps' materials have it.
+static func _ho_weigh(c: PackedFloat32Array, night: float, brake: bool) -> float:
+	var tail: float = lerpf(CarModel.TAIL_GLOW[0], CarModel.TAIL_GLOW[1], night)
+	var lens: Array = CarModel.LENS_GLOW["brake" if brake else "lit"]
+	var far: Array = CarModel.FAR_GLOW[1 if brake else 0]
+	var s := c[HO_TAIL] * (lerpf(CarModel.BRAKE_GLOW[0], CarModel.BRAKE_GLOW[1], night) if brake else tail) + c[HO_KEEP] * tail \
+		+ c[HO_LENS] * lerpf(lens[0], lens[1], night) + c[HO_FQ] * lerpf(far[0], far[1], night) \
+		+ c[HO_MARK] * lerpf(CarModel.FAR_GLOW[0][0], CarModel.FAR_GLOW[0][1], night)
+	if brake:
+		s += c[HO_CHMSL] * lerpf(CarModel.BRAKE_GLOW[0], CarModel.BRAKE_GLOW[1], night) + c[HO_FQ_CHMSL] * lerpf(far[0], far[1], night)
+	return s
+
+
+## Every hand-over of the car's lamps and body, from HO_YAWS: what is lit of the lamps neither loses more than a third nor
+## gains more than half; and braking, its third brake light, counted from all of them together, keeps at least two thirds
+## of itself.
+func _check_handover_area(id: String, m: CarModel) -> String:
+	m.set_brake(true)   # (one view serves both: the third brake light's samples count only braking)
+	var parts := _ho_parts(m)
+	var events: Array = []   # [what, centre, distance]
+	for ev in [["body", m._body_mi, true], ["detailed lamps", m._tails, true], ["light body's lamps", m._tails_far, false],
+			["far quads", m._lamp_far, false], ["third brake light", m._brake_mi, true], ["its far copy", m._brake_far, false]]:
+		var gi: GeometryInstance3D = ev[1]
+		if gi == null:
+			continue
+		var d: float = gi.visibility_range_end if ev[2] else gi.visibility_range_begin
+		if d <= 0.0 or d >= CarModel.DRAW_DISTANCE:
+			continue
+		var c := _range_centre(gi)
+		var dup := false
+		for e in events:
+			if (e[1] as Vector3).distance_to(c) < 0.001 and absf(float(e[2]) - d) < 0.001:
+				e[0] += ", " + String(ev[0])
+				dup = true
+		if not dup:
+			events.append([ev[0], c, d])
+	var at := _range_centre(m._tails)
+	var worst := INF
+	var best := -INF
+	var ch_worst := INF
+	for e in events:
+		var ch := Vector2.ZERO   # (the third brake light's lit pixels from all the views, in and out: a strip a pixel or two high
+		                         # from there, its count from any one view is as much where its edge falls as how much is seen)
+		for yaw: float in HO_YAWS:
+			var dir := Vector3(sin(deg_to_rad(yaw)) * cos(deg_to_rad(HO_PITCH)), sin(deg_to_rad(HO_PITCH)), -cos(deg_to_rad(yaw)) * cos(deg_to_rad(HO_PITCH)))
+			var eye: Vector3 = e[1] + dir * (float(e[2]) + 0.5)
+			var cin := _ho_view(m, parts, eye, at, e[1] + dir * (float(e[2]) - 0.5))
+			var cout := _ho_view(m, parts, eye, at, eye)
+			for night in [0.0, 1.0]:
+				for brake in [false, true]:
+					var wi := _ho_weigh(cin, night, brake)
+					if wi < 1.0:
+						continue   # (nothing much to see: a pixel)
+					var r := _ho_weigh(cout, night, brake) / wi
+					worst = minf(worst, r)
+					best = maxf(best, r)
+					if r < HO_LOSE or r > HO_GAIN:
+						_fail("%s: its tail lamps %s %.0f%% of what is lit of them where its %s hand over at %.0f m (yaw %.0f, %s%s)" % [
+							id, "lose" if r < 1.0 else "gain", absf(1.0 - r) * 100.0, e[0], e[2], yaw, "at night" if night > 0.5 else "by day",
+							", braking" if brake else ""])
+			ch += Vector2(cin[HO_CHMSL] + cin[HO_FQ_CHMSL], cout[HO_CHMSL] + cout[HO_FQ_CHMSL])
+		if ch.x >= HO_YAWS.size():
+			ch_worst = minf(ch_worst, ch.y / ch.x)
+		if ch.x >= HO_YAWS.size() and ch.y < HO_LOSE * ch.x:
+			_fail("%s: its third brake light goes from %.1f to %.1f lit pixels (from %d views) where its %s hand over at %.0f m" % [
+				id, ch.x, ch.y, HO_YAWS.size(), e[0], e[2]])
+	m.set_brake(false)
+	return "lit lamps across %d hand-overs %.2f-%.2f%s" % [events.size(), worst, best,
+		" (third brake light %.2f at least)" % ch_worst if ch_worst < INF else ""]
+
 
 ## A third brake light inside the rear window has its housing, unlit, drawn after the glass (or the glass tints it mauve):
 ## shown whenever the lamp is not lit (braking or not, smashed), and never with it, and it hands over with the body.
@@ -189,6 +489,7 @@ func _ready() -> void:
 		jobs.append([String(c.id), String(c.shape), Color(c.color), c.style])
 	for sh in ["sedan", "hatch", "suv", "van"]:
 		jobs.append(["traffic " + sh, sh, Color("#2f5d8c"), CarModel.traffic_style(sh)])
+	jobs.append(["police", "sedan", Color("#f2f3f5"), {"rim": "hubcap", "badge": "POLICE", "plate": "PD 911", "livery": "police"}])
 	var beams := 0
 	var brakes := 0
 	for job in jobs:
@@ -244,14 +545,16 @@ func _ready() -> void:
 				if m._brake_mi.visible or (m._brake_far and m._brake_far.visible):
 					_fail("%s: third brake light lit with the lamps smashed" % job[0])
 				_check_brake_off(String(job[0]), m, false)
+		var area := ""
 		if n_tail > 0:   # (on a car of its own: the checks above have smashed this one's lamps)
 			var m2 := CarModel.new()
 			add_child(m2)
 			m2.build(shape_id, job[2], Color("#b5322a"), job[3])
+			area = ", " + _check_handover_area(String(job[0]), m2)
 			_check_tails(String(job[0]), m2, names)
 			m2.queue_free()
-		print("%-16s beam lamps %d, tail surfaces %d, third brake light %s" % [job[0], n_beam, n_tail,
-			("yes, inside the rear window" if m._brake_off else "yes") if has_brake else "no"])
+		print("%-16s beam lamps %d, tail surfaces %d, third brake light %s%s" % [job[0], n_beam, n_tail,
+			("yes, inside the rear window" if m._brake_off else "yes") if has_brake else "no", area])
 		beams += n_beam
 		m.queue_free()
 	# the lorry's lamps are its own (_truck_lamps): they hand over as any car's
@@ -261,6 +564,7 @@ func _ready() -> void:
 	if lorry._lamp_far == null:
 		_fail("traffic truck: no far-away tail lamps")
 	_check_handover("traffic truck", lorry)
+	print("%-16s %s" % ["traffic truck", _check_handover_area("traffic truck", lorry)])
 	_check_markers(lorry)
 	lorry.queue_free()
 	# by day a glint, at dusk the lamp's full glow

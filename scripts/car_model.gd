@@ -2359,6 +2359,35 @@ const AMBER_LENS := "dark~6a3404"
 const SIGNAL_AMBER := Color("#ff6a00")
 
 
+## The light body's tail lamp lens is lit with the lamps (build()) only where the detailed lens is (_mesh_kit): not behind
+## the car's name, round the third brake light or low on a bumper. Lit whole, the housing of a third brake light out in the
+## open (the van's, on its roof: 90 cm² of lens) lit up red with the tail lamps from the hand-over on, braking or not, and
+## so did the foot of the van's tall lamps on its bumper (inside the rear window, the light body's glass hides it). Its
+## vertices there take LENS_DARK in their alpha, which car_paint lights no lamp on (the shade of what faces the road stays
+## in the colour; a model body's alpha is 0.5): no surface, nor draw call, of its own.
+const LENS_DARK := 0.25
+
+
+static func _lens_dark(C: PackedColorArray, P: PackedVector3Array, idx: PackedInt32Array, id: String, brake_box: AABB) -> void:
+	var chmsl := brake_box.grow(0.1)
+	var name_box := _name_box(id).grow(0.005)
+	var lit := PackedByteArray()   # (each vertex: 0 in no face, 1 only in faces left dark, 2 in a lit face)
+	lit.resize(P.size())
+	for t in range(0, idx.size(), 3):
+		var pa := P[idx[t]]
+		var pb := P[idx[t + 1]]
+		var pc := P[idx[t + 2]]
+		var ct := (pa + pb + pc) / 3.0
+		var dark := (name_box.has_area() and (name_box.has_point(Vector2(pa.x, pa.y)) or name_box.has_point(Vector2(pb.x, pb.y))
+			or name_box.has_point(Vector2(pc.x, pc.y)))) or (brake_box.size != Vector3.ZERO and chmsl.has_point(ct)) or ct.y < 0.5
+		for k in 3:
+			var v := idx[t + k]
+			lit[v] = 2 if not dark else maxi(lit[v], 1)
+	for v in P.size():
+		if lit[v] == 1:
+			C[v] = Color(C[v].r, C[v].g, C[v].b, LENS_DARK)
+
+
 ## How far back (m) a third brake light (`box`: the lamp) must stand to be seen past the light body's glass (kit_lq: the light
 ## body's kit), or 0 where that glass is not over it. The light body's glass is opaque (the cabin is not drawn with it) and
 ## lies a few centimetres out from the detailed glass, so from the hand-over a third brake light inside the rear window was
@@ -2805,6 +2834,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 				if is_pan:
 					k *= lerpf(0.05, 1.0, smoothstep(pan + 0.08, pan + 0.15, P[vi].y))
 				C[vi] = Color(k, k, k, 0.5)
+		if lq and full.begins_with(TAIL_LENS):
+			_lens_dark(C, P, idx, id, brake_box if has_brake else AABB())
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = P

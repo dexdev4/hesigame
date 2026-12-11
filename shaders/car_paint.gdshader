@@ -489,7 +489,7 @@ void fragment() {
 		}
 	}
 	EMISSION *= 1.0 - gap;   // (no flake or candy glow in a gap either)
-	EMISSION += lamp_glow;
+	EMISSION += lamp_glow * step(0.375, COLOR.a);   // (not where the vertex alpha is CarModel.LENS_DARK: a light body's lens left dark)
 	if (back_color.a > 0.5 && !FRONT_FACING) {   // the lining of the cabin: matt, in the shade of the roof
 		ALBEDO = back_color.rgb * ao * 0.7;
 		METALLIC = 0.0;

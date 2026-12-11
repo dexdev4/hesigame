@@ -2260,7 +2260,9 @@ static func _lamp_put(bins: Array, x: float, ya: float, yb: float, z: float) -> 
 	bins[i] = Vector3(minf(e.x, ya), maxf(e.y, yb), maxf(e.z, z)) if e != null else Vector3(ya, yb, z)
 
 
-## The triangles of a body round its tail (within 60 cm of the back), for _body_half_width: three corners each.
+## The triangles of a body round its tail's corners (within 60 cm of the back, and reaching more than 30 cm out from the
+## middle: a lamp's wrapped part starts further out than that), for _body_half_width: three corners each. (Taken only for
+## a model whose lamps wrap round the corner, _lamp_quads: it adds to the car's first build, which is a hitch.)
 static func _tail_tris(mesh: ArrayMesh) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	for sa: Array in pristine(mesh):
@@ -2271,7 +2273,7 @@ static func _tail_tris(mesh: ArrayMesh) -> PackedVector3Array:
 			var a := P[idx[t]]
 			var b := P[idx[t + 1]]
 			var c := P[idx[t + 2]]
-			if maxf(a.z, maxf(b.z, c.z)) > -0.6:
+			if maxf(a.z, maxf(b.z, c.z)) > -0.6 and maxf(absf(a.x), maxf(absf(b.x), absf(c.x))) > 0.3:
 				out.append_array([a, b, c])
 	return out
 
@@ -2280,9 +2282,14 @@ static func _tail_tris(mesh: ArrayMesh) -> PackedVector3Array:
 static func _body_half_width(tris: PackedVector3Array, sx: float, y0: float, y1: float, z: float) -> float:
 	var best := 0.0
 	for t in range(0, tris.size(), 3):
-		var poly: Array = [tris[t], tris[t + 1], tris[t + 2]]
-		if maxf(poly[0].x * sx, maxf(poly[1].x * sx, poly[2].x * sx)) <= best:
+		var ta := tris[t]
+		var tb := tris[t + 1]
+		var tc := tris[t + 2]
+		# (what lies wholly above or below the slab, in front of it, or no further out than the best yet, cannot be it)
+		if maxf(ta.x * sx, maxf(tb.x * sx, tc.x * sx)) <= best or minf(ta.y, minf(tb.y, tc.y)) > y1 \
+				or maxf(ta.y, maxf(tb.y, tc.y)) < y0 or maxf(ta.z, maxf(tb.z, tc.z)) < z:
 			continue
+		var poly: Array = [ta, tb, tc]
 		for pl in [[Vector3.UP, y0], [Vector3.DOWN, -y1], [Vector3.BACK, z]]:   # (clipped to the slab)
 			var n: Vector3 = pl[0]
 			var d: float = pl[1]
@@ -2310,9 +2317,11 @@ static func _body_half_width(tris: PackedVector3Array, sx: float, y0: float, y1:
 ## car_lamp_halo). Every vertex of a quad is at its centre; the shader spreads them out. Its colour says what lamp it is:
 ## alpha 1 the third brake light, green 0 a marker, blue 0 the part of a lamp that wraps round the tail's corner (no glow
 ## of its own: its lamp's quad glows), whose normal says which way it faces.
-## `body`: the light body's triangles round the tail (_tail_tris), which a lamp's wrapped part is kept inside.
-static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = [], body := PackedVector3Array()) -> ArrayMesh:
+## `light`: the light body, which a lamp's wrapped part is kept inside (its triangles round the tail, _tail_tris, taken
+## only if a lamp wraps).
+static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = [], light: ArrayMesh = null) -> ArrayMesh:
 	var quads: Array = []   # [centre, half size, LAMP_TAIL / LAMP_BRAKE / LAMP_MARKER / LAMP_WRAPPED, normal]
+	var body := PackedVector3Array()
 	for side in 2:
 		var sx := -1.0 if side == 0 else 1.0
 		var first := -1
@@ -2353,6 +2362,8 @@ static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = [], body := P
 					var eb: Variant = bins[side * LAMP_BINS + kb]
 					if eb != null:
 						wrap = Vector3(minf(wrap.x, eb.x), maxf(wrap.y, eb.y), minf(wrap.z, eb.z))
+				if k1 >= 0 and wrap.z < INF and light != null and body.is_empty():
+					body = _tail_tris(light)
 				if k1 >= 0 and wrap.z < INF and not body.is_empty():
 					var xw := minf((last + 1) / 100.0, _body_half_width(body, sx, wrap.x - 0.01, wrap.y + 0.01, wrap.z))
 					if xw > x1 + 0.01:
@@ -2647,7 +2658,7 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			kit["brake_off"] = hm
 	if not lq:   # (the far lamps are drawn with the light body: what of them wraps round a corner is kept inside it)
 		var light: ArrayMesh = _kit(id, style, true).body if pr.has("mesh_lq") else body
-		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB(), kit.get("tail_markers", []), _tail_tris(light))
+		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB(), kit.get("tail_markers", []), light)
 	# number plate on the tail
 	var bbm := BodyBuilder.new(id, pr, sh, style)
 	var plate_y: float = pr.get("plate_y", bbm.floor_y + 0.29)

@@ -10,6 +10,9 @@ edge each moved their side of it to a point of their own (gaps along every windo
   edge where the glass meets the paint, a hard edge) goes to one point, so nothing that was closed opens;
 - a cell keeps a point per surface (a decal or a trim stays off the paint under it), per side (the points that face
   against the way most of the cell faces, the far skin of a wing, get their own) and per layer along that way;
+- a point that takes in the edge where two surfaces meet (paint and a trim, the glass) stands on that edge, at the middle
+  of the cell's run of it: at the middle of all its points, an edge across the cells became a staircase of 11 cm steps
+  (the black trims round the wheel arches, a pillar beside the glass); it costs no triangle;
 - a thin piece (a roof rail, a wing's post, a mirror) keeps a point per way it faces (its top and its sides), and the
   number plate and the lamps (plate~, tail~, brake~) are merged only on a fine grid: a plate stays a plate; and an exhaust
   (its steel tip and the soot and bore in it, which the converter marks) on one TIP times finer: on the coarse grid a tip,
@@ -142,6 +145,13 @@ def weld(names, res, grid, fine=5, exhaust=None):
     cl[o] = np.cumsum(new) - 1
     C = cl.max() + 1
     cpos = _group_sum(cl, upos, C) / np.bincount(cl, minlength=C)[:, None]
+    # ...but a point with a run of the edge between two surfaces in it stands on that edge (at the middle of its run), so
+    # the edge is a line through the cells, not a staircase round them
+    top = np.full(U, -1)
+    np.maximum.at(top, pu, S)
+    edge = (top != own) & (level == 0)
+    ne = np.bincount(cl, weights=edge.astype(np.float64), minlength=C)
+    cpos = np.where((ne > 0)[:, None], _group_sum(cl, upos * edge[:, None], C) / np.maximum(ne, 1.0)[:, None], cpos)
     # a vertex: a point and a surface, its normal the sum of its corners'; corners far off that (a hard edge, the corner
     # of a box) are vertices of their own, by the way they face
     vc = cl[pu]

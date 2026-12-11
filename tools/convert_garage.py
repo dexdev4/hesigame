@@ -11,7 +11,7 @@ y up, the rear bumper at z = 0 and the nose towards -z).
     python3 tools/convert_garage.py MODEL.glb OUT.mesh [lq]
 
 writes OUT.mesh (CPE2, the surfaces CarModel draws) and, without lq, tools/profiles/OUT.json (the measurements
-tools/gen_imported.py turns into the car's profile). With lq: the light distance version (vertices merged on a 6 cm grid).
+tools/gen_imported.py turns into the car's profile). With lq: the light distance version (vertices merged on a grid, tools/lq_weld.py).
 
 The interior, the steering wheel, the wheels and the brake callipers go into OUT_parts/ (see the end), for the game to put on
 the car; the profile also says what colour the inside of the body is ("back": the designer draws the back faces of the body
@@ -23,6 +23,9 @@ import struct
 import sys
 
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lq_weld  # noqa: E402  (the light version's merge)
 
 src, out = sys.argv[1:3]
 LQ = "lq" in sys.argv[3:]
@@ -446,34 +449,25 @@ def write_cpe2(path, res, lq=False):
     def rank(k):
         c = k.split("~")[0]
         return (ORDER.index(c) if c in ORDER else len(ORDER), k)
+    names = sorted(res, key=rank)
+    if lq:   # (merged on the grid: see tools/lq_weld.py)
+        lq_weld.write_cpe2(path, lq_weld.weld(names, res, GRID))
+        return
     with open(path, "wb") as f:
         f.write(b"CPE2")
-        names = sorted(res, key=rank)
         blobs = []
         for k in names:
             pp, nn = res[k]
-            if lq:
-                key = np.round(pp / GRID).astype(np.int64)
-                uq, inv = np.unique(key, axis=0, return_inverse=True)
-                inv = inv.reshape(-1)
-                cnt = np.bincount(inv, minlength=len(uq)).astype(np.float64)
-                vp = np.stack([np.bincount(inv, weights=pp[:, a], minlength=len(uq)) for a in range(3)], 1) / cnt[:, None]
-                vn = np.stack([np.bincount(inv, weights=nn[:, a], minlength=len(uq)) for a in range(3)], 1)
-                vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-9)
-                tri = inv.reshape(-1, 3)
-                ok = (tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])
-                idx = tri[ok].reshape(-1).astype(np.uint32)
-            else:
-                key = np.round(np.concatenate([pp, nn], 1) * 20000).astype(np.int64)
-                uq, inv = np.unique(key, axis=0, return_inverse=True)
-                inv = inv.reshape(-1)
-                first = np.zeros(len(uq), np.int64)
-                first[inv[::-1]] = np.arange(len(inv))[::-1]
-                vp = pp[first]
-                vn = nn[first]
-                idx = inv.astype(np.uint32)
+            key = np.round(np.concatenate([pp, nn], 1) * 20000).astype(np.int64)
+            uq, inv = np.unique(key, axis=0, return_inverse=True)
+            inv = inv.reshape(-1)
+            first = np.zeros(len(uq), np.int64)
+            first[inv[::-1]] = np.arange(len(inv))[::-1]
+            vp = pp[first]
+            vn = nn[first]
+            idx = inv.astype(np.uint32)
             if len(idx) == 0:
-                continue   # (a small part merged away to nothing in the light version)
+                continue
             nb = k.encode()
             blobs.append(struct.pack("<I", len(nb)) + nb + struct.pack("<I", len(vp)) + vp.astype(np.float32).tobytes()
                          + vn.astype(np.float32).tobytes() + struct.pack("<I", len(idx)) + idx.tobytes())

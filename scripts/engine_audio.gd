@@ -79,8 +79,13 @@ var _flutter := 0.0              # a slow random waver on the loudness, so the l
 var _rng := RandomNumberGenerator.new()  # the sound's own noise: how much of it is made must never change the game's random numbers
 
 
-## The two buses the player sets the loudness of (Settings › Display › Audio): "Music" (the chase songs) and "SFX"
-## (everything you hear of the driving: the engine, the tyres, the crashes, the score and the menus' ticks).
+## The SFX volume last set (set_volumes), and whether set_enabled has switched the SFX off: either one mutes the bus.
+static var _sfx_volume := 1.0
+static var _sfx_off := false
+
+
+## The two buses the player sets the loudness of (Settings › Display › Audio): "Music" (the theme and the chase songs)
+## and "SFX" (everything you hear of the driving: the engine, the tyres, the crashes, the score and the menus' ticks).
 static func ensure_buses() -> void:
 	for n in ["Music", "SFX"]:
 		if AudioServer.get_bus_index(n) < 0:
@@ -93,11 +98,17 @@ static func ensure_buses() -> void:
 ## How loud each is, 0 (silent) to 1 (full).
 static func set_volumes(music: float, sfx: float) -> void:
 	ensure_buses()
+	_sfx_volume = clampf(sfx, 0.0, 1.0)
 	for pair in [["Music", music], ["SFX", sfx]]:
 		var i := AudioServer.get_bus_index(String(pair[0]))
 		var v := clampf(float(pair[1]), 0.0, 1.0)
 		AudioServer.set_bus_mute(i, v <= 0.001)
 		AudioServer.set_bus_volume_db(i, linear_to_db(maxf(v, 0.001)))
+	_mute_sfx()
+
+
+static func _mute_sfx() -> void:
+	AudioServer.set_bus_mute(AudioServer.get_bus_index("SFX"), _sfx_off or _sfx_volume <= 0.001)
 
 
 func _ready() -> void:
@@ -174,8 +185,12 @@ func _ready() -> void:
 		set_car(Data.CARS[0])
 
 
+## Everything on the SFX bus on or off: the game's sound setting, and the garage (no engine drone there). The Music bus is
+## left alone, so the theme plays on in the garage and the menus; the sound setting stops the songs itself.
 func set_enabled(on: bool) -> void:
-	AudioServer.set_bus_mute(0, not on)
+	ensure_buses()
+	_sfx_off = not on
+	_mute_sfx()
 
 
 ## Load the engine character of a car from Data.CARS.
@@ -352,8 +367,8 @@ func drive(v: float, top: float, gas: bool, brake: bool, live: bool, dt: float) 
 
 
 func _process(_delta: float) -> void:
-	if _pb == null or AudioServer.is_bus_mute(0):
-		return  # nobody would hear it: the garage, or the sound turned off in Settings
+	if _pb == null or _sfx_off or AudioServer.is_bus_mute(0):
+		return  # nobody would hear it: the garage, the sound turned off in Settings, or the pause
 	var n := _pb.get_frames_available()
 	if n > 0:
 		_pb.push_buffer(synth(n))

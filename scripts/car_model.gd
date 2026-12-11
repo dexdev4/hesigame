@@ -1985,6 +1985,27 @@ static func _striped(m: ShaderMaterial, col: Color, size: Array) -> ShaderMateri
 	return _mats[key]
 
 
+## Where the name on the tail of a model goes (x across, y up; its letters as CarLettering lays them), if one of the cars
+## has a name of its own on that model; an empty rectangle if not. The tail lamps' lens stays unlit behind it.
+static func _name_box(id: String) -> Rect2:
+	for c in Data.CARS:
+		if String(c.shape) != id:
+			continue
+		var text := String((c.style as Dictionary).get("badge", ""))
+		if text == "" or not CarLettering.has_design(text):
+			return Rect2()
+		var fr := TailFrames.of(id)
+		var sp := CarLettering.spec(text)
+		var ps := CarLettering.parts(text, fr)
+		if ps.is_empty():
+			return Rect2()
+		var x0 := float(ps[0].x)
+		var x1 := float(ps[ps.size() - 1].x) + float(ps[ps.size() - 1].width)
+		var h := float(sp.cap) * 0.6
+		return Rect2(x0, float(fr.y) + float(sp.dy) - h, x1 - x0, h * 2.0)
+	return Rect2()
+
+
 ## The models' gloss black, their floor pan and trim in one (see _mesh_kit).
 const FLOOR_PAN := "gloss~0d0e10~"
 
@@ -2232,13 +2253,17 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			var hood := _new_st()
 			var n_hood := 0
 			var chmsl := brake_box.grow(0.1)
+			var name_box := _name_box(id).grow(0.005)
 			for t in range(0, idx.size(), 3):
 				var pa := P[idx[t]]
 				var pb := P[idx[t + 1]]
 				var pc := P[idx[t + 2]]
 				var ct := (pa + pb + pc) / 3.0
 				var tri := PackedInt32Array([idx[t], idx[t + 1], idx[t + 2]])
-				if has_brake and chmsl.has_point(ct):
+				if name_box.has_area() and (name_box.has_point(Vector2(pa.x, pa.y)) or name_box.has_point(Vector2(pb.x, pb.y))
+						or name_box.has_point(Vector2(pc.x, pc.y))):
+					keep_i.append_array(tri)   # (behind the car's name, which lies on the lens: the lamp bar's dark middle)
+				elif has_brake and chmsl.has_point(ct):
 					keep_i.append_array(tri)
 					_tri(hood, pa + N[idx[t]] * 0.0015, pb + N[idx[t + 1]] * 0.0015, pc + N[idx[t + 2]] * 0.0015, N[idx[t]], N[idx[t + 1]], N[idx[t + 2]])
 					n_hood += 1

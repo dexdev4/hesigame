@@ -2133,6 +2133,7 @@ static func _signal_tri(st: SurfaceTool, P: PackedVector3Array, N: PackedVector3
 ## Where a model's tail lamps are, for their far-away stand-ins (_lamp_quads): the corners of the lamp faces that look
 ## back, gathered into 1 cm strips across the car, each side on its own ([lowest, highest, rearmost] of each strip).
 const LAMP_BINS := 160
+const LAMP_WRAP := 0.025   # how far forward of a lamp's rear plane its back still reaches (more: it wraps round the corner)
 
 
 static func _lamp_bin(bins: Array, P: PackedVector3Array, N: PackedVector3Array, idx: PackedInt32Array) -> void:
@@ -2167,11 +2168,23 @@ static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
 				box = Vector3(minf(box.x, e.x), maxf(box.y, e.y), maxf(box.z, e.z))
 				last = k
 			elif first >= 0 and k - last >= 8:
-				var x0 := first / 100.0
-				var x1 := (last + 1) / 100.0
+				# (only what of the lamp faces back from its rear plane: the part of a lamp that wraps round the tail's
+				# corner turns forward, and taken in, it made the quad wider than the lamp's back, standing out past the
+				# body's side in the air)
+				var kept := Vector3(INF, -INF, box.z)
+				var k0 := -1
+				var k1 := -1
+				for kb in range(first, last + 1):
+					var eb: Variant = bins[side * LAMP_BINS + kb]
+					if eb != null and float(eb.z) >= box.z - LAMP_WRAP:
+						kept = Vector3(minf(kept.x, eb.x), maxf(kept.y, eb.y), box.z)
+						k0 = kb if k0 < 0 else k0
+						k1 = kb
+				var x0 := k0 / 100.0
+				var x1 := (k1 + 1) / 100.0
 				# (no taller than a lamp is: 32 cm, the van's tall ones)
-				quads.append([Vector3(sx * (x0 + x1) / 2.0, (box.x + box.y) / 2.0, box.z + 0.004),
-					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((box.y - box.x) / 2.0, 0.02, 0.16)), false])
+				quads.append([Vector3(sx * (x0 + x1) / 2.0, (kept.x + kept.y) / 2.0, box.z + 0.004),
+					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((kept.y - kept.x) / 2.0, 0.02, 0.16)), false])
 				first = -1
 	if chmsl.size != Vector3.ZERO:
 		var c := chmsl.get_center()

@@ -759,7 +759,7 @@ static func _car_shader_mat(key: String, params: Dictionary, two_sided := false,
 		_paint_shader = load("res://shaders/car_paint.gdshader")
 	if two_sided and _paint_shader_2s == null:   # (the same shader, drawing both faces: a model's materials are two-sided)
 		_paint_shader_2s = Shader.new()
-		_paint_shader_2s.code = _paint_shader.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
+		_paint_shader_2s.code = _paint_shader.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;\n#define TWO_SIDED")
 	var m := ShaderMaterial.new()
 	m.shader = _paint_shader_2s if two_sided else _paint_shader
 	for k in params:

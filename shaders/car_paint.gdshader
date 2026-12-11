@@ -81,6 +81,13 @@ vec2 _pattern_uv(vec3 p, vec3 n) {
 }
 
 void fragment() {
+#ifdef TWO_SIDED
+	// A mirrored instance (a negative scale: the workshop wheels on the right of the car) has its winding reversed, so
+	// the engine takes the outside of a two-sided surface for its back and turns the normal inwards: turn it back.
+	if (determinant(mat3(MODEL_MATRIX)) < 0.0) {
+		NORMAL = -NORMAL;
+	}
+#endif
 	float gap = 0.0;        // how much of this pixel is the gap itself
 	float gap_shade = 0.0;  // the shadow along it, on the panel edges
 	if (panel_lines && line_row >= 0.0 && FRONT_FACING) {

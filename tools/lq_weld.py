@@ -10,9 +10,14 @@ edge each moved their side of it to a point of their own (gaps along every windo
   edge where the glass meets the paint, a hard edge) goes to one point, so nothing that was closed opens;
 - a cell keeps a point per surface (a decal or a trim stays off the paint under it), per side (the points that face
   against the way most of the cell faces, the far skin of a wing, get their own) and per layer along that way;
-- a point that takes in the edge where two surfaces meet (paint and a trim, the glass) stands on that edge, at the middle
-  of the cell's run of it: at the middle of all its points, an edge across the cells became a staircase of 11 cm steps
-  (the black trims round the wheel arches, a pillar beside the glass); it costs no triangle;
+- a point that takes in an edge stands on that edge, at the middle of the cell's run of it: at the middle of all its
+  points, an edge across the cells became a staircase of 11 cm steps (the black trims round the wheel arches, a pillar
+  beside the glass); it costs no triangle. That is the edge where two surfaces meet (paint and a trim, the glass) and the
+  model's own open edge, where a surface ends without sharing its points (the paint tucked under a window's chrome
+  strip, the lip of a wheel arch): both sides of a seam the model has not joined stand on it, so it stays shut (on the
+  shared edge alone, the paint under Copperhead's side windows stood on its edge with the trim below and opened a slit
+  under the glass). A triangle turned over only by its corners standing on the edge (the middle of its cells kept it) is
+  laid the other way round with the one it folded into, two triangles over the same four points, so no seam opens;
 - a thin piece (a roof rail, a wing's post, a mirror) keeps a point per way it faces (its top and its sides), and the
   number plate and the lamps (plate~, tail~, brake~) are merged only on a fine grid: a plate stays a plate; and an exhaust
   (its steel tip and the soot and bore in it, which the converter marks) on one TIP times finer: on the coarse grid a tip,
@@ -33,6 +38,7 @@ import sys
 import numpy as np
 
 EXACT = ("plate", "tail", "brake")   # (surfaces merged only on a fine grid)
+LAMPS = EXACT + ("head", "headlens")   # (surfaces the game fits its far lamps and the plate to: their points keep to the shared edge)
 THIN = 2.0   # (a piece less than THIN cells across both ways is thin)
 TIP = 4.0   # (an exhaust is merged on a grid TIP times finer: open, its ring whole)
 TAIL = 0.5   # (an exhaust's pieces: those of its marked corners this near the tail, metres, under THIN cells every way)
@@ -144,14 +150,26 @@ def weld(names, res, grid, fine=5, exhaust=None):
     cl = np.empty(U, np.int64)
     cl[o] = np.cumsum(new) - 1
     C = cl.max() + 1
-    cpos = _group_sum(cl, upos, C) / np.bincount(cl, minlength=C)[:, None]
-    # ...but a point with a run of the edge between two surfaces in it stands on that edge (at the middle of its run), so
-    # the edge is a line through the cells, not a staircase round them
+    cmid = _group_sum(cl, upos, C) / np.bincount(cl, minlength=C)[:, None]
+    # ...but a point with a run of an edge in it stands on that edge (at the middle of its run), so the edge is a line
+    # through the cells, not a staircase round them: the edge between two surfaces (positions two surfaces use), and the
+    # model's open edge (positions on a side only one triangle has), so that both sides of a seam the model has not joined
+    # stand on it. A point the plate or a lamp uses keeps to the shared edge alone (those surfaces stay as they were).
     top = np.full(U, -1)
     np.maximum.at(top, pu, S)
-    edge = (top != own) & (level == 0)
+    shared = (top != own) & (level == 0)
+    tp = pu.reshape(-1, 3)
+    sides, uses = np.unique(np.sort(np.concatenate([tp[:, [0, 1]], tp[:, [1, 2]], tp[:, [2, 0]]]), 1), axis=0,
+                            return_counts=True)
+    rim = np.zeros(U, bool)
+    rim[sides[uses == 1].reshape(-1)] = True
+    lamp = np.array([k.split("~")[0] in LAMPS for k in names])
+    lit = np.zeros(U, bool)
+    lit[pu[lamp[S]]] = True
+    lit = np.bincount(cl, weights=lit.astype(np.float64), minlength=C) > 0
+    edge = shared | (rim & (level == 0) & ~lit[cl])
     ne = np.bincount(cl, weights=edge.astype(np.float64), minlength=C)
-    cpos = np.where((ne > 0)[:, None], _group_sum(cl, upos * edge[:, None], C) / np.maximum(ne, 1.0)[:, None], cpos)
+    cpos = np.where((ne > 0)[:, None], _group_sum(cl, upos * edge[:, None], C) / np.maximum(ne, 1.0)[:, None], cmid)
     # a vertex: a point and a surface, its normal the sum of its corners'; corners far off that (a hard edge, the corner
     # of a box) are vertices of their own, by the way they face
     vc = cl[pu]
@@ -173,9 +191,15 @@ def weld(names, res, grid, fine=5, exhaust=None):
         n = len(res[k][0])
         tri = vid[start:start + n].reshape(-1, 3)
         tc = vpt[tri]
+        fs = fa[start:start + n:3]
         q = cpos[tc]   # (a triangle the merge turns over would show its back: it is left out, the fold it is in covers it)
-        ok = (tc[:, 0] != tc[:, 1]) & (tc[:, 1] != tc[:, 2]) & (tc[:, 0] != tc[:, 2]) \
-            & (np.sum(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]) * fa[start:start + n:3], 1) > 0)
+        whole = (tc[:, 0] != tc[:, 1]) & (tc[:, 1] != tc[:, 2]) & (tc[:, 0] != tc[:, 2])
+        ok = whole & (np.sum(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]) * fs, 1) > 0)
+        if not lamp[i]:   # (...but one only standing on an edge turned over, the middle of its cells kept, is turned back)
+            q = cmid[tc]
+            was = whole & ~ok & (np.sum(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]) * fs, 1) > 0)
+            if np.any(was):
+                tri, tc, ok = _turn(tri, tc, ok, was, fs, cpos)
         start += n
         tri = tri[ok]
         tc = tc[ok]
@@ -190,6 +214,50 @@ def weld(names, res, grid, fine=5, exhaust=None):
         remap[used] = np.arange(len(used))
         out.append((k, cpos[vpt[used]].astype(np.float32), vn[used].astype(np.float32), remap[tri].reshape(-1).astype(np.uint32)))
     return out
+
+
+def _turn(tri, tc, ok, was, fs, cpos):
+    """tri, tc: a surface's triangles (vertices, points), ok: those kept, was: those turned over only by standing on an
+    edge, fs: their faces' own ways. Such a triangle (p, q, r) had its corner r carried over its side p-q, into the
+    triangle beyond it (q, p, z): the two are laid the other way round, (p, z, r) and (z, q, r), when both then face the
+    way the surface does. The points and the number of triangles stay; the surface is closed where it was."""
+    tri = tri.tolist()
+    tc = tc.tolist()
+    ok = ok.tolist()
+    way = (fs / np.maximum(np.linalg.norm(fs, axis=1, keepdims=True), 1e-12)).tolist()
+    side = {}
+    for t in range(len(tc)):
+        if ok[t]:
+            for j in range(3):
+                side[(tc[t][j], tc[t][(j + 1) % 3])] = t
+
+    def faces(c, w):
+        a, b, d = cpos[c[0]], cpos[c[1]], cpos[c[2]]
+        return float(np.dot(np.cross(b - a, d - a), w)) > 0
+
+    for t in np.nonzero(was)[0]:
+        for j in range(3):
+            p, q, r = tc[t][j], tc[t][(j + 1) % 3], tc[t][(j + 2) % 3]
+            u = side.get((q, p))
+            if u is None:
+                continue
+            ju = tc[u].index(q)
+            z = tc[u][(ju + 2) % 3]
+            w = np.add(way[t], way[u])
+            if z in (p, q, r) or not (faces((p, z, r), w) and faces((z, q, r), w)):
+                continue
+            vz = tri[u][(ju + 2) % 3]
+            for m in range(3):
+                side.pop((tc[u][m], tc[u][(m + 1) % 3]), None)
+            tri[u], tc[u] = [tri[t][j], vz, tri[t][(j + 2) % 3]], [p, z, r]
+            tri[t], tc[t] = [vz, tri[t][(j + 1) % 3], tri[t][(j + 2) % 3]], [z, q, r]
+            ok[t] = True
+            way[t] = way[u] = list(w / max(np.linalg.norm(w), 1e-12))
+            for s in (t, u):
+                for m in range(3):
+                    side[(tc[s][m], tc[s][(m + 1) % 3])] = s
+            break
+    return np.array(tri, np.int64).reshape(-1, 3), np.array(tc, np.int64).reshape(-1, 3), np.array(ok, bool)
 
 
 def read_cpe2(path):

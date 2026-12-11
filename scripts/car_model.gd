@@ -3298,9 +3298,8 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	if kit.has("brake"):   # the third brake light (and a copy of its housing's lens), lit only while braking
 		_brake_mi = _light(kit.brake, null)
 		var nb := (kit.brake as ArrayMesh).get_surface_count()
-		_brake_mi.set_surface_override_material(0, _chmsl_mat())
-		for i in range(1, nb):
-			_brake_mi.set_surface_override_material(i, _tail_lens("brake"))
+		for i in nb:   # (the lamp, and over it the copy of its lens: all of it lights, in front of the glass)
+			_brake_mi.set_surface_override_material(i, _chmsl_mat())
 		_brake_mi.visible = false
 	var tf: ArrayMesh = kit.get("tail_far")
 	if tf and tf.get_surface_count() > 0:   # the tail lamps from afar: never less than a pixel or two
@@ -4019,9 +4018,10 @@ static func _tail_mat(on: bool) -> StandardMaterial3D:
 	return _mats[key]
 
 
-## The third brake light: the braking red, drawn after the glass. Many stand just inside the rear window, and drawn
-## before it they took its tint and the sky in it over them, and read pink by day. As a see-through material (that it
-## is not: alpha 1) it is drawn after the glass, which leaves no depth, and still behind the roof that does.
+## The third brake light (the lamp and the lit copy of its lens over it): the braking red, drawn after the glass. Many
+## stand just inside the rear window, and drawn before it they took its tint and the sky in it over them (and the lens
+## its own sky), and read pink by day. As a see-through material (that it is not: alpha 1) it is drawn after the glass,
+## which leaves no depth, and still behind the roof that does.
 static func _chmsl_mat() -> StandardMaterial3D:
 	var key := "tail_lamp|chmsl"
 	if not _mats.has(key):

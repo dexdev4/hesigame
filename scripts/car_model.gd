@@ -1856,6 +1856,35 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 		arr[Mesh.ARRAY_NORMAL] = N
 		arr[Mesh.ARRAY_COLOR] = C
 		arr[Mesh.ARRAY_INDEX] = idx
+		if pr.get("truck", false):
+			# the lorry's hardware, laid into its own surfaces (no draw call of its own): see _truck_hardware
+			if sname == "tail":
+				continue   # (its two plain boxes: the lamp clusters take their place, _truck_lamps)
+			if sname == "cargo":
+				kit["cargo_box"] = AABB(_aabb_lo(P), _aabb_lo(P, true) - _aabb_lo(P))
+			if sname == "plate":
+				# (its front plate is a ragged patch on the curve of the cab: a flat plate in its place, on the cab's face)
+				var lo := _aabb_lo(P)
+				var hi := _aabb_lo(P, true)
+				var pst := _new_st()
+				_box(pst, Vector3(0, (lo.y + hi.y) / 2.0, lo.z - 0.004), Vector3(0.52, 0.11, 0.024))
+				pst.set_color(PLATE_RIM_INK)   # (and a dark holder behind it, a little bigger, over the ragged edge of the patch)
+				_box(pst, Vector3(0, (lo.y + hi.y) / 2.0, lo.z), Vector3(0.62, 0.16, 0.02))
+				pst.index()
+				var pa := pst.commit_to_arrays()
+				for k in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_COLOR, Mesh.ARRAY_INDEX]:
+					arr[k] = pa[k]
+				P = arr[Mesh.ARRAY_VERTEX]
+				N = arr[Mesh.ARRAY_NORMAL]
+				idx = arr[Mesh.ARRAY_INDEX]
+			var hw := _truck_hardware(sname)
+			if not hw.is_empty():
+				_append_arrays(arr, hw)
+				P = arr[Mesh.ARRAY_VERTEX]
+				N = arr[Mesh.ARRAY_NORMAL]
+				idx = arr[Mesh.ARRAY_INDEX]
+			if sname == "headlens":
+				full = AMBER_LENS   # (its indicators are amber, as are the rear ones laid in with them)
 		if sname == "head" or sname == "tail" or (sname == "headlens" and full != sname):
 			# outer ends of the lamps (and a model's own indicators): amber indicators laid just over them
 			for t in range(0, idx.size(), 3):
@@ -1915,6 +1944,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, chin)
 			names.append("under")
 			mat_names.append(CHIN_SURFACE)
+	if pr.get("truck", false):
+		_truck_lamps(kit, body, names, mat_names)
 	# number plate on the tail
 	var bbm := BodyBuilder.new(id, pr, sh, style)
 	var plate_y: float = pr.get("plate_y", bbm.floor_y + 0.29)
@@ -2132,6 +2163,132 @@ static func _style_extras(id: String, style: Dictionary, pr: Dictionary, station
 			for sx in [-1.0, 1.0]:
 				var hx3: float = side_x.call((a0 + a1) / 2.0, sill + 0.03)
 				_box(dark, Vector3(sx * (hx3 - 0.02), sill + 0.02, -(a0 + a1) / 2.0), Vector3(0.08, 0.09, a1 - a0))
+
+
+## The designers' lamp materials (the names their models' surfaces carry: see material_of), for the lamps the game adds.
+const TAIL_SURFACE := "tail~ff2616~0.00~0.20~0.00~0.00~ff4130~7.0~0~0"     # a tail lamp's lit strip
+const LENS_SURFACE := "dark~2a0305~0.00~0.05~1.00~0.03~000000~0.0~0~0"     # ...and the red lens round it
+const AMBER_LENS := "dark~6a3404~0.00~0.05~1.00~0.03~000000~0.0~0~0"       # an indicator's amber lens
+
+
+## The corner of the box round points P: the lowest (or with `high`, the highest) x, y and z.
+static func _aabb_lo(P: PackedVector3Array, high := false) -> Vector3:
+	var out := Vector3(-INF, -INF, -INF) if high else Vector3(INF, INF, INF)
+	for p in P:
+		out = out.max(p) if high else out.min(p)
+	return out
+
+
+## Add the triangles of `add` (arrays, indexed or not) to the arrays `arr` (changed in place).
+static func _append_arrays(arr: Array, add: Array) -> void:
+	var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var N: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var C: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(P.size()))
+	var base := P.size()
+	var aP: PackedVector3Array = add[Mesh.ARRAY_VERTEX]
+	P.append_array(aP)
+	N.append_array(add[Mesh.ARRAY_NORMAL])
+	var aC: PackedColorArray = add[Mesh.ARRAY_COLOR] if add[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	if aC.size() != aP.size():
+		aC.resize(aP.size())
+		aC.fill(Color.WHITE)
+	C.append_array(aC)
+	var aI: PackedInt32Array = add[Mesh.ARRAY_INDEX] if add[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(aP.size()))
+	for k in aI:
+		idx.append(base + k)
+	if arr[Mesh.ARRAY_TEX_UV] != null:
+		var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+		uv.resize(P.size())
+		arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_VERTEX] = P
+	arr[Mesh.ARRAY_NORMAL] = N
+	arr[Mesh.ARRAY_COLOR] = C
+	arr[Mesh.ARRAY_INDEX] = idx
+
+
+## Where the lorry's rear lamp clusters are: on the ends of the under-run bar (x from its inner to its outer end), and how
+## far back their lenses stand.
+const TRUCK_LAMP_X := [0.665, 1.115]
+const TRUCK_LAMP_Y := [0.56, 0.71]
+const TRUCK_LENS_Z := 0.0255
+
+
+## The lorry's hardware for one of its surfaces (arrays, built once; [] for a surface that gets none). In "dark": the housings
+## of its rear lamp clusters, a bracket behind the number plate, and the cab's mirrors on their arms. In "chrome": the
+## mirrors' glass and the reversing lamps. In "headlens" (amber lenses): the rear indicators. ~130 triangles.
+static var _truck_parts := {}
+
+
+static func _truck_hardware(sname: String) -> Array:
+	if not sname in ["dark", "chrome", "headlens"]:
+		return []
+	if _truck_parts.has(sname):
+		return _truck_parts[sname]
+	var st := _new_st()
+	var back := Vector3(0, 0, 1)
+	var lx0: float = TRUCK_LAMP_X[0]
+	var lx1: float = TRUCK_LAMP_X[1]
+	var ly0: float = TRUCK_LAMP_Y[0]
+	var ly1: float = TRUCK_LAMP_Y[1]
+	for s in [-1.0, 1.0]:
+		match sname:
+			"dark":
+				_box(st, Vector3(s * (lx0 + lx1) / 2.0, (ly0 + ly1) / 2.0, 0.01), Vector3(lx1 - lx0, ly1 - ly0, 0.03))
+				for y in [1.98, 2.32]:   # the mirror's two arms, out from the cab's side
+					_box(st, Vector3(s * 1.27, y, -10.4), Vector3(0.24, 0.026, 0.026))
+				_box(st, Vector3(s * 1.47, 2.15, -10.42), Vector3(0.22, 0.42, 0.06))   # (its head: a tall lorry mirror)
+			"chrome":
+				var gz := -10.42 + 0.031
+				_quad(st, Vector3(s * 1.375, 1.96, gz), Vector3(s * 1.565, 1.96, gz), Vector3(s * 1.565, 2.34, gz), Vector3(s * 1.375, 2.34, gz), back)
+				_quad(st, Vector3(s * (lx0 + 0.01), 0.6, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.1), 0.6, TRUCK_LENS_Z),
+					Vector3(s * (lx0 + 0.1), 0.67, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.01), 0.67, TRUCK_LENS_Z), back)
+			"headlens":
+				_quad(st, Vector3(s * (lx1 - 0.12), ly0 + 0.012, TRUCK_LENS_Z), Vector3(s * (lx1 - 0.01), ly0 + 0.012, TRUCK_LENS_Z),
+					Vector3(s * (lx1 - 0.01), ly1 - 0.012, TRUCK_LENS_Z), Vector3(s * (lx1 - 0.12), ly1 - 0.012, TRUCK_LENS_Z), back)
+	if sname == "dark":
+		_box(st, Vector3(0, 0.81, -0.015), Vector3(0.56, 0.18, 0.02))   # (the plate's bracket, down to the bar)
+	var out := st.commit_to_arrays()
+	_truck_parts[sname] = out
+	return out
+
+
+## The lorry's rear lamps: in each cluster a red lens (LENS_SURFACE, a surface of the body) with a lit strip on it (in the
+## tail lamps, TAIL_SURFACE), and a red marker lamp at each top corner of the box (lit with the tail lamps): the same
+## materials as every other car's tail lamps.
+static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_names: Array) -> void:
+	var lx0: float = TRUCK_LAMP_X[0]
+	var lx1: float = TRUCK_LAMP_X[1]
+	var ly0: float = TRUCK_LAMP_Y[0]
+	var ly1: float = TRUCK_LAMP_Y[1]
+	var back := Vector3(0, 0, 1)
+	var lens := _new_st()
+	var lit := _new_st()
+	for s in [-1.0, 1.0]:
+		var a := lx0 + 0.11
+		var b := lx1 - 0.13
+		_quad(lens, Vector3(s * a, ly0 + 0.012, TRUCK_LENS_Z), Vector3(s * b, ly0 + 0.012, TRUCK_LENS_Z), Vector3(s * b, ly1 - 0.012, TRUCK_LENS_Z),
+			Vector3(s * a, ly1 - 0.012, TRUCK_LENS_Z), back)
+		_box(lit, Vector3(s * (a + b) / 2.0, (ly0 + ly1) / 2.0, TRUCK_LENS_Z + 0.002), Vector3(b - a - 0.03, 0.034, 0.004))
+		_box(lit, Vector3(s * (a + b) / 2.0, ly1 - 0.03, TRUCK_LENS_Z + 0.002), Vector3(b - a - 0.03, 0.012, 0.004))
+		var cb: AABB = kit.get("cargo_box", AABB(Vector3(-1.25, 1.15, -8.5), Vector3(2.5, 2.75, 8.5)))
+		_box(lit, Vector3(s * (cb.end.x - 0.07), cb.end.y - 0.06, cb.end.z + 0.012), Vector3(0.1, 0.05, 0.03))
+	var la := lens.commit_to_arrays()
+	la[Mesh.ARRAY_INDEX] = PackedInt32Array(range((la[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()))   # (the body's surfaces are indexed)
+	body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, la)
+	_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, la)
+	names.append("dark")
+	mat_names.append(LENS_SURFACE)
+	var ta := lit.commit_to_arrays()
+	var uv := PackedVector2Array()
+	uv.resize((ta[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+	uv.fill(BodyBuilder.LED_UV)
+	ta[Mesh.ARRAY_TEX_UV] = uv
+	var tm: ArrayMesh = kit.get("tails", ArrayMesh.new())
+	tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ta)
+	_keep_arrays(tm, Mesh.PRIMITIVE_TRIANGLES, ta)
+	kit["tails"] = tm
+	kit["tail_name"] = TAIL_SURFACE
 
 
 static func _truck_kit() -> Dictionary:
@@ -2600,6 +2757,8 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		M["cargo"] = M.paint
 		if kit.get("truck", false):
 			M["paint"] = paint(cab_color)  # tractor unit; the box keeps the main colour
+		if kit.has("cargo_box"):
+			M["cargo"] = trailer_paint(M.cargo, kit.cargo_box)   # (the box's panelling, doors and tape)
 		if String(style.get("livery", "")) == "police":
 			M["paint"] = police_paint(M.paint, shape_id)   # (black wings, bonnet and boot; the doors and roof in the paint)
 		var names: Array = kit.surfaces
@@ -2788,8 +2947,8 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 				pl.modulate = Color("#1b2a4a")
 				pl.outline_size = 0
 				pl.position = Vector3(0, py, kit.get("plate_z", 0.024))
-				if kit.get("truck", false):
-					pl.position = Vector3(0, 0.82, 0.055)
+				if kit.get("truck", false) and kit.has("rear_plate"):
+					pl.position = Vector3(0, float(kit.rear_plate.y), float(kit.rear_plate.z) + 0.003)   # (on the plate's face)
 				_body.add_child(pl)
 				_plate_label = pl
 				_lod(pl, 0.0, 45.0)
@@ -4685,6 +4844,20 @@ static func police_paint(base: Material, shape_id: String) -> Material:
 		m.set_shader_parameter("livery", 1)
 		m.set_shader_parameter("livery_door", Vector4(d[0], d[1], d[2], d[3]))
 		m.set_shader_parameter("livery_roof", Vector3(r[0], r[1], r[2]))
+		_mats[key] = m
+	return _mats[key]
+
+
+## Paint `base` (a car paint shader material) as a box trailer of the size `box` (its panelling: see car_paint.gdshader).
+static func trailer_paint(base: Material, box: AABB) -> Material:
+	if not (base is ShaderMaterial):
+		return base
+	var key := "trailer|%d|%s" % [base.get_instance_id(), box]
+	if not _mats.has(key):
+		var m := (base as ShaderMaterial).duplicate() as ShaderMaterial
+		m.set_shader_parameter("trailer", true)
+		m.set_shader_parameter("trailer_lo", box.position)
+		m.set_shader_parameter("trailer_hi", box.end)
 		_mats[key] = m
 	return _mats[key]
 

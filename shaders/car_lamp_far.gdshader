@@ -5,7 +5,8 @@ render_mode unshaded, cull_back, skip_vertex_transform, shadows_disabled;
 // pixel and a half on screen, so the cars ahead keep their red lamps out to the haze, brighter when they brake.
 // Up close it shrinks away to nothing (the real lamp is drawn there).
 // Each vertex: VERTEX the lamp's centre, UV which corner (-1/1), UV2 the lamp's half size (m), COLOR.a 1 for a lamp
-// lit only while braking (the third brake light).
+// lit only while braking (the third brake light), COLOR.g 0 for a marker lamp (a lorry's clearance markers: lit with the
+// tail lamps, no brighter braking, and whole from the hand-over, as the light body has no marker of its own).
 
 uniform vec3 lamp_color = vec3(1.0, 0.0, 0.015);
 uniform float level_tail = 0.4;    // how bright the tail lamps are (CarModel.set_night: day .. night)
@@ -24,12 +25,13 @@ void vertex() {
 	vec3 up = mat3(MODELVIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
 	float s = length(right);   // (the car is drawn smaller as it fades into the haze: so is this)
 	vec2 h = max(UV2, vec2(min_px * 0.5 * px / max(s, 1e-4)));
-	h *= smoothstep(near, near + 6.0, d);
+	bool marker = COLOR.g < 0.5;
+	h *= marker ? 1.0 : smoothstep(near, near + 6.0, d);
 	// (a hair towards the eye, so it never fights the lens it lies on)
 	VERTEX = (c + right * UV.x * h.x + up * UV.y * h.y) * 0.998;
 	NORMAL = normalize(mat3(MODELVIEW_MATRIX) * NORMAL);
 	bool brake_only = COLOR.a > 0.5;
-	v_level = lit < -0.5 ? 0.0 : (lit > 0.5 ? level_brake : (brake_only ? 0.0 : level_tail));
+	v_level = lit < -0.5 ? 0.0 : (lit > 0.5 && !marker ? level_brake : (brake_only ? 0.0 : level_tail));
 	if (v_level <= 0.0) {
 		VERTEX = vec3(0.0, 0.0, 1.0);   // (nothing to draw: behind the eye)
 	}

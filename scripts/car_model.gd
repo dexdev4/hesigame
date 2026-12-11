@@ -2133,6 +2133,9 @@ static func _signal_tri(st: SurfaceTool, P: PackedVector3Array, N: PackedVector3
 ## Where a model's tail lamps are, for their far-away stand-ins (_lamp_quads): the corners of the lamp faces that look
 ## back, gathered into 1 cm strips across the car, each side on its own ([lowest, highest, rearmost] of each strip).
 const LAMP_BINS := 160
+const LAMP_TAIL := 0      # (what lamp a far quad is: _lamp_quads)
+const LAMP_BRAKE := 1
+const LAMP_MARKER := 2
 const LAMP_WRAP := 0.025   # how far forward of a lamp's rear plane its back still reaches (more: it wraps round the corner)
 
 
@@ -2140,20 +2143,42 @@ static func _lamp_bin(bins: Array, P: PackedVector3Array, N: PackedVector3Array,
 	for t in range(0, idx.size(), 3):
 		if (N[idx[t]] + N[idx[t + 1]] + N[idx[t + 2]]).z < 1.5:
 			continue   # (only what faces back, half-way at least: a side marker's faces turn back a little, and are not the lamp)
+		var lo := INF
+		var hi := -INF
+		var y0 := INF
+		var y1 := -INF
+		var z0 := INF
 		for k in 3:
 			var p := P[idx[t + k]]
 			if p.y < 0.5:
 				continue   # (a lamp low in the bumper is not what is seen from afar)
-			var i := (0 if p.x < 0.0 else LAMP_BINS) + clampi(int(absf(p.x) * 100.0), 0, LAMP_BINS - 1)
-			var e: Variant = bins[i]
-			bins[i] = Vector3(minf(e.x, p.y), maxf(e.y, p.y), maxf(e.z, p.z)) if e != null else Vector3(p.y, p.y, p.z)
+			_lamp_put(bins, p.x, p.y, p.y, p.z)
+			lo = minf(lo, p.x)
+			hi = maxf(hi, p.x)
+			y0 = minf(y0, p.y)
+			y1 = maxf(y1, p.y)
+			z0 = minf(z0, p.z)
+		# (and the strips between its corners: a big face, a lorry's lamp strip, has no corner of its own in them; taken as
+		# far forward as the face goes, so a face that wraps round a corner does not hold its strips at the rear plane)
+		var x := lo + 0.01
+		while x < hi:
+			_lamp_put(bins, x, y0, y1, z0)
+			x += 0.01
 
 
-## The tail lamps far away: a quad for each lamp (a run of strips with no gap of 8 cm in it) and one for the third brake
-## light (`chmsl`, lit only while braking), drawn by shaders/car_lamp_far.gdshader. Every vertex of a quad is at its
-## centre; the shader spreads them out.
-static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
-	var quads: Array = []   # [centre, half size, lit only while braking]
+static func _lamp_put(bins: Array, x: float, ya: float, yb: float, z: float) -> void:
+	var i := (0 if x < 0.0 else LAMP_BINS) + clampi(int(absf(x) * 100.0), 0, LAMP_BINS - 1)
+	var e: Variant = bins[i]
+	bins[i] = Vector3(minf(e.x, ya), maxf(e.y, yb), maxf(e.z, z)) if e != null else Vector3(ya, yb, z)
+
+
+## The tail lamps far away: a quad for each lamp (a run of strips with no gap of 8 cm in it), one for the third brake
+## light (`chmsl`, lit only while braking) and one for each marker lamp (`markers`, their boxes: a lorry's clearance
+## markers, lit with the tail lamps and no brighter braking), drawn by shaders/car_lamp_far.gdshader (and their glow,
+## car_lamp_halo). Every vertex of a quad is at its centre; the shader spreads them out. Its colour says what lamp it is:
+## alpha 1 the third brake light, green 0 a marker.
+static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = []) -> ArrayMesh:
+	var quads: Array = []   # [centre, half size, LAMP_TAIL / LAMP_BRAKE / LAMP_MARKER]
 	for side in 2:
 		var sx := -1.0 if side == 0 else 1.0
 		var first := -1
@@ -2184,11 +2209,14 @@ static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
 				var x1 := (k1 + 1) / 100.0
 				# (no taller than a lamp is: 32 cm, the van's tall ones)
 				quads.append([Vector3(sx * (x0 + x1) / 2.0, (kept.x + kept.y) / 2.0, box.z + 0.004),
-					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((kept.y - kept.x) / 2.0, 0.02, 0.16)), false])
+					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((kept.y - kept.x) / 2.0, 0.02, 0.16)), LAMP_TAIL])
 				first = -1
 	if chmsl.size != Vector3.ZERO:
 		var c := chmsl.get_center()
-		quads.append([Vector3(c.x, c.y, chmsl.end.z + 0.004), Vector2(maxf(chmsl.size.x / 2.0, 0.02), maxf(chmsl.size.y / 2.0, 0.02)), true])
+		quads.append([Vector3(c.x, c.y, chmsl.end.z + 0.004), Vector2(maxf(chmsl.size.x / 2.0, 0.02), maxf(chmsl.size.y / 2.0, 0.02)), LAMP_BRAKE])
+	for mb: AABB in markers:
+		var c := mb.get_center()
+		quads.append([Vector3(c.x, c.y, mb.end.z + 0.004), Vector2(maxf(mb.size.x / 2.0, 0.02), maxf(mb.size.y / 2.0, 0.02)), LAMP_MARKER])
 	var V := PackedVector3Array()
 	var NN := PackedVector3Array()
 	var UV := PackedVector2Array()
@@ -2202,7 +2230,7 @@ static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
 			NN.append(Vector3.BACK)
 			UV.append(cr)
 			UV2.append(q[1])
-			CC.append(Color(1, 1, 1, 1.0 if q[2] else 0.0))
+			CC.append(Color(1, 0.0 if q[2] == LAMP_MARKER else 1.0, 1, 1.0 if q[2] == LAMP_BRAKE else 0.0))
 		bb = bb.merge(AABB(q[0], Vector3.ZERO)) if bb.size != Vector3.ZERO else AABB(q[0], Vector3.ZERO).grow(0.01)
 	var m := ArrayMesh.new()
 	if V.is_empty():
@@ -2453,7 +2481,7 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 		bm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ha)
 		_keep_arrays(bm, Mesh.PRIMITIVE_TRIANGLES, ha)
 	if not lq:
-		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB())
+		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB(), kit.get("tail_markers", []))
 	# number plate on the tail
 	var bbm := BodyBuilder.new(id, pr, sh, style)
 	var plate_y: float = pr.get("plate_y", bbm.floor_y + 0.29)
@@ -2793,11 +2821,12 @@ static func _truck_hardware(sname: String) -> Array:
 	return out
 
 
-## The lorry's rear lamps: in each cluster a red lens with a lit strip on it (TAIL_SURFACE), and a red marker lamp at each
-## top corner of the box (a lens with a small lit strip on its face): the same materials as every other car's tail lamps.
-## Near, the lens is the last surface of the tail lamps (kit.tail_lens), lit with them and brighter when braking, as a
-## model's lens is; on the light body (`lq`) it is a surface of the body (LENS_SURFACE), which build() lights the same.
-## Returns the lit strips' arrays (the far lamps are binned from them).
+## The lorry's rear lamps: in each cluster a red lens with a lit strip on it (TAIL_SURFACE), the same materials as every
+## other car's tail lamps, and a red clearance marker at each top corner of the box. Near, the lens is the last surface
+## of the tail lamps (kit.tail_lens), lit with them and brighter when braking, as a model's lens is, and the markers the
+## one before it (kit.tail_keep, which braking leaves at the tail lamps' level; kit.tail_markers their boxes, for their
+## far quads). On the light body (`lq`) the lens is a surface of the body (LENS_SURFACE), which build() lights the same,
+## and the markers are left to their far quads. Returns the lit strips' arrays (the far lamps are binned from them).
 static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_names: Array, lq := false) -> Array:
 	var lx0: float = TRUCK_LAMP_X[0]
 	var lx1: float = TRUCK_LAMP_X[1]
@@ -2806,6 +2835,8 @@ static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_nam
 	var back := Vector3(0, 0, 1)
 	var lens := _new_st()
 	var lit := _new_st()
+	var marks := _new_st()
+	var mark_boxes: Array = []
 	for s in [-1.0, 1.0]:
 		var a := lx0 + 0.11
 		var b := lx1 - 0.13
@@ -2813,10 +2844,13 @@ static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_nam
 			Vector3(s * a, ly1 - 0.012, TRUCK_LENS_Z), back)
 		_box(lit, Vector3(s * (a + b) / 2.0, (ly0 + ly1) / 2.0, TRUCK_LENS_Z + 0.002), Vector3(b - a - 0.03, 0.034, 0.004))
 		_box(lit, Vector3(s * (a + b) / 2.0, ly1 - 0.03, TRUCK_LENS_Z + 0.002), Vector3(b - a - 0.03, 0.012, 0.004))
+		# the clearance marker on each top corner: a position lamp, lit with the tail lamps and no brighter when the lorry
+		# brakes (a glowing red lens, a surface of its own that braking leaves alone; from afar its quad, which braking
+		# leaves alone too: _lamp_quads)
 		var cb: AABB = kit.get("cargo_box", AABB(Vector3(-1.25, 1.15, -8.5), Vector3(2.5, 2.75, 8.5)))
-		var mk := Vector3(s * (cb.end.x - 0.07), cb.end.y - 0.06, cb.end.z + 0.012)   # (the marker: its red lens, a strip on its face)
-		_box(lens, mk, Vector3(0.1, 0.05, 0.03))
-		_box(lit, mk + Vector3(0, 0, 0.016), Vector3(0.07, 0.016, 0.004))
+		var mk := Vector3(s * (cb.end.x - 0.07), cb.end.y - 0.06, cb.end.z + 0.012)
+		_box(marks, mk, Vector3(0.1, 0.05, 0.03))
+		mark_boxes.append(AABB(mk - Vector3(0.05, 0.025, 0.015), Vector3(0.1, 0.05, 0.03)))
 	var ta := lit.commit_to_arrays()
 	var uv := PackedVector2Array()
 	uv.resize((ta[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
@@ -2833,6 +2867,11 @@ static func _truck_lamps(kit: Dictionary, body: ArrayMesh, names: Array, mat_nam
 		names.append("dark")
 		mat_names.append(LENS_SURFACE)
 	else:
+		var ma := marks.commit_to_arrays()   # (the markers: not drawn on the light body, where their quads stand for them)
+		tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ma)
+		_keep_arrays(tm, Mesh.PRIMITIVE_TRIANGLES, ma)
+		kit["tail_keep"] = tm.get_surface_count() - 1
+		kit["tail_markers"] = mark_boxes
 		tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, la)
 		_keep_arrays(tm, Mesh.PRIMITIVE_TRIANGLES, la)
 		kit["tail_lens"] = tm.get_surface_count() - 1
@@ -3006,6 +3045,7 @@ var _far_mi: MeshInstance3D
 var _surface_names: Array = []
 var _surface_names_far: Array = []
 var _tail_lens_i := -1                  # which surface of _tails is the lit part of the tail lamps' lens (-1: none)
+var _tail_keep_i := -1                  # ...and which is marker lamps, lit with them and no brighter braking (the lorry's)
 var _far_lens_i := -1                   # ...and of the light body, its lens
 var _tails_lq: ArrayMesh                # the light body's own tail lamps (when it has them)...
 var _tails_far: MeshInstance3D          # ...drawn past where the detailed ones hand over
@@ -3394,6 +3434,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	# the tail lamps: the lamps themselves, and the lit part of their red lens (the last surface, when the model has one)
 	var lnear := float(kit.get("lod_near", LOD_NEAR))
 	_tail_lens_i = int(kit.get("tail_lens", -1))
+	_tail_keep_i = int(kit.get("tail_keep", -1))
 	_tails = _light(kit.tails, null)
 	if _tail_lens_i >= 0 and _tails_lq:   # (past that, the light body's own lamps, lit the same)
 		_tails_far = _light(_tails_lq, null)
@@ -4282,7 +4323,7 @@ func set_brake(on: bool) -> void:
 func _dress_tails(on: bool) -> void:
 	var lens := _tail_lens("brake" if on else "lit")
 	for i in _tails.mesh.get_surface_count():
-		_tails.set_surface_override_material(i, lens if i == _tail_lens_i else _tail_mat(on))
+		_tails.set_surface_override_material(i, lens if i == _tail_lens_i else _tail_mat(on and i != _tail_keep_i))
 	if _tails_far:
 		_tails_far.material_override = _tail_mat(on)
 	if _far_mi and _far_lens_i >= 0:

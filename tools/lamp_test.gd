@@ -10,7 +10,8 @@ extends Node
 ##   none is drawn: each is measured from the centre of its box, and the boxes must be one);
 ## - the third brake light (its surface "brake~...") is there, dark, and lights only while the car brakes, and not at all once
 ##   a crash has put the lamps out;
-## - every tail lamp surface of the model is drawn (none is dropped when a model has more than one).
+## - every tail lamp surface of the model is drawn (none is dropped when a model has more than one);
+## - the lorry's clearance markers stay lit at the tail lamps' level when it brakes, near and far.
 ## Exits 1 if anything is wrong.
 
 var _bad := 0
@@ -140,6 +141,27 @@ func _check_handover(id: String, m: CarModel) -> void:
 			_fail("%s: the box of %s %s does not hold their mesh %s (culled early)" % [id, what[gi], gi.custom_aabb, own])
 
 
+## The lorry's clearance markers on the top corners of its box are position lamps: lit with the tail lamps, and no
+## brighter when it brakes (they pulsed with every brake), near and from afar.
+func _check_markers(m: CarModel) -> void:
+	if m._tail_keep_i < 0:
+		_fail("traffic truck: its clearance markers are not a surface of their own")
+		return
+	var n_mark := 0
+	if m._lamp_far:
+		var C: PackedColorArray = (m._lamp_far.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		for i in range(0, C.size(), 6):
+			n_mark += 1 if C[i].g < 0.5 else 0
+	if n_mark != 2:
+		_fail("traffic truck: %d far marker lamps (want 2, which braking leaves alone)" % n_mark)
+	m.set_brake(true)
+	if m._tails.get_surface_override_material(m._tail_keep_i) != CarModel._tail_mat(false):
+		_fail("traffic truck: its clearance markers brighten when it brakes")
+	if m._tails.get_surface_override_material(0) != CarModel._tail_mat(true):
+		_fail("traffic truck: its tail lamps do not brighten when it brakes")
+	m.set_brake(false)
+
+
 func _ready() -> void:
 	var jobs: Array = []
 	for c in Data.CARS:
@@ -210,6 +232,7 @@ func _ready() -> void:
 	if lorry._lamp_far == null:
 		_fail("traffic truck: no far-away tail lamps")
 	_check_handover("traffic truck", lorry)
+	_check_markers(lorry)
 	lorry.queue_free()
 	# by day a glint, at dusk the lamp's full glow
 	CarModel.set_night(0.0, Vector3(0, 1, 0))

@@ -1896,7 +1896,15 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			sname = "head"
 		var chin: Array = []
 		if sname == "plate":
-			chin = _plate_chin(arr, float(sh.l))
+			var fit := _plate_fit(arr, float(sh.l))
+			chin = fit.chin
+			for e in ["front", "rear"]:
+				if not (fit[e] as Dictionary).is_empty() and not kit.has(e + "_plate"):
+					kit[e + "_plate"] = fit[e]
+					if not lq:   # (beyond the light body's distance the frame is narrower than a pixel)
+						_plate_frame(arr, fit[e], -1.0 if e == "front" else 1.0)
+			if full == sname:
+				full = PLATE_SURFACE   # (a plain plate: in a plate's own material, which takes the frame's colour)
 		if not (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).is_empty():
 			body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, arr)
@@ -1918,10 +1926,13 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 	else:
 		_box(plate, Vector3(0, plate_y, plate_z0 + 0.006), Vector3(0.52, 0.12, 0.016))
 		var plate_arrays := plate.commit_to_arrays()
+		kit["rear_plate"] = {"x": 0.0, "y": plate_y, "z": plate_face, "w": 0.52, "h": 0.12}
+		if not lq:
+			_plate_frame(plate_arrays, kit.rear_plate, 1.0)
 		body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, plate_arrays)
 		_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, plate_arrays)
 		names.append("plate")
-		mat_names.append("plate")
+		mat_names.append(PLATE_SURFACE)
 	var tyre: Array = pr.tyre
 	var wheels: Array = []
 	var axle_ds: Array = [pr.wheel[1], pr.wheel[2]]
@@ -2435,87 +2446,116 @@ static func _commit_kept(st: SurfaceTool) -> ArrayMesh:
 
 
 const CHIN_SURFACE := "under~0a0a0b~0.00~0.85~0.00~0.00~000000~0.0~0~0"   # (the undertray's own material)
+const PLATE_SURFACE := "plate~d8dbd4~0.00~0.45~0.50~0.03~000000~0.0~0~0"   # (a plate's own material, for a plate the game makes)
+const PLATE_RIM := 0.075        # the plate's dark frame: how wide, against the plate's height (8 mm on a full-size plate)...
+const PLATE_RIM_PROUD := 0.002  # ...how far it stands off the plate, m
+const PLATE_RIM_INK := Color(0.055, 0.056, 0.062)   # ...and how dark (the plate's material, in the vertex colour: no draw call of its own)
 
 
-## A model's "plate" surface (its arrays, changed in place) made fit for a plate: of the part at the nose (the car is `l`
-## long), the faces that look down (a pale patch some models wrap under the chin) are taken out and returned as arrays of
-## their own, and the faces that look ahead stand 2.5 mm proud, so that the plate no longer flickers with the grille it was
-## laid on. [] when there is no chin patch.
-static func _plate_chin(arr: Array, l: float) -> Array:
+## A model's "plate" surface (its arrays, changed in place) made fit for a plate. Of the part at the nose (the car is `l` long)
+## the faces that look down (a pale patch some models wrap under the chin) are taken out, as arrays of their own: "chin" ([] when
+## there is none). The faces that look ahead stand 2.5 mm proud, so that the plate no longer flickers with the grille it was laid
+## on. "front" and "rear": where the plates are ({x, y, z: the middle of the plate and its face, w, h}; {} when there is none:
+## only the faces that look straight out are a plate, so characters do not hang in the air under a chin).
+static func _plate_fit(arr: Array, l: float) -> Dictionary:
 	var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var N: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 	var nose := -l * 0.75
+	var tail := -l * 0.25
 	for i in P.size():
 		if P[i].z < nose and N[i].z < -0.85:
 			P[i] += N[i] * 0.0025
+	arr[Mesh.ARRAY_VERTEX] = P
 	var keep := PackedInt32Array()
 	var down := PackedInt32Array()
+	var ends := [[Vector3(INF, INF, INF), Vector3(-INF, -INF, -INF), 0.0], [Vector3(INF, INF, INF), Vector3(-INF, -INF, -INF), 0.0]]
 	for t in range(0, idx.size(), 3):
 		var a := P[idx[t]]
 		var b := P[idx[t + 1]]
 		var c := P[idx[t + 2]]
+		var cz := (a.z + b.z + c.z) / 3.0
 		var cr := (b - a).cross(c - a)
 		if cr.dot(N[idx[t]] + N[idx[t + 1]] + N[idx[t + 2]]) < 0.0:
-			cr = -cr
-		if (a.z + b.z + c.z) / 3.0 < nose and cr.length() > 1e-9 and cr.normalized().y < -0.5:
+			cr = -cr   # (its outside, as the model's normals say)
+		var n := cr.normalized() if cr.length() > 1e-9 else Vector3.ZERO
+		if cz < nose and n.y < -0.5:
 			down.append_array([idx[t], idx[t + 1], idx[t + 2]])
-		else:
-			keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
-	arr[Mesh.ARRAY_VERTEX] = P
-	if down.is_empty():
-		return []
-	arr[Mesh.ARRAY_INDEX] = keep
-	var chin := arr.duplicate()
-	chin[Mesh.ARRAY_INDEX] = down
-	return chin
-
-
-## Where a model's front number plate is (its "plate" surface's part at the nose that faces forward): {y, z} of its
-## middle and its front face, and its size {w, h}, or {} for a model with none. Worked out once for each mesh, from
-## the arrays it was made from.
-static var _front_plates := {}
-
-
-static func _front_plate(mesh: ArrayMesh, names: Array) -> Dictionary:
-	if mesh == null:
-		return {}
-	var id := mesh.get_instance_id()
-	if _front_plates.has(id):
-		return _front_plates[id]
-	var out := {}
-	var kept: Array = _pristine.get(id, [])
-	var aabb := mesh.get_aabb()
-	var lo := Vector3(INF, INF, INF)
-	var hi := Vector3(-INF, -INF, -INF)
-	var area := 0.0
-	for i in mini(names.size(), mesh.get_surface_count()):
-		if String(names[i]) != "plate":
 			continue
-		var arrays: Array = (kept[i] as Array)[1] if i < kept.size() else mesh.surface_get_arrays(i)
-		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var vn: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
-		# only the faces that look straight ahead are the plate (some models' "plate" is a pale patch wrapped
-		# under the chin: characters put there hang in the air below the bumper)
-		for t in range(0, idx.size(), 3):
-			var a := v[idx[t]]
-			var b := v[idx[t + 1]]
-			var c := v[idx[t + 2]]
-			if (a.z + b.z + c.z) / 3.0 > aabb.position.z + aabb.size.z * 0.25:   # (the nose: the car faces -z)
-				continue
-			var cr := (b - a).cross(c - a)
-			if cr.dot(vn[idx[t]] + vn[idx[t + 1]] + vn[idx[t + 2]]) < 0.0:
-				cr = -cr   # (its outside, as the model's normals say)
-			if cr.length() < 1e-9 or cr.normalized().z > -0.85:
-				continue
-			area += cr.length() * 0.5
-			lo = lo.min(a).min(b).min(c)
-			hi = hi.max(a).max(b).max(c)
-	if area >= 0.03 and hi.x - lo.x > 0.25 and hi.y - lo.y > 0.06:
-		out = {"y": (lo.y + hi.y) / 2.0, "z": lo.z, "w": hi.x - lo.x, "h": hi.y - lo.y}
-	_front_plates[id] = out
+		keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
+		var e := 0 if cz < nose and n.z < -0.85 else (1 if cz > tail and n.z > 0.85 else -1)
+		if e >= 0:
+			ends[e][0] = (ends[e][0] as Vector3).min(a).min(b).min(c)
+			ends[e][1] = (ends[e][1] as Vector3).max(a).max(b).max(c)
+			ends[e][2] = float(ends[e][2]) + cr.length() * 0.5
+	var out := {"chin": [], "front": {}, "rear": {}}
+	for e in 2:
+		var lo: Vector3 = ends[e][0]
+		var hi: Vector3 = ends[e][1]
+		if float(ends[e][2]) >= 0.03 and hi.x - lo.x > 0.25 and hi.y - lo.y > 0.06:
+			out["front" if e == 0 else "rear"] = {"x": (lo.x + hi.x) / 2.0, "y": (lo.y + hi.y) / 2.0, "z": lo.z if e == 0 else hi.z,
+				"w": hi.x - lo.x, "h": hi.y - lo.y}
+	if not down.is_empty():
+		arr[Mesh.ARRAY_INDEX] = keep
+		var chin := arr.duplicate()
+		chin[Mesh.ARRAY_INDEX] = down
+		out.chin = chin
 	return out
+
+
+## A thin dark frame round a plate (`r`: see _plate_fit; `facing`: -1 the front plate, 1 the rear), added to the plate's own
+## arrays: a raised rim, a little wider at the bottom as a plate holder is, that keeps a pale plate on a pale car a plate.
+## 24 triangles; dark by its vertex colour, so it costs no draw call of its own.
+static func _plate_frame(arr: Array, r: Dictionary, facing: float) -> void:
+	var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var N: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var C: PackedColorArray = arr[Mesh.ARRAY_COLOR] if arr[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	if C.size() < P.size():
+		var c0 := C.size()
+		C.resize(P.size())
+		for i in range(c0, P.size()):
+			C[i] = Color.WHITE
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(P.size()))
+	var uv: Variant = arr[Mesh.ARRAY_TEX_UV]
+	var b := float(r.h) * PLATE_RIM
+	var x0 := float(r.x) - float(r.w) / 2.0 - 0.003   # (a hair over the plate's edge)
+	var x1 := float(r.x) + float(r.w) / 2.0 + 0.003
+	var y0 := float(r.y) - float(r.h) / 2.0 - 0.003
+	var y1 := float(r.y) + float(r.h) / 2.0 + 0.003
+	var outer := [Vector2(x0, y0), Vector2(x1, y0), Vector2(x1, y1), Vector2(x0, y1)]
+	var inner := [Vector2(x0 + b, y0 + b * 1.4), Vector2(x1 - b, y0 + b * 1.4), Vector2(x1 - b, y1 - b), Vector2(x0 + b, y1 - b)]
+	var zf := float(r.z) + facing * PLATE_RIM_PROUD   # the rim's face
+	var zb := float(r.z) - facing * PLATE_RIM_PROUD   # (its outer edge reaches back past the plate's face)
+	var quad := func(q: Array, n: Vector3) -> void:
+		var base := P.size()
+		for v: Vector3 in q:
+			P.append(v)
+			N.append(n)
+			C.append(PLATE_RIM_INK)
+		var tri := [0, 1, 2, 0, 2, 3]
+		if (q[1] - q[0]).cross(q[2] - q[0]).dot(n) > 0.0:
+			tri = [0, 2, 1, 0, 3, 2]   # (Godot's front faces wind clockwise)
+		for k in tri:
+			idx.append(base + k)
+	var front := Vector3(0, 0, facing)
+	for i in 4:
+		var j := (i + 1) % 4
+		var o0: Vector2 = outer[i]
+		var o1: Vector2 = outer[j]
+		var i0: Vector2 = inner[i]
+		var i1: Vector2 = inner[j]
+		quad.call([Vector3(o0.x, o0.y, zf), Vector3(o1.x, o1.y, zf), Vector3(i1.x, i1.y, zf), Vector3(i0.x, i0.y, zf)], front)
+		var side := Vector3(o1.y - o0.y, o0.x - o1.x, 0.0).normalized()   # (out of the frame: the outline runs anticlockwise)
+		quad.call([Vector3(o0.x, o0.y, zb), Vector3(o1.x, o1.y, zb), Vector3(o1.x, o1.y, zf), Vector3(o0.x, o0.y, zf)], side)
+		quad.call([Vector3(i0.x, i0.y, float(r.z)), Vector3(i1.x, i1.y, float(r.z)), Vector3(i1.x, i1.y, zf), Vector3(i0.x, i0.y, zf)], -side)
+	arr[Mesh.ARRAY_VERTEX] = P
+	arr[Mesh.ARRAY_NORMAL] = N
+	arr[Mesh.ARRAY_COLOR] = C
+	arr[Mesh.ARRAY_INDEX] = idx
+	if uv != null:
+		var u: PackedVector2Array = uv
+		u.resize(P.size())
+		arr[Mesh.ARRAY_TEX_UV] = u
 
 
 ## Cars further away than this are fully hidden by haze, so they are not drawn.
@@ -2728,11 +2768,11 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 				_plate_label = pm
 				# ...and the same characters on the front plate, where the model has one (it was a blank white
 				# rectangle, the first thing you see of your car in the garage)
-				var fp := _front_plate(body.mesh as ArrayMesh, _surface_names)
+				var fp: Dictionary = kit.get("front_plate", {})
 				if not fp.is_empty():
 					var fm := CarLettering.plate(String(style.plate), float(fp.y), 0.0)
 					fm.rotation.y = PI
-					fm.position.z = float(fp.z) - 0.0055
+					fm.position.z = float(fp.z) - 0.0005   # (standing off the plate as the rear's do)
 					_body.add_child(fm)
 					_lod(fm, 0.0, 45.0)
 					_front_plate_label = fm

@@ -1894,10 +1894,19 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 				continue   # (the shut lines: the paint shader draws them, crisply)
 		if sname == "headlens":
 			sname = "head"
-		body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, arr)
-		names.append(sname)
-		mat_names.append(full)
+		var chin: Array = []
+		if sname == "plate":
+			chin = _plate_chin(arr, float(sh.l))
+		if not (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).is_empty():
+			body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, arr)
+			names.append(sname)
+			mat_names.append(full)
+		if not chin.is_empty():   # (the pale patch some models wrap under the chin: dark, as the undertray it is)
+			body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, chin)
+			_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, chin)
+			names.append("under")
+			mat_names.append(CHIN_SURFACE)
 	# number plate on the tail
 	var bbm := BodyBuilder.new(id, pr, sh, style)
 	var plate_y: float = pr.get("plate_y", bbm.floor_y + 0.29)
@@ -2425,8 +2434,46 @@ static func _commit_kept(st: SurfaceTool) -> ArrayMesh:
 	return m
 
 
-## Where a model's front number plate is (its "plate" surface's part at the nose): {y, z} of its middle and its front
-## face, or {} for a model with none. Worked out once for each mesh, from the arrays it was made from.
+const CHIN_SURFACE := "under~0a0a0b~0.00~0.85~0.00~0.00~000000~0.0~0~0"   # (the undertray's own material)
+
+
+## A model's "plate" surface (its arrays, changed in place) made fit for a plate: of the part at the nose (the car is `l`
+## long), the faces that look down (a pale patch some models wrap under the chin) are taken out and returned as arrays of
+## their own, and the faces that look ahead stand 2.5 mm proud, so that the plate no longer flickers with the grille it was
+## laid on. [] when there is no chin patch.
+static func _plate_chin(arr: Array, l: float) -> Array:
+	var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var N: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var nose := -l * 0.75
+	for i in P.size():
+		if P[i].z < nose and N[i].z < -0.85:
+			P[i] += N[i] * 0.0025
+	var keep := PackedInt32Array()
+	var down := PackedInt32Array()
+	for t in range(0, idx.size(), 3):
+		var a := P[idx[t]]
+		var b := P[idx[t + 1]]
+		var c := P[idx[t + 2]]
+		var cr := (b - a).cross(c - a)
+		if cr.dot(N[idx[t]] + N[idx[t + 1]] + N[idx[t + 2]]) < 0.0:
+			cr = -cr
+		if (a.z + b.z + c.z) / 3.0 < nose and cr.length() > 1e-9 and cr.normalized().y < -0.5:
+			down.append_array([idx[t], idx[t + 1], idx[t + 2]])
+		else:
+			keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
+	arr[Mesh.ARRAY_VERTEX] = P
+	if down.is_empty():
+		return []
+	arr[Mesh.ARRAY_INDEX] = keep
+	var chin := arr.duplicate()
+	chin[Mesh.ARRAY_INDEX] = down
+	return chin
+
+
+## Where a model's front number plate is (its "plate" surface's part at the nose that faces forward): {y, z} of its
+## middle and its front face, and its size {w, h}, or {} for a model with none. Worked out once for each mesh, from
+## the arrays it was made from.
 static var _front_plates := {}
 
 
@@ -2439,21 +2486,34 @@ static func _front_plate(mesh: ArrayMesh, names: Array) -> Dictionary:
 	var out := {}
 	var kept: Array = _pristine.get(id, [])
 	var aabb := mesh.get_aabb()
+	var lo := Vector3(INF, INF, INF)
+	var hi := Vector3(-INF, -INF, -INF)
+	var area := 0.0
 	for i in mini(names.size(), mesh.get_surface_count()):
 		if String(names[i]) != "plate":
 			continue
 		var arrays: Array = (kept[i] as Array)[1] if i < kept.size() else mesh.surface_get_arrays(i)
 		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var lo := Vector3(INF, INF, INF)
-		var hi := Vector3(-INF, -INF, -INF)
-		var n := 0
-		for p in v:
-			if p.z < aabb.position.z + aabb.size.z * 0.25:   # (the nose: the car faces -z)
-				lo = lo.min(p)
-				hi = hi.max(p)
-				n += 1
-		if n >= 4 and hi.x - lo.x > 0.25 and hi.y - lo.y > 0.06:
-			out = {"y": (lo.y + hi.y) / 2.0, "z": lo.z}
+		var vn: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
+		# only the faces that look straight ahead are the plate (some models' "plate" is a pale patch wrapped
+		# under the chin: characters put there hang in the air below the bumper)
+		for t in range(0, idx.size(), 3):
+			var a := v[idx[t]]
+			var b := v[idx[t + 1]]
+			var c := v[idx[t + 2]]
+			if (a.z + b.z + c.z) / 3.0 > aabb.position.z + aabb.size.z * 0.25:   # (the nose: the car faces -z)
+				continue
+			var cr := (b - a).cross(c - a)
+			if cr.dot(vn[idx[t]] + vn[idx[t + 1]] + vn[idx[t + 2]]) < 0.0:
+				cr = -cr   # (its outside, as the model's normals say)
+			if cr.length() < 1e-9 or cr.normalized().z > -0.85:
+				continue
+			area += cr.length() * 0.5
+			lo = lo.min(a).min(b).min(c)
+			hi = hi.max(a).max(b).max(c)
+	if area >= 0.03 and hi.x - lo.x > 0.25 and hi.y - lo.y > 0.06:
+		out = {"y": (lo.y + hi.y) / 2.0, "z": lo.z, "w": hi.x - lo.x, "h": hi.y - lo.y}
 	_front_plates[id] = out
 	return out
 

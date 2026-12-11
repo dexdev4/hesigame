@@ -334,7 +334,7 @@ CARS.push({
     k.F(pg([[.52,.592],[.86,.616],[.87,.628],[.53,.604]],.003),'drl',1);
     k.F(el(.66,.605,.02),'proj',1);k.F(el(.76,.613,.02),'proj',1);
     // the front plate upright on the bumper's face (on the grille: a layer over it), not round under the chin
-    k.F(rr(0,.37,.4,.08,.008),'plate',2,false);
+    k.F(rr(0,.345,.4,.08,.008),'plate',2,false);   // (under the round badge)
     k.T(pg([[.7,.12],[1.15,.14],[1.15,.36],[.7,.34]],.03),'vent');
     k.T(pg([[1.25,.5],[1.6,.5],[1.6,.62],[1.25,.62]],.02),'vent');
     // the two-tier wing on tall posts, slim tail lamps, four exhausts

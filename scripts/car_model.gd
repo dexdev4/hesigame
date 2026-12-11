@@ -2431,6 +2431,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			for v in P:
 				brake_box = brake_box.expand(v) if has_brake else AABB(v, Vector3.ZERO)
 				has_brake = true
+	if pr.get("truck", false) and not lq:
+		_truck_slivers(surfs)
 	if not lq:
 		_signals(_truck_signal_surfs(surfs) if pr.get("truck", false) else surfs, float(sh.l), sig_l, sig_r)
 	var lamp_bins: Array = []   # (where the tail lamps are, for their far-away stand-ins: _lamp_bin)
@@ -2924,17 +2926,18 @@ const TRUCK_HEAD_Z := -10.957
 const TRUCK_CORNER := Vector3(0.8975, 0.81, -10.9245)
 const TRUCK_CORNER_TURN := 0.145
 const TRUCK_HEAD_SURFACE := "head~fff2d8~0.00~0.20~0.00~0.00~fff1d8~2.6~0~1"       # a bulb in a silvered bowl, lit with the headlights
+const TRUCK_HEAD_RING := Color(0.1, 0.1, 0.1)   # (the ring round the bulb, laid in with it: its shade by day)
 const TRUCK_PARK_SURFACE := "headlens~ff9a1a~0.00~0.20~0.00~0.00~ffac3b~5.0~0~1"   # amber glass, lit with them
 
 
-## The lorry's hardware for one of its surfaces (arrays, built once; [] for a surface that gets none). In "dark": the housings
-## of its rear lamp clusters and of its front lamps (with the ring round each headlamp's bulb and the bar that splits each
-## amber lamp in two), a bracket behind the number plate, and the cab's mirrors on their arms, each head with a rim standing
-## proud round its glass. In "chrome": the reversing lamps and the bright rim of each headlamp's bowl. In "headlens" (amber
-## lenses): the rear indicators. "front_head" is the headlamps, two round units each (the "head" surface's, in place of the
-## mesh's own) and "front_amber" the amber lamps on the cab's corners (a surface of their own, near). "mirror" is the mirrors'
-## glass, set into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far", for the light body, is the
-## same glass darkened in its vertex colour, laid in with the chrome). ~800 triangles.
+## The lorry's hardware for one of its surfaces (arrays, built once; [] for a surface that gets none). In "dark": the
+## housings of its rear lamp clusters and of its front lamps (with the bar that splits each amber lamp in two), a bracket
+## behind the number plate, and the cab's mirrors on their arms, each head with a rim standing proud round its glass. In
+## "chrome": the reversing lamps and the bright rim of each headlamp's bowl. In "headlens" (amber lenses): the rear
+## indicators. "front_head" is the headlamps, two round units each (the "head" surface's, in place of the mesh's own; with
+## the ring round each bulb) and "front_amber" the amber lamps on the cab's corners (a surface of their own, near). "mirror"
+## is the mirrors' glass, set into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far", for the
+## light body, is the same glass darkened in its vertex colour, laid in with the chrome). ~800 triangles.
 static var _truck_parts := {}
 
 
@@ -2963,8 +2966,6 @@ static func _truck_hardware(sname: String) -> Array:
 				_box(st, cf + corner.z * 0.005, Vector3(0.29, 0.17, 0.03), corner)   # (1 cm proud of the corner: it curves)
 				# (the amber lamp's divider, 3 mm proud of its glass: a side lamp and an indicator in one)
 				_box(st, cf - corner.z * 0.014 + corner.x * (s * 0.045), Vector3(0.01, 0.085, 0.004), corner)
-				for u in [-1.0, 1.0]:   # (and the dark ring round each headlamp's bulb, 2 mm proud of its bowl)
-					_annulus(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z - 0.005), 0.012, 0.024, Vector3.FORWARD, 16)
 				for y in [1.98, 2.32]:   # the mirror's two arms, out from the cab's side
 					_box(st, Vector3(s * 1.27, y, -10.4), Vector3(0.24, 0.026, 0.026))
 				_box(st, Vector3(s * 1.47, 2.15, -10.42), Vector3(0.22, 0.42, 0.06))   # (its head: a tall lorry mirror)
@@ -2975,15 +2976,21 @@ static func _truck_hardware(sname: String) -> Array:
 			"front_head":   # (two round units, 3 mm proud of their housing: a bulb in a silvered bowl)
 				for u in [-1.0, 1.0]:
 					_cyl(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z), TRUCK_HEAD_R, 0.006, Vector3.BACK, 16)
+					# (and the ring round its bulb, 2 mm proud of the bowl: dark by day in its vertex colour, which the paint
+					# shader takes as shade, but lit with the rest at night, as its lamp's light is not shaded: in a surface
+					# of its own it stayed dark, and each unit read as a ring with a dot in it)
+					st.set_color(TRUCK_HEAD_RING)
+					_annulus(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z - 0.005), 0.012, 0.024, Vector3.FORWARD, 16)
+					st.set_color(Color.WHITE)
 			"front_amber":
 				_box(st, cf - corner.z * 0.0095 + corner.x * (s * 0.02), Vector3(0.21, 0.085, 0.006), corner)
 			"mirror", "mirror_far":   # (the glass, inside the rim, 5 mm behind its edge)
 				var gz := -10.389
 				_quad(st, Vector3(s * 1.375, 1.955, gz), Vector3(s * 1.565, 1.955, gz), Vector3(s * 1.565, 2.345, gz), Vector3(s * 1.375, 2.345, gz), back)
 			"chrome":
-				for u in [-1.0, 1.0]:   # (the bright rim of each headlamp's bowl, which catches the sky)
-					_annulus(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z - 0.0045), TRUCK_HEAD_R - 0.007,
-						TRUCK_HEAD_R + 0.004, Vector3.FORWARD, 16)
+				for u in [-1.0, 1.0]:   # (the bright rim of each headlamp's bowl, which catches the sky: round the lit bulb, not over its edge)
+					_annulus(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z - 0.0045), TRUCK_HEAD_R - 0.001,
+						TRUCK_HEAD_R + 0.008, Vector3.FORWARD, 16)
 				_quad(st, Vector3(s * (lx0 + 0.01), 0.6, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.1), 0.6, TRUCK_LENS_Z),
 					Vector3(s * (lx0 + 0.1), 0.67, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.01), 0.67, TRUCK_LENS_Z), back)
 			"headlens":
@@ -3010,6 +3017,53 @@ const TRUCK_SIDE_WINDOW := [Vector2(-10.4, 1.905), Vector2(-10.3, 1.94), Vector2
 const TRUCK_GASKET := [0.03, 0.015]   # half the surround's width: round the windscreen (a black border too), a side window
 const TRUCK_GRILLE := Vector4(1.025, 1.215, 0.81, 0.5)   # the panel under the windscreen: from y, to y, half wide, at its foot
 const SKIN_CELL := 0.05               # (the cab's skin, bucketed for _skin_depth)
+
+
+## The lorry's near mesh has slivers of paint combed into the black band under its windscreen and into the glass's lower
+## corners, which showed as red specks past the ends of the panel laid over the band and of the windscreen's surround
+## (_truck_gaskets). Each goes to the surface round it (`surfs`, changed in place): the band's gloss below the windscreen's
+## foot, the glass above it. (A sliver: under 10 cm², on the cab's face, over the band's foot, TRUCK_BAND_FOOT, and up to
+## 9 cm over the screen's: below that foot the paint is the cab's face.)
+const TRUCK_SLIVER := 0.001
+const TRUCK_BAND_FOOT := 1.04
+static func _truck_slivers(surfs: Array) -> void:
+	var by := {}
+	for sf: Array in surfs:
+		by[String(sf[0]).get_slice("~", 0)] = sf
+	if not (by.has("paint") and by.has("gloss") and by.has("glass")):
+		return
+	var P: PackedVector3Array = by.paint[1]
+	var N: PackedVector3Array = by.paint[2]
+	var idx: PackedInt32Array = by.paint[3]
+	var keep := PackedInt32Array()
+	var band := PackedInt32Array()   # (the slivers' corners in paint's arrays: in the band, and in the glass)
+	var glass := PackedInt32Array()
+	var foot: float = TRUCK_SCREEN[0].y
+	for t in range(0, idx.size(), 3):
+		var a := P[idx[t]]
+		var b := P[idx[t + 1]]
+		var c := P[idx[t + 2]]
+		var m := (a + b + c) / 3.0
+		if absf(m.x) < TRUCK_GRILLE.w or absf(m.x) > TRUCK_GRILLE.z or m.y < TRUCK_BAND_FOOT or m.y > foot + 0.09 or m.z > -10.9 \
+				or (b - a).cross(c - a).length() / 2.0 > TRUCK_SLIVER:
+			keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
+		elif m.y < foot:
+			band.append_array([idx[t], idx[t + 1], idx[t + 2]])
+		else:
+			glass.append_array([idx[t], idx[t + 1], idx[t + 2]])
+	by.paint[3] = keep
+	for to: Array in [[by.gloss, band], [by.glass, glass]]:
+		var sf: Array = to[0]
+		var tP: PackedVector3Array = sf[1]
+		var tN: PackedVector3Array = sf[2]
+		var tI: PackedInt32Array = sf[3]
+		for i: int in to[1]:
+			tI.append(tP.size())
+			tP.append(P[i])
+			tN.append(N[i])
+		sf[1] = tP
+		sf[2] = tN
+		sf[3] = tI
 
 
 ## The surround over the edges of the lorry cab's windows (`surfs`: the near mesh's surfaces), for its "dark" surface (no

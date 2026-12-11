@@ -1969,6 +1969,22 @@ static func has_factory_wheels(shape_id: String) -> bool:
 	return PROFILES.get(shape_id, {}).has("parts")
 
 
+## Racing stripes, drawn by the paint shader, for the models whose meshes do not have their own (a car's style turns them on
+## with "stripes", in its accent colour): each stripe's width and the gap between the two, in metres.
+const STRIPES := {"static": [0.2, 0.07], "lastexit": [0.22, 0.08]}
+
+
+## A paint with racing stripes over it (see STRIPES).
+static func _striped(m: ShaderMaterial, col: Color, size: Array) -> ShaderMaterial:
+	var key := "striped|%d|%s|%s|%s" % [m.get_instance_id(), col.to_html(false), size[0], size[1]]
+	if not _mats.has(key):
+		var sm := m.duplicate() as ShaderMaterial
+		sm.set_shader_parameter("stripe_color", Color(col, 1.0))
+		sm.set_shader_parameter("stripe_size", Vector2(float(size[0]), float(size[1])))
+		_mats[key] = sm
+	return _mats[key]
+
+
 ## The models' gloss black, their floor pan and trim in one (see _mesh_kit).
 const FLOOR_PAN := "gloss~0d0e10~"
 
@@ -2881,6 +2897,8 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			var pb: Array = pr_look.paint_pbr
 			M["paint"] = material_of("paint~%s~%.2f~%.2f~%.2f~%.2f~000000~0.0" % [color.to_html(false), float(pb[0]), float(pb[1]),
 				float(pb[2]) if pb.size() > 2 else 0.0, float(pb[3]) if pb.size() > 3 else 0.05], back)
+		if style.get("stripes", false) and STRIPES.has(shape_id) and M.paint is ShaderMaterial:
+			M["paint"] = _striped(M.paint, Color(String(style.get("accent", "#f3f5ef"))), STRIPES[shape_id])
 		M["cargo"] = M.paint
 		if kit.get("truck", false):
 			M["paint"] = paint(cab_color)  # tractor unit; the box keeps the main colour

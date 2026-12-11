@@ -30,6 +30,11 @@ uniform float sheen : hint_range(0.0, 1.0) = 0.0;        // matte and satin: a s
 // bright haze right on the horizon gives way to the trees and hills that stand on it, so a side trim shows a dark band
 // and brightwork reads as chrome rather than as cream paint.
 uniform float env_near : hint_range(0.0, 1.0) = 0.0;
+// Racing stripes (CarModel.STRIPES): two bands along the car either side of its centre line, over the bonnet, roof and
+// boot and down the nose and tail, under the clear coat. Their colour (alpha 1 draws them) and each one's width and the
+// gap between them (metres).
+uniform vec4 stripe_color : source_color = vec4(0.0);
+uniform vec2 stripe_size = vec2(0.2, 0.07);
 uniform vec3 lamp_glow = vec3(0.0);                      // a lamp's own light behind its glass (linear, may pass 1): tail lenses, headlamps (CarModel)
 // The inside of a model's body and greenhouse, seen through the glass: a material drawn from both sides (render_mode
 // cull_disabled, see CarModel._car_shader_mat) shows its back faces in this colour when its alpha is set.
@@ -159,6 +164,11 @@ void fragment() {
 	vec3 ao = COLOR.rgb;
 	float occ = (ao.r + ao.g + ao.b) / 3.0;
 	vec3 albedo = base_color.rgb;
+	if (stripe_color.a > 0.5) {
+		float sx = abs(obj_p.x) - stripe_size.y * 0.5;
+		float sw = max(fwidth(obj_p.x), 1e-4);
+		albedo = mix(albedo, stripe_color.rgb, smoothstep(-sw, sw, sx) * (1.0 - smoothstep(stripe_size.x - sw, stripe_size.x + sw, sx)));
+	}
 	float ndv0 = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	if (pearl > 0.0) {
 		// a fine pearl layer in the paint: the colour turns towards the pearl hue as the panel turns away from the eye

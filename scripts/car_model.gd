@@ -2104,8 +2104,8 @@ const LAMP_BINS := 160
 
 static func _lamp_bin(bins: Array, P: PackedVector3Array, N: PackedVector3Array, idx: PackedInt32Array) -> void:
 	for t in range(0, idx.size(), 3):
-		if (N[idx[t]] + N[idx[t + 1]] + N[idx[t + 2]]).z < 0.9:
-			continue   # (only what faces back)
+		if (N[idx[t]] + N[idx[t + 1]] + N[idx[t + 2]]).z < 1.5:
+			continue   # (only what faces back, half-way at least: a side marker's faces turn back a little, and are not the lamp)
 		for k in 3:
 			var p := P[idx[t + k]]
 			if p.y < 0.5:
@@ -2136,8 +2136,9 @@ static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
 			elif first >= 0 and k - last >= 8:
 				var x0 := first / 100.0
 				var x1 := (last + 1) / 100.0
+				# (no taller than a lamp is: 32 cm, the van's tall ones)
 				quads.append([Vector3(sx * (x0 + x1) / 2.0, (box.x + box.y) / 2.0, box.z + 0.004),
-					Vector2(maxf((x1 - x0) / 2.0, 0.02), maxf((box.y - box.x) / 2.0, 0.02)), false])
+					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((box.y - box.x) / 2.0, 0.02, 0.16)), false])
 				first = -1
 	if chmsl.size != Vector3.ZERO:
 		var c := chmsl.get_center()

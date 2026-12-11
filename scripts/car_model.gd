@@ -1080,13 +1080,13 @@ static func _spoke(st: SurfaceTool, side: float, ang: float, twist: float, r0: f
 ## and build()). It used to be made for each colour too, and the first car with a size, style and colour the session had
 ## not met stopped the game for several milliseconds to build it: with five styles and five colours that was one
 ## car in four or five early on.
-static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0.66, lq := false) -> ArrayMesh:
-	var key := "wheel%s_%s_%s_%s_%s" % [r, width, style, rim_frac, lq]
+static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0.66, lq := false, dark_rim := false) -> ArrayMesh:
+	var key := "wheel%s_%s_%s_%s_%s%s" % [r, width, style, rim_frac, lq, "_dark" if lq and dark_rim else ""]
 	if _meshes.has(key):
 		return _meshes[key]
 	if lq:
 		var t1 := PerfProbe.t()
-		var lm := _wheel_mesh_lq(key, r, width, rim_frac, style)
+		var lm := _wheel_mesh_lq(key, r, width, rim_frac, style, 0, "", dark_rim)
 		PerfProbe.note("wheel mesh (far)", t1)
 		return lm
 	var t0 := PerfProbe.t()
@@ -1210,6 +1210,7 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 
 
 const WHEEL_FAR_SET := 0.03   # how far the far wheel's face is set back into its barrel (metres): _wheel_mesh_lq
+const WHEEL_FAR_SET_DARK := 0.045   # ...and a dark rim's (_rim_far_dark), whose near spokes hide in their own depth
 const WHEEL_FAR_DARK := Color("#26282b")   # ...and its barrel and the gaps in its face: the near wheels' barrel colour
 const WHEEL_FAR_DISH := Vector2(cos(deg_to_rad(30.0)), sin(deg_to_rad(30.0)))   # ...and how far its face's normals lean in at its edge
 
@@ -1222,7 +1223,13 @@ const WHEEL_FAR_DISH := Vector2(cos(deg_to_rad(30.0)), sin(deg_to_rad(30.0)))   
 ## the switch: `n` spokes (n gaps, as open as the near wheel's: wider than the five's above), or on a solid disc ("steel",
 ## "holes") n dark holes, or ("disc") none; no dark centre, as its hub is the rim's colour, and `cap` "chrome" puts its big
 ## bright cap there (a fourth surface).
-static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float, style := "", n := 0, cap := "") -> ArrayMesh:
+## `dark_rim`: for a dark rim (_rim_far_dark), whose face is set back further (WHEEL_FAR_SET_DARK). Seen from behind at the
+## chase camera's height, the near wheel's dark spokes and the black between them are mostly black, with a few bright
+## glints (rim face luminance, mean 23-28, median 12-16), where the far face's lit half still read mid grey (median 28,
+## about twice the near). Set deeper, the barrel's dark inside hides more of it at that angle and none of it square on
+## (median 10-14, mean 20-23, the side view as it was). A bright rim keeps WHEEL_FAR_SET: set as deep, its far face from
+## behind was mostly the barrel's dark, far darker than its near spokes.
+static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float, style := "", n := 0, cap := "", dark_rim := false) -> ArrayMesh:
 	if _meshes.has(key):
 		return _meshes[key]
 	var hw := width / 2.0
@@ -1241,7 +1248,7 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float,
 		open = [[0.36, -0.55 * PI / gaps * pair], [0.36, 0.55 * PI / gaps * pair], [0.8, 0.75 * PI / gaps * pair],
 			[0.8, -0.75 * PI / gaps * pair]]
 	for side in [-1.0, 1.0]:
-		var sb: float = side * WHEEL_FAR_SET
+		var sb: float = side * (WHEEL_FAR_SET_DARK if dark_rim else WHEEL_FAR_SET)
 		_cyl(rim, Vector3(side * (hw - 0.03) - sb, 0, 0), rr * 0.9, 0.02, Vector3.RIGHT, 14, false)
 		# (its face, dished as the near wheel's spokes are: the normals lean in towards the hub further out, so the lower
 		# part of the face looks up at the sky and the upper part down at the road, as the spokes do)
@@ -1418,8 +1425,13 @@ const RIM_FAR_TONE := 0.32
 ## The material of a wheel's rim (surface 1 of its mesh): the alloy in the rim's colour, or plain steel. The distant wheel
 ## (`lq`) is a plain disc in the same colour (steel is a grey alloy there; one of the workshop's designs, style "design",
 ## is in its own colour, as it is up close, whatever it is).
+## Whether a rim reads as a dark one far off (its own far material, _rim_mat, and its far wheel set deeper, _wheel_mesh_lq).
+static func _rim_far_dark(style: String, col: Color) -> bool:
+	return style != "steel" and col.get_luminance() < 0.3
+
+
 static func _rim_mat(style: String, col: Color, lq := false) -> Material:
-	if lq and style != "steel" and col.get_luminance() < 0.3:
+	if lq and _rim_far_dark(style, col):
 		# (a dark rim far off: its face is one flat disc, side on to the eye from behind, and at that grazing angle the alloy
 		# mirrored the sky as a mid grey, where the near wheel's dished spokes and the dark between them read black from the
 		# chase camera's height; and seen square on, in the shade, it was black where the near wheel's spokes catch the sky.
@@ -3987,12 +3999,13 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		var mf := MeshInstance3D.new()   # (the far wheel: this one's size, in its colour)
 		if far_rim.is_empty() and not wkit.is_empty():
 			far_rim = WHEEL_FAR.get(rim_style, {})   # (one of the workshop's designs: its spokes or holes, and its cap)
+		var far_dark := _rim_far_dark(rim_style if wkit.is_empty() else "design", rim_col)
 		if far_rim.is_empty():
-			mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true)
+			mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true, far_dark)
 		else:   # (a model's own wheel: its design's spokes or holes, and its chrome cap)
 			var fr := [snappedf(wr, 0.005), snappedf(ww, 0.005), snappedf(w_frac, 0.01), String(far_rim.style), int(far_rim.n), String(far_rim.cap)]
-			mf.mesh = _wheel_mesh_lq("wheel%s_%s_%s_%s_true_%s_%s" % [fr[0], fr[1], fr[3], fr[2], fr[4], fr[5]], fr[0], fr[1], fr[2], fr[3],
-				fr[4], fr[5])
+			mf.mesh = _wheel_mesh_lq("wheel%s_%s_%s_%s_true_%s_%s%s" % [fr[0], fr[1], fr[3], fr[2], fr[4], fr[5], "_dark" if far_dark else ""],
+				fr[0], fr[1], fr[2], fr[3], fr[4], fr[5], far_dark)
 		mf.set_surface_override_material(1, _rim_mat(rim_style if wkit.is_empty() else "design", rim_col, true))
 		sp.add_child(mf)
 		_lod(mi, 0.0, wnear)

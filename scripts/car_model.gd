@@ -1374,6 +1374,7 @@ static func _design_strokes(d: Dictionary, r0: float, r1: float) -> Array:
 ## big). Then the hub, the lip of the rim and its dish, and a chrome cap where the design has one. 250-510 triangles (the
 ## wire wheel's 32 laced spokes, 700), where the far wheel of a plain style (_wheel_mesh_lq) has about 420.
 const WHEEL_FAR_SPOKE := 0.022
+const WHEEL_FAR_SPOKED := ["spoke", "classic", "split", "mesh", "y"]   # (the styles with spokes; the rest are discs)
 const WHEEL_FAR_FLOOR := 0.05   # (how far behind the hub the disc is, as the design's)
 const WHEEL_FAR_DISC := 0.6    # (the shade of the brake disc between the spokes: the design's, as deep as it is)
 const WHEEL_FAR_VOID := 0.12   # (...and of the black round it, and the dark barrel)
@@ -1399,7 +1400,7 @@ static func _wheel_mesh_design_far(id: String, r: float, width: float, rim_frac:
 	var fzs := fz - dish * 0.6
 	var zf := func(rad: float) -> float: return fzs - 0.004 - conc * pow(1.0 - clampf((rad - r0) / (r1 - r0), 0.0, 1.0), 1.4)
 	var zh: float = zf.call(r0)
-	var spoked := ["spoke", "classic", "split", "mesh", "y"].has(style)
+	var spoked := WHEEL_FAR_SPOKED.has(style)
 	var dep := WHEEL_FAR_SPOKE if spoked else 0.0
 	# a point of the face, from the design's polar coordinates (its angle from its +x towards +y, here from +z towards +y)
 	# and its depth (towards the eye)
@@ -1632,10 +1633,25 @@ const RIM_FAR_TONE := 0.32
 
 ## The material of a wheel's rim (surface 1 of its mesh): the alloy in the rim's colour, or plain steel. The distant wheel
 ## (`lq`) is a plain disc in the same colour (steel is a grey alloy there). (One of the workshop's designs has its near
-## wheel's own finish far off too: see build() and _wheel_mesh_design_far.)
+## wheel's own finish far off, or for a dark lacquer on spokes a duller one: see build() and _design_far_mat.)
 ## Whether a rim reads as a dark one far off (its own far material, _rim_mat, and its far wheel set deeper, _wheel_mesh_lq).
 static func _rim_far_dark(style: String, col: Color) -> bool:
 	return style != "steel" and col.get_luminance() < 0.3
+
+
+## The finish of one of the workshop's designs far off (_wheel_mesh_design_far): its near wheel's own (_alloy), but for a
+## dark lacquer on spokes. In it the far spokes read lighter than the near ones, though they are as deep and shaded the
+## same: from behind, the sides of the far ones (and the hub) mirror the sky in a pale grey, by the paint shader's
+## reflection and the engine's alike, where the near ones' read black but for their edges and the chrome nuts. So twice
+## as light as the near wheel at the hand-over, in the car's shade, from behind (a traffic sedan's black multi-spoke:
+## 50 against 27). This one mirrors less of it, more dully (satin, no clear coat): about as dark as the near wheel in
+## the shade and in the sun, from behind and from the side. A light rim's reflections are its colour, and a dark disc
+## has no spokes' sides: those keep the near finish.
+static func _design_far_mat(id: String, col: Color) -> Material:
+	if _rim_far_dark("design", col) and WHEEL_FAR_SPOKED.has(String(WHEEL_FAR[id].style)):
+		return _car_shader_mat("alloy_fars|" + col.to_html(), {"base_color": col, "metallic": 0.15, "roughness": 0.65, "coat": 0.0,
+			"reflect_amount": 0.4, "reflect_f0": 0.06, "metal_tint": 0.0, "flake": 0.0, "env_near": 0.0}, true)
+	return _alloy(col, true)
 
 
 static func _rim_mat(style: String, col: Color, lq := false) -> Material:
@@ -4208,11 +4224,12 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		var mf := MeshInstance3D.new()   # (the far wheel: this one's size, in its colour)
 		if not wkit.is_empty() and WHEEL_FAR.has(rim_style):
 			# one of the workshop's designs: the same wheel, plainer (its outer face only: mirrored on the right, as its near
-			# one is), in its near wheel's own finish: as deep and shaded the same, it reads alike in it from every side, a dark
-			# lacquer too (the plain styles' and the models' own far wheels have _rim_mat's far finishes)
+			# one is), in its near wheel's own finish: as deep and shaded the same, it reads alike in it from every side (a
+			# dark lacquer on spokes mirrors less: _design_far_mat; the plain styles' and the models' own far wheels have
+			# _rim_mat's far finishes)
 			mf.mesh = _wheel_mesh_design_far(rim_style, snappedf(wr, 0.005), snappedf(ww, 0.005), snappedf(w_frac, 0.01))
 			mf.scale = Vector3(mirror, 1.0, 1.0)
-			mf.set_surface_override_material(1, _alloy(rim_col, true))
+			mf.set_surface_override_material(1, _design_far_mat(rim_style, rim_col))
 		else:
 			var far_dark := _rim_far_dark(rim_style, rim_col)
 			if far_rim.is_empty():

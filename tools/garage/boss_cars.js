@@ -446,7 +446,9 @@ CARS.push({
     k.F(rr(.58,.405,.1,.035,.008),'warm',1);k.F(rr(.74,.408,.1,.035,.008),'amber',1);
     k.F(pg([[-.5,.2],[.5,.2],[.56,.32],[-.56,.32]],[.03,.03,.03,.03]),'grille',0,false);
     k.F(pg([[.62,.2],[.86,.22],[.86,.32],[.64,.31]],.02),'grille');
-    k.F(rr(0,.48,.36,.07,.008),'plate',0,false);
+    // (the front plate on the middle of the mouth, over its mesh, as the car carried it: the nose is upright only round the
+    // mouth, and on the bonnet's slope above it a plate would be a blank pale slab the game can put no characters on)
+    k.F(rr(0,.26,.46,.1,.008),'plate',1,false);
     for(const z of [.2,-.2])k.T(pg([[.35,z-.05],[.62,z-.035],[.62,z+.035],[.35,z+.05]],.01),'void',0,false);
     // the louvred window over the engine, the wing across the tail
     for(let i=0;i<10;i++){const x=3.12+i*.08,y=k.topY(x),s=(k.topY(x+.01)-k.topY(x-.01))/.02;

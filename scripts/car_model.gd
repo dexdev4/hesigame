@@ -2908,6 +2908,7 @@ var _tails_lq: ArrayMesh                # the light body's own tail lamps (when 
 var _tails_far: MeshInstance3D          # ...drawn past where the detailed ones hand over
 var _brake_mi: MeshInstance3D           # a model's lamps lit only while braking (its third brake light)
 var _lamp_far: MeshInstance3D           # the tail lamps seen from afar (_lamp_quads)
+var _lamp_halo: MeshInstance3D          # ...and their glow after dark, near and far (_lamp_halo_mat)
 var _own_cabin := false        # the cabin seen through the glass is the model's own interior (see set_inside)
 var _own_steer: MeshInstance3D  # ...and its steering wheel
 var _own_steer_base := Transform3D()
@@ -3308,6 +3309,10 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		# lens, they are there whole from the hand-over)
 		_lamp_far.set_instance_shader_parameter("near", lnear if _tails_far else lnear - 6.0)
 		_lod(_lamp_far, lnear, DRAW_DISTANCE)
+		_lamp_halo = _light(tf, _lamp_halo_mat())   # (on the same quads: shown only after dark, as the beams are)
+		_lamp_halo.extra_cull_margin = 1.0   # (a far lamp's glow reaches a few pixels round it)
+		_lamp_halo.visible = night > 0.01
+		_lamp_halo.add_to_group("car_halos")
 	_sig_l = _light(kit.sig_l, _signal_mat())
 	_sig_r = _light(kit.sig_r, _signal_mat())
 	_sig_l.visible = false
@@ -3590,6 +3595,7 @@ static func set_night(k: float, sun_dir: Vector3, zenith: Color = DAY_ENV.env_ze
 		if String(key).begins_with("plate_lamp|"):
 			(_mats[key] as ShaderMaterial).set_shader_parameter("lamp_glow", PLATE_LAMP * k)
 	_lamp_far_mat()
+	_lamp_halo_mat()
 	for halo in [false, true]:
 		_headlens_mat(halo).emission_energy_multiplier = lerpf(2.2, 6.0, k)
 	for bl in _beam_lamps:
@@ -3605,7 +3611,7 @@ static func set_night(k: float, sun_dir: Vector3, zenith: Color = DAY_ENV.env_ze
 	if was_on != (k > 0.01):
 		var tree := Engine.get_main_loop() as SceneTree
 		if tree:
-			for n in tree.get_nodes_in_group("car_beams"):
+			for n in tree.get_nodes_in_group("car_beams") + tree.get_nodes_in_group("car_halos"):
 				(n as Node3D).visible = k > 0.01
 
 
@@ -4068,6 +4074,24 @@ static func _lamp_far_mat() -> ShaderMaterial:
 	return lm
 
 
+## The glow round lit tail lamps after dark (shaders/car_lamp_halo.gdshader), shared: none by day, and braking brings
+## more of it rather than a brighter (and, tone mapped, oranger) lamp.
+const HALO_GLOW := [0.25, 0.7]   # at night: round the tail lamps, braking
+
+
+static func _lamp_halo_mat() -> ShaderMaterial:
+	var key := "lamp_halo"
+	if not _mats.has(key):
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/car_lamp_halo.gdshader")
+		m.set_shader_parameter("lamp_color", Vector3(TAIL_RED.r, TAIL_RED.g, TAIL_RED.b))
+		_mats[key] = m
+	var hm := _mats[key] as ShaderMaterial
+	hm.set_shader_parameter("level_tail", HALO_GLOW[0] * night)
+	hm.set_shader_parameter("level_brake", HALO_GLOW[1] * night)
+	return hm
+
+
 static func _shadow() -> PlaneMesh:
 	if _shadow_mesh == null:
 		_shadow_mesh = PlaneMesh.new()
@@ -4100,8 +4124,9 @@ func set_brake(on: bool) -> void:
 	_dress_tails(on)
 	if _brake_mi:
 		_brake_mi.visible = on
-	if _lamp_far:
-		_lamp_far.set_instance_shader_parameter("lit", 1.0 if on else 0.0)
+	for mi in [_lamp_far, _lamp_halo]:
+		if mi:
+			mi.set_instance_shader_parameter("lit", 1.0 if on else 0.0)
 
 
 ## The tail lamps' materials, lit or braking: the lamps and their lens, near and (the lens) on the light body.
@@ -4335,8 +4360,9 @@ func break_lamps() -> void:
 		_far_mi.set_surface_override_material(_far_lens_i, mat(Color("#3a1210"), 0.0, 0.5))
 	if _brake_mi:
 		_brake_mi.visible = false
-	if _lamp_far:
-		_lamp_far.set_instance_shader_parameter("lit", -1.0)
+	for mi in [_lamp_far, _lamp_halo]:
+		if mi:
+			mi.set_instance_shader_parameter("lit", -1.0)
 
 
 ## The number plate comes off with a hard knock.

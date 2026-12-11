@@ -622,22 +622,29 @@ function makeKit(api,S,parts){
     sideZ:(x,y)=>api.hwAt(x,y),
     topY:(x,z=0)=>api.topY(x,z),
     roofY:x=>api.cab.roofF(x),
-    // exhaust tip pointing rearward: a brushed steel sleeve with a polished rolled lip, sooty inside, coming out of a dark
-    // bezel in the bodywork. A tip that would hang below the bumper is raised until its top tucks in behind the bumper's
-    // lower edge (tuck:false keeps it where it is: a pipe meant to show under the car); a tip set into the tail stands
-    // at least 3.5 cm proud of it.
+    // exhaust tip pointing rearward: a brushed steel sleeve with a polished rolled lip, sooty inside, on a dark pipe. A tip
+    // that would hang below the bumper is raised until its top tucks in behind the bumper's lower edge (tuck:false keeps it
+    // where it is: a pipe meant to show under the car); a tip set into the tail stands at least 3.5 cm proud of it.
+    // Only the last few centimetres are steel. Where the tail really stands round the tip (flush), they come out of a dark
+    // bezel set in it; under a rounded tail, where a bezel would hang in the air behind the bodywork, the tip is a short
+    // steel can on the end of the dark pipe, as a real under-bumper tip is (a tucked tip is first raised a little, up to
+    // the bumper's lower edge, if that brings the tail round it).
     exhaust:(z,y,r,len=.12,mat='tip',shape='round',o={})=>{
       let yb=null;for(let yy=.05;yy<1.2;yy+=.0025)if(api.inside(L-.05,yy,z)){yb=yy;break;}
       if(o.tuck!==false&&yb!=null&&y+r<yb+.4*r)y=yb-.6*r;
-      let xs=null;for(let xx=L+.1;xx>L-.3;xx-=.002)if(api.inside(xx,y,z)){xs=xx;break;}   // (the tail, along the tip's axis)
+      const tailAt=y=>{for(let xx=L+.1;xx>L-.3;xx-=.002)if(api.inside(xx,y,z))return xx;return null;};   // (along the tip's axis)
+      const isFlush=xs=>xs!=null&&xs+.035-len>=L-.02-len*.55-.006;
+      let xs=tailAt(y);
+      if(o.tuck!==false&&yb!=null&&!isFlush(xs))for(let k=1;k<=4&&y+k*.25*r<=yb;k++){const x2=tailAt(y+k*.25*r);if(isFlush(x2)){y+=k*.25*r;xs=x2;break;}}
+      const flush=isFlush(xs)&&o.tuck!==false;
       const x0=Math.max(L-.02-len*.55,xs==null?-1:xs+.035-len),bx=M3.basis([0,0,-1],[0,1,0],[1,0,0]),at=[x0,y,z];
-      const tip=lathe(mat,[[r*.82,0],[r,0],[r,len],[r*1.04,len+.004],[r*.9,len+.006]],28);tip.xf(bx,at);
+      const zb=len-.035;   // (the bezel face, 3.5 cm in front of the lip: on the tail where the tip comes out of it)
+      const tip=lathe(mat,[[r*.82,zb-.03],[r,zb-.03],[r,len],[r*1.04,len+.004],[r*.9,len+.006]],28);tip.xf(bx,at);
       const soot=lathe('void',[[r*.9,len+.006],[r*.86,len+.002],[r*.83,len*.4]],28);soot.xf(bx,at);
       const bore=lathe('void',[[r*.83,len*.4],[0,len*.4]],20);bore.xf(bx,at);
-      // the bezel round it: its face 3.5 cm in front of the lip (flush with the tail where the tip comes out of it)
-      const zb=len-.035,bz=lathe(o.bezel||'trim',[[r*1.3,zb-.03],[r*1.3,zb],[r*1.03,zb]],28);bz.xf(bx,at);
-      add(tip);add(soot);add(bore);add(bz);
-      add(cyl('chassis',[L-.15,y+.004,z*.97],[x0+.01,y,z],r*.72,r*.72,12));},
+      add(tip);add(soot);add(bore);
+      if(flush){const bz=lathe(o.bezel||'trim',[[r*1.3,zb-.03],[r*1.3,zb],[r*1.03,zb]],28);bz.xf(bx,at);add(bz);}
+      add(cyl('chassis',[L-.15,y+.004,z*.97],[x0+zb-.03,y,z],r*.9,r*.9,12));},
     // airfoil wing spanning z, chord along x
     wing:(mat,xLead,y,span,chord,thick,aoa=.12)=>{const pf=[];const n=16;
       for(let i=0;i<=n;i++){const t=i/n,xx=t*chord,yy=thick*5*chord*(.2969*Math.sqrt(t)-.126*t-.3516*t*t+.2843*t*t*t-.1015*t*t*t*t);pf.push([xx,yy*1.0]);}

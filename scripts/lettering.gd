@@ -293,7 +293,7 @@ static func _solid(st: SurfaceTool, shape: Dictionary, depth: float, bevel: floa
 	contours.append_array(shape.holes)
 	# the chamfer first: it decides the front face
 	var front_outer: PackedVector2Array = shape.outer
-	var front_holes: Array = []
+	var front_holes: Array = shape.holes.duplicate()
 	var inset: Array = []
 	var ok := bevel > 0.0
 	if ok:
@@ -352,6 +352,7 @@ static func _solid(st: SurfaceTool, shape: Dictionary, depth: float, bevel: floa
 				_tri(st, a1, b2, a2, cn, cn, cn)
 	if ok:
 		front_outer = inset[0]
+		front_holes = []
 		for k in range(1, inset.size()):
 			front_holes.append(inset[k])
 	for piece in _pieces(front_outer, front_holes):

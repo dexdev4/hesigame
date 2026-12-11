@@ -3316,7 +3316,7 @@ func _build_settings() -> void:
 	_slider_row(pd, "mirror_scale", "set", "save")
 	_group(pd, "Audio")
 	_option_row(pd, "sound", "Sound", "All of the game's sound on or off.")
-	pd.add_child(_wrap("How loud each part is. Music: the boss and police chase songs. Gameplay: the engine, tyres, wind, crashes, scoring and menus.", 17, MUTED))
+	pd.add_child(_wrap("How loud each part is. Music: the theme and the boss and police chase songs. Gameplay: the engine, tyres, wind, crashes, scoring and menus.", 17, MUTED))
 	_slider_row(pd, "vol_music", "set", "save")
 	_slider_row(pd, "vol_sfx", "set", "save")
 

@@ -1209,8 +1209,15 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 	return m
 
 
+const WHEEL_FAR_SET := 0.03   # how far the far wheel's face is set back into its barrel (metres): _wheel_mesh_lq
+const WHEEL_FAR_DARK := Color("#26282b")   # ...and its barrel and the gaps in its face: the near wheels' barrel colour
+const WHEEL_FAR_DISH := Vector2(cos(deg_to_rad(30.0)), sin(deg_to_rad(30.0)))   # ...and how far its face's normals lean in at its edge
+
+
 ## The far-away wheel: a plain tyre, the rim's face inside a dark ring (its barrel) round a dark centre, and on a wheel
-## with spokes the dark gaps between five of them, so it still reads as a wheel rather than a disc.
+## with spokes the dark gaps between five of them, so it still reads as a wheel rather than a disc. The face is set back
+## into the barrel (WHEEL_FAR_SET), as the near wheel's spokes are: seen from behind or ahead at a glancing angle, the
+## barrel's dark inside hides some of it, as it hides the near wheel's spokes, and the far wheel is no lighter there.
 ## A model's own wheel passes its rim's design (parts.json, from the garage designer), so that the wheel does not change at
 ## the switch: `n` spokes (n gaps, as open as the near wheel's: wider than the five's above), or on a solid disc ("steel",
 ## "holes") n dark holes, or ("disc") none; no dark centre, as its hub is the rim's colour, and `cap` "chrome" puts its big
@@ -1234,13 +1241,30 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float,
 		open = [[0.36, -0.55 * PI / gaps * pair], [0.36, 0.55 * PI / gaps * pair], [0.8, 0.75 * PI / gaps * pair],
 			[0.8, -0.75 * PI / gaps * pair]]
 	for side in [-1.0, 1.0]:
-		_cyl(rim, Vector3(side * (hw - 0.03), 0, 0), rr * 0.9, 0.02, Vector3.RIGHT, 14)
-		_cyl(dark, Vector3(side * (hw - 0.04), 0, 0), rr, 0.02, Vector3.RIGHT, 14)
+		var sb: float = side * WHEEL_FAR_SET
+		_cyl(rim, Vector3(side * (hw - 0.03) - sb, 0, 0), rr * 0.9, 0.02, Vector3.RIGHT, 14, false)
+		# (its face, dished as the near wheel's spokes are: the normals lean in towards the hub further out, so the lower
+		# part of the face looks up at the sky and the upper part down at the road, as the spokes do)
+		var fc := Vector3(side * (hw - 0.02) - sb, 0, 0)
+		for i in 14:
+			var d0 := Vector3(0, cos(TAU * i / 14.0), sin(TAU * i / 14.0))
+			var d1 := Vector3(0, cos(TAU * (i + 1) / 14.0), sin(TAU * (i + 1) / 14.0))
+			var ax := Vector3(side, 0, 0)
+			_tri(rim, fc, fc + d0 * rr * 0.9, fc + d1 * rr * 0.9, ax, (ax * WHEEL_FAR_DISH.x - d0 * WHEEL_FAR_DISH.y).normalized(),
+				(ax * WHEEL_FAR_DISH.x - d1 * WHEEL_FAR_DISH.y).normalized())
+		_cyl(dark, Vector3(side * (hw - 0.04) - sb, 0, 0), rr, 0.02, Vector3.RIGHT, 14)
+		for i in 14:   # (the barrel's inside, from the tyre's bead in to the face)
+			var d0 := Vector3(0, cos(TAU * i / 14.0), sin(TAU * i / 14.0))
+			var d1 := Vector3(0, cos(TAU * (i + 1) / 14.0), sin(TAU * (i + 1) / 14.0))
+			var xa := Vector3(side * (hw - 0.02), 0, 0)
+			var xb := Vector3(side * (hw - 0.04) - sb, 0, 0)
+			_tri(dark, xa + d0 * rr, xa + d1 * rr, xb + d1 * rr, -d0, -d1, -d1)
+			_tri(dark, xa + d0 * rr, xb + d1 * rr, xb + d0 * rr, -d0, -d1, -d0)
 		if cap == "chrome":
-			_cyl(shine, Vector3(side * (hw - 0.018), 0, 0), minf(0.11, rr * 0.5), 0.006, Vector3.RIGHT, 12)
+			_cyl(shine, Vector3(side * (hw - 0.018) - sb, 0, 0), minf(0.11, rr * 0.5), 0.006, Vector3.RIGHT, 12)
 		elif n == 0:
-			_cyl(dark, Vector3(side * (hw - 0.018), 0, 0), rr * (0.3 if spoked else 0.45), 0.006, Vector3.RIGHT, 10)
-		var x: float = side * (hw - 0.0185)
+			_cyl(dark, Vector3(side * (hw - 0.018) - sb, 0, 0), rr * (0.3 if spoked else 0.45), 0.006, Vector3.RIGHT, 10)
+		var x: float = side * (hw - 0.0185) - sb
 		if spoked:
 			for k in gaps:
 				var a := TAU * (k + 0.5) / float(gaps)
@@ -1260,7 +1284,7 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float,
 	dark.commit(m)
 	m.surface_set_material(0, _tyre_mat())
 	m.surface_set_material(1, _alloy(Color("#c3c8ce")))  # (each car puts its own on: see build())
-	m.surface_set_material(2, mat(Color("#0d0e10"), 0.0, 0.9))
+	m.surface_set_material(2, mat(WHEEL_FAR_DARK, 0.0, 0.9))
 	if cap == "chrome":
 		shine.commit(m)
 		m.surface_set_material(3, _alloy(Color(Data.RIM_CHROME)))
@@ -1385,10 +1409,10 @@ static func _designer_tyre(r: float, rim: float, width: float) -> ArrayMesh:
 	return m
 
 
-## A dark rim far off (_rim_mat): how much of the sky its flat face mirrors, and how much lighter than the rim it is, a
-## satin face lit as the near wheel's dished spokes are on average from any side.
-const RIM_FAR_REFLECT := 0.15
-const RIM_FAR_LIFT := 0.1
+## A dark rim far off (_rim_mat): how much of the sky its flat face mirrors, and how light it is (its luminance: the same
+## for every dark rim, as the near ones all read alike, their lacquer's reflections more than their colour).
+const RIM_FAR_REFLECT := 0.25
+const RIM_FAR_TONE := 0.32
 
 
 ## The material of a wheel's rim (surface 1 of its mesh): the alloy in the rim's colour, or plain steel. The distant wheel
@@ -1399,9 +1423,13 @@ static func _rim_mat(style: String, col: Color, lq := false) -> Material:
 		# (a dark rim far off: its face is one flat disc, side on to the eye from behind, and at that grazing angle the alloy
 		# mirrored the sky as a mid grey, where the near wheel's dished spokes and the dark between them read black from the
 		# chase camera's height; and seen square on, in the shade, it was black where the near wheel's spokes catch the sky.
-		# A satin face a shade lighter than the rim, with a faint reflection, reads as the near wheel does from both)
-		return _car_shader_mat("alloy_far|" + col.to_html(), {"base_color": col.lightened(RIM_FAR_LIFT), "metallic": 0.0, "roughness": 0.55,
-			"coat": 0.0, "reflect_amount": RIM_FAR_REFLECT, "reflect_f0": 0.06, "metal_tint": 0.0, "flake": 0.0, "env_near": 0.0})
+		# The near ones read alike whatever their colour, from #1a to #3a: a near-black lacquer shows its reflections, a
+		# lighter one its colour. So the far face is one tone for all of them, matt (a satin face still shone at that
+		# grazing angle), with a faint reflection; its barrel hides some of it from behind, as the near wheel's does)
+		var lum := col.get_luminance()
+		return _car_shader_mat("alloy_far|" + col.to_html(), {"base_color": col.lightened(maxf(0.0, (RIM_FAR_TONE - lum) / (1.0 - lum))),
+			"metallic": 0.0, "roughness": 0.95, "coat": 0.0, "reflect_amount": RIM_FAR_REFLECT, "reflect_f0": 0.06, "metal_tint": 0.0,
+			"flake": 0.0, "env_near": 0.0})
 	if lq:
 		return _alloy(col if style != "steel" else Color("#6f7378"))
 	return _alloy(col) if style != "steel" else mat(Color("#6f7378"), 0.0, 0.5, 0.5)

@@ -5,7 +5,7 @@ extends SceneTree
 ## A song starts where it gets going and swells in, a new encounter gets a new song, a rematch a moment after a loss clears
 ## the dying song away, pausing stops it (and its fades), switching the sound off silences it at once (and back on during
 ## an encounter brings it back), a song fading out keeps its fade, a paused song can be stopped and a song that was loaded
-## ahead starts without a wait. (Takes about twenty-five seconds: it waits for the music to play.)
+## ahead starts without a wait. (Takes about fifteen seconds: it waits for the music to play.)
 
 var _fails := 0
 var _checks := 0

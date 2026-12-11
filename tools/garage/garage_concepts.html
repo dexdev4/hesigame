@@ -146,6 +146,10 @@ class Part{
     for(let i=0;i<N.length;i+=3){const l=Math.hypot(N[i],N[i+1],N[i+2])||1;N[i]/=l;N[i+1]/=l;N[i+2]/=l;}
     return this;}
   flip(){const I=this.I;for(let i=0;i<I.length;i+=3){const t=I[i+1];I[i+1]=I[i+2];I[i+2]=t;}for(let i=0;i<this.N.length;i++)this.N[i]=-this.N[i];return this;}
+  // a closed solid turned to face out (by the sign of its volume)
+  outward(){const P=this.P,I=this.I;let v=0;for(let i=0;i<I.length;i+=3){const a=I[i]*3,b=I[i+1]*3,c=I[i+2]*3;
+      v+=P[a]*(P[b+1]*P[c+2]-P[b+2]*P[c+1])-P[a+1]*(P[b]*P[c+2]-P[b+2]*P[c])+P[a+2]*(P[b]*P[c+1]-P[b+1]*P[c]);}
+    if(v<0)this.flip();return this;}
   orientOut(c){let s=0;const P=this.P,N=this.N;for(let i=0;i<P.length;i+=3)s+=N[i]*(P[i]-c[0])+N[i+1]*(P[i+1]-c[1])+N[i+2]*(P[i+2]-c[2]);if(s<0)this.flip();return this;}
   xf(m,t=[0,0,0],from=0){const P=this.P,N=this.N;
     for(let i=from*3;i<P.length;i+=3){const x=P[i],y=P[i+1],z=P[i+2];
@@ -186,8 +190,9 @@ function cyl(mat,p0,p1,r0,r1=r0,segs=20,caps=true){
 function extrude(mat,poly,z0,z1,smooth=true){const p=new Part(mat),n=poly.length;
   if(smooth){grid(p,2,n,(i,j)=>[poly[j][0],poly[j][1],i?z1:z0],true);}
   else{for(let j=0;j<n;j++){const a=poly[j],b=poly[(j+1)%n],s=p.count;p.v(a[0],a[1],z0);p.v(b[0],b[1],z0);p.v(b[0],b[1],z1);p.v(a[0],a[1],z1);p.q(s,s+1,s+2,s+3);}}
-  for(const z of [z0,z1]){let cx=0,cy=0;for(const q of poly){cx+=q[0];cy+=q[1];}cx/=n;cy/=n;const c=p.v(cx,cy,z),s=p.count;for(const q of poly)p.v(q[0],q[1],z);for(let j=0;j<n;j++)p.t(c,s+j,s+(j+1)%n);}
-  return p.normals();}
+  for(const z of [z0,z1]){let cx=0,cy=0;for(const q of poly){cx+=q[0];cy+=q[1];}cx/=n;cy/=n;const c=p.v(cx,cy,z),s=p.count;for(const q of poly)p.v(q[0],q[1],z);
+    for(let j=0;j<n;j++){if(z===z0)p.t(c,s+(j+1)%n,s+j);else p.t(c,s+j,s+(j+1)%n);}}   // (the two ends face opposite ways)
+  return p.normals().outward();}
 function mirrorZ(part){return part.clone().xf(M3.sc(1,1,-1));}
 
 // ---------- 2D shape helpers (decal outlines) ----------

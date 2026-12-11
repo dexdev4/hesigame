@@ -759,7 +759,7 @@ static func _car_shader_mat(key: String, params: Dictionary, two_sided := false,
 		_paint_shader = load("res://shaders/car_paint.gdshader")
 	if two_sided and _paint_shader_2s == null:   # (the same shader, drawing both faces: a model's materials are two-sided)
 		_paint_shader_2s = Shader.new()
-		_paint_shader_2s.code = _paint_shader.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
+		_paint_shader_2s.code = _paint_shader.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;\n#define TWO_SIDED")
 	var m := ShaderMaterial.new()
 	m.shader = _paint_shader_2s if two_sided else _paint_shader
 	for k in params:
@@ -780,7 +780,7 @@ const FINISH_LOOKS := {
 	"pearl": {"metallic": 0.3, "roughness": 0.32, "coat": 1.0, "coat_roughness": 0.04, "reflect_amount": 1.0, "reflect_f0": 0.05,
 		"flake": 0.45, "flake_scale": 170.0, "flake_far": 6.0, "flake_tint": 0.5, "pearl": 1.0},
 	"candy": {"metallic": 0.85, "roughness": 0.2, "coat": 1.0, "coat_roughness": 0.03, "reflect_amount": 1.2, "reflect_f0": 0.12, "metal_tint": 0.95, "flake": 0.5, "flake_tint": 0.92, "candy": 1.0},
-	"chrome": {"metallic": 1.0, "roughness": 0.05, "coat": 0.0, "coat_roughness": 0.05, "reflect_amount": 1.15, "reflect_f0": 0.78, "metal_tint": 0.8, "flake": 0.0},
+	"chrome": {"metallic": 1.0, "roughness": 0.05, "coat": 0.0, "coat_roughness": 0.05, "reflect_amount": 1.15, "reflect_f0": 0.78, "metal_tint": 0.8, "flake": 0.0, "env_near": 1.0},
 }
 
 
@@ -817,7 +817,7 @@ static func paint(c: Color, finish := "gloss", under := Color(0, 0, 0, 0), back 
 ## Polished chrome: a mirror of the surroundings.
 static func _chrome() -> Material:
 	return _car_shader_mat("chrome", {"base_color": Color("#d9dde1"), "metallic": 1.0, "roughness": 0.12, "coat": 0.0,
-		"reflect_amount": 1.0, "reflect_f0": 0.72, "metal_tint": 1.0})
+		"reflect_amount": 1.0, "reflect_f0": 0.72, "metal_tint": 1.0, "env_near": 1.0})
 
 
 ## Alloy wheel finish in the rim colour: bright metal, or painted and lacquered.
@@ -825,10 +825,11 @@ static func _alloy(c: Color, two_sided := false) -> Material:
 	var k2 := "|2s" if two_sided else ""
 	if c.to_html(false) == Data.RIM_CHROME.trim_prefix("#"):  # polished chrome: a mirror
 		return _car_shader_mat("alloy|chrome" + k2, {"base_color": c, "metallic": 1.0, "roughness": 0.06, "coat": 0.0, "reflect_amount": 1.15,
-			"reflect_f0": 0.8, "metal_tint": 0.3}, two_sided)
+			"reflect_f0": 0.8, "metal_tint": 0.3, "env_near": 1.0}, two_sided)
 	var dark := c.get_luminance() < 0.3
 	return _car_shader_mat("alloy|%s%s" % [c.to_html(), k2], {"base_color": c, "metallic": 0.55 if dark else 0.85, "roughness": 0.3 if dark else 0.24,
-		"coat": 0.5 if dark else 0.0, "reflect_amount": 0.9, "reflect_f0": 0.06 if dark else 0.55, "metal_tint": 0.0 if dark else 1.0, "flake": 0.0}, two_sided)
+		"coat": 0.5 if dark else 0.0, "reflect_amount": 0.9, "reflect_f0": 0.06 if dark else 0.55, "metal_tint": 0.0 if dark else 1.0, "flake": 0.0,
+		"env_near": 0.0 if dark else 1.0}, two_sided)
 
 
 static func box_mesh(size: Vector3) -> BoxMesh:
@@ -1071,7 +1072,7 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 		return _meshes[key]
 	if lq:
 		var t1 := PerfProbe.t()
-		var lm := _wheel_mesh_lq(key, r, width, rim_frac)
+		var lm := _wheel_mesh_lq(key, r, width, rim_frac, style)
 		PerfProbe.note("wheel mesh (far)", t1)
 		return lm
 	var t0 := PerfProbe.t()
@@ -1185,7 +1186,7 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 	rim.commit(m)
 	brake.commit(m)
 	dark.commit(m)
-	m.surface_set_material(0, mat(Color("#121315"), 0.0, 0.88))
+	m.surface_set_material(0, _tyre_mat(Vector4(hw, rr, r, 0.0)))   # (its grooves are modelled)
 	m.surface_set_material(1, _rim_mat(style, Color("#c3c8ce")))  # (each car puts its own on: see build())
 	m.surface_set_material(2, mat(Color("#77797c"), 0.0, 0.42, 0.85))
 	m.surface_set_material(3, mat(Color("#0d0e10"), 0.0, 0.9))
@@ -1194,8 +1195,9 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 	return m
 
 
-## The far-away wheel: a plain tyre, a rim disc and a dark centre.
-static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float) -> ArrayMesh:
+## The far-away wheel: a plain tyre, the rim's face inside a dark ring (its barrel) round a dark centre, and on a wheel
+## with spokes the dark gaps between five of them, so it still reads as a wheel rather than a disc.
+static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float, style := "") -> ArrayMesh:
 	var hw := width / 2.0
 	var rr := r * rim_frac
 	var tire := _new_st()
@@ -1203,14 +1205,24 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float)
 		Vector2(lerpf(rr, r, 0.55), hw + 0.01), Vector2(rr, hw - 0.02)], 14)
 	var rim := _new_st()
 	var dark := _new_st()
+	var spoked := not ["steel", "aero", "hubcap", "vent"].has(style)
 	for side in [-1.0, 1.0]:
-		_cyl(rim, Vector3(side * (hw - 0.03), 0, 0), rr, 0.02, Vector3.RIGHT, 14)
-		_cyl(dark, Vector3(side * (hw - 0.018), 0, 0), rr * 0.45, 0.006, Vector3.RIGHT, 10)
+		_cyl(rim, Vector3(side * (hw - 0.03), 0, 0), rr * 0.9, 0.02, Vector3.RIGHT, 14)
+		_cyl(dark, Vector3(side * (hw - 0.04), 0, 0), rr, 0.02, Vector3.RIGHT, 14)
+		_cyl(dark, Vector3(side * (hw - 0.018), 0, 0), rr * (0.3 if spoked else 0.45), 0.006, Vector3.RIGHT, 10)
+		if spoked:
+			var x: float = side * (hw - 0.0185)
+			for k in 5:
+				var a := TAU * (k + 0.5) / 5.0
+				var q: Array = []
+				for c in [[0.36, -0.2], [0.36, 0.2], [0.8, 0.32], [0.8, -0.32]]:
+					q.append(Vector3(x, cos(a + float(c[1])) * rr * float(c[0]), sin(a + float(c[1])) * rr * float(c[0])))
+				_quad(dark, q[0], q[1], q[2], q[3], Vector3(side, 0, 0))
 	var m := ArrayMesh.new()
 	tire.commit(m)
 	rim.commit(m)
 	dark.commit(m)
-	m.surface_set_material(0, mat(Color("#121315"), 0.0, 0.88))
+	m.surface_set_material(0, _tyre_mat())
 	m.surface_set_material(1, _alloy(Color("#c3c8ce")))  # (each car puts its own on: see build())
 	m.surface_set_material(2, mat(Color("#0d0e10"), 0.0, 0.9))
 	_meshes[key] = m
@@ -1231,8 +1243,10 @@ static func wheel_kit(id: String) -> Array:
 		return _wheel_kits[id]
 	var kit: Array = []
 	if FileAccess.file_exists(WHEELS_DIR + id + ".mesh"):
-		var turn := _cpe2_mesh(WHEELS_DIR + id + ".mesh")
-		var cal := _cpe2_mesh(WHEELS_DIR + id + "_cal.mesh")
+		var turn := _cpe2_mesh(WHEELS_DIR + id + ".mesh", -1.0)   # (a design's face looks to -x)
+		var cal: ArrayMesh = null
+		if turn != null:
+			cal = _cpe2_mesh(WHEELS_DIR + id + "_cal.mesh", -1.0, turn.get_meta("depth", Vector2.ZERO))
 		if turn != null:
 			kit = [turn, cal]
 	_wheel_kits[id] = kit
@@ -1265,12 +1279,18 @@ static func _dress_kit(mi: MeshInstance3D, col: Color) -> void:
 				m = _car_shader_mat("kit|void", {"base_color": Color("#050506"), "metallic": 0.0, "roughness": 0.95, "coat": 0.0,
 					"reflect_amount": 0.02, "reflect_f0": 0.02}, true)
 			"disc":
-				m = _car_shader_mat("kit|disc", {"base_color": Color("#6d7075"), "metallic": 1.0, "roughness": 0.36, "coat": 0.0,
-					"reflect_amount": 0.5, "reflect_f0": 0.4, "metal_tint": 1.0}, true)
+				m = _disc_mat()
 			_:
 				m = _car_shader_mat("kit|chrome", {"base_color": Color("#e8ebee"), "metallic": 1.0, "roughness": 0.06, "coat": 0.0,
-					"reflect_amount": 1.1, "reflect_f0": 0.78, "metal_tint": 0.3}, true)
+					"reflect_amount": 1.1, "reflect_f0": 0.78, "metal_tint": 0.3, "env_near": 1.0}, true)
 		mi.set_surface_override_material(i, m)
+
+
+## A brake disc, the workshop designs' and the models' own: bare steel, a little duller than the rims (the shade of the
+## wheel baked into it, see _cpe2_mesh, keeps it behind the spokes).
+static func _disc_mat() -> Material:
+	return _car_shader_mat("disc", {"base_color": Color("#6d7075"), "metallic": 1.0, "roughness": 0.4, "coat": 0.0,
+		"reflect_amount": 1.0, "reflect_f0": 0.55, "metal_tint": 1.0}, true)
 
 
 ## A tyre of the garage designer's shape for a wheel design: its own outer radius, rim and width (side walls that bulge
@@ -1302,7 +1322,7 @@ static func _designer_tyre(r: float, rim: float, width: float) -> ArrayMesh:
 	_lathe(st, prof, 48)
 	var m := ArrayMesh.new()
 	st.commit(m)
-	m.surface_set_material(0, mat(Color("#141518"), 0.0, 0.86))
+	m.surface_set_material(0, _tyre_mat(Vector4(h, rim, r, 0.0)))   # (its two grooves are modelled)
 	_meshes[key] = m
 	return m
 
@@ -1313,6 +1333,59 @@ static func _rim_mat(style: String, col: Color, lq := false) -> Material:
 	if lq:
 		return _alloy(col if style != "steel" else Color("#6f7378"))
 	return _alloy(col) if style != "steel" else mat(Color("#6f7378"), 0.0, 0.5, 0.5)
+
+
+## Rubber: one dark-grey satin material for every tyre (the models' own, the workshop designs', the plain and the far ones)
+## rather than black, so its walls catch the sky and the tyre stands out from the dark wheel arch. `dims`: the tyre's half
+## width, bead and tread radii, and 1 to draw grooves round its tread (none modelled), for the paint shader's tyre pattern
+## (4); none for a far one.
+static func _tyre_mat(dims := Vector4.ZERO) -> Material:
+	var key := "tyre" if dims == Vector4.ZERO else "tyre|%.3f|%.3f|%.3f|%d" % [dims.x, dims.y, dims.z, int(dims.w)]
+	return _car_shader_mat(key, {"base_color": Color("#2c2d30"), "metallic": 0.0, "roughness": 0.78, "coat": 0.0,
+		"reflect_amount": 0.3, "reflect_f0": 0.035, "metal_tint": 0.0, "flake": 0.0, "pattern": 0 if dims == Vector4.ZERO else 4,
+		"tyre": dims}, true)
+
+
+## A model's own wheel (its tyre the surface "part~141519~0.00~..."): the tyre's surface and its size for _tyre_mat, worked
+## out once from the mesh: [surface, Vector4(half width, bead radius, tread radius, 1)], or [] if it has none.
+static func _factory_tyre(m: ArrayMesh) -> Array:
+	if m.has_meta("tyre"):
+		return m.get_meta("tyre")
+	var out: Array = []
+	var names: Array = m.get_meta("names", [])
+	for i in names.size():
+		if String(names[i]).begins_with("part~141519~0.00"):
+			var hw := 0.0
+			var r0 := 1e9
+			var r1 := 0.0
+			for v: Vector3 in m.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+				hw = maxf(hw, absf(v.x))
+				var rv := Vector2(v.y, v.z).length()
+				r0 = minf(r0, rv)
+				r1 = maxf(r1, rv)
+			out = [i, Vector4(snappedf(hw, 0.001), snappedf(r0, 0.001), snappedf(r1, 0.001), 1.0)]
+			break
+	m.set_meta("tyre", out)
+	return out
+
+
+## The colours of a model's own wheel that are not its rim: the tyre, the barrel, the brake disc, the nuts and cap, the void.
+const WHEEL_PARTS := ["141519", "26282b", "6d7075", "eef1f4", "010101"]
+
+
+## A model's own wheel: its rim's surface and the colour the model gives it, [surface, Color], or [] if it has none.
+static func _factory_rim(m: ArrayMesh) -> Array:
+	if m.has_meta("rim"):
+		return m.get_meta("rim")
+	var out: Array = []
+	var names: Array = m.get_meta("names", [])
+	for i in names.size():
+		var p := String(names[i]).split("~")
+		if p.size() > 2 and p[0] == "part" and not WHEEL_PARTS.has(p[1]):
+			out = [i, Color("#" + p[1])]
+			break
+	m.set_meta("rim", out)
+	return out
 
 
 ## Brake caliper: a block curving round the top of the disc, fixed to the car.
@@ -1689,9 +1762,13 @@ static func _parts(dir: String) -> Dictionary:
 		for k in ["wheels", "calipers"]:
 			var list: Array = []
 			for w in man.get(k, []):
-				var m := _cpe2_mesh(dir + String(w.file))
+				var at := Vector3(float(w.pos[0]), float(w.pos[1]), float(w.pos[2]))
+				var dp := Vector2.ZERO   # (a calliper is shaded as deep as its wheel is)
+				if k == "calipers" and out.has("wheels"):
+					dp = (_nearest_part(out.wheels, at)[0] as ArrayMesh).get_meta("depth", Vector2.ZERO)
+				var m := _cpe2_mesh(dir + String(w.file), signf(at.x) if at.x != 0.0 else 1.0, dp)
 				if m != null:
-					list.append([m, Vector3(float(w.pos[0]), float(w.pos[1]), float(w.pos[2]))])
+					list.append([m, at])
 			if not list.is_empty():
 				out[k] = list
 		if String(man.get("cabin", "")) != "":
@@ -1709,19 +1786,41 @@ static func _parts(dir: String) -> Dictionary:
 
 
 ## A CPE2 file as a mesh whose surfaces are named by their material ("part~RRGGBB~metal~rough"): see material_of.
-static func _cpe2_mesh(path: String) -> ArrayMesh:
+## A wheel or a brake calliper (`side`: the way the wheel's face looks along x, +1 or -1; 0 for anything else) gets the
+## shade of its depth in the wheel baked into its vertex colours, which the paint shader takes as occlusion: from full
+## light on the face of the rim (`depth`: x * side there, and at the back of the rim, from the rim's own extent if not
+## given) to a little over half of it at the back, so the disc, the barrel, the calliper and the backs of the spokes recede. The tyre
+## stays as it is. The mesh keeps the depth it used (meta "depth") for its calliper.
+static func _cpe2_mesh(path: String, side := 0.0, depth := Vector2.ZERO) -> ArrayMesh:
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null or f.get_buffer(4).get_string_from_ascii() != "CPE2":
 		push_error("car part missing: %s" % path)
 		return null
 	var m := ArrayMesh.new()
 	var names: Array = []
+	var surfs: Array = []
 	for si in f.get_32():
 		var sname := f.get_buffer(f.get_32()).get_string_from_utf8()
 		var nv := f.get_32()
 		var P := _vec3s(f.get_buffer(nv * 12), nv)
 		var N := _vec3s(f.get_buffer(nv * 12), nv)
 		var idx := f.get_buffer(f.get_32() * 4).to_int32_array()
+		surfs.append([sname, P, N, idx])
+		if side != 0.0 and depth == Vector2.ZERO and (sname == "rim" or (sname.begins_with("part~") and not WHEEL_PARTS.has(sname.get_slice("~", 1)))):
+			var lo := 1e9
+			var hi := -1e9
+			for v in P:
+				lo = minf(lo, v.x * side)
+				hi = maxf(hi, v.x * side)
+			depth = Vector2(lo, hi)
+	if side != 0.0 and depth.y > depth.x:
+		m.set_meta("depth", depth)
+	for sf in surfs:
+		var sname: String = sf[0]
+		var P: PackedVector3Array = sf[1]
+		var N: PackedVector3Array = sf[2]
+		var idx: PackedInt32Array = sf[3]
+		var nv := P.size()
 		for t in range(0, idx.size(), 3):  # (glTF winds front faces anticlockwise, Godot clockwise)
 			var tmp := idx[t + 1]
 			idx[t + 1] = idx[t + 2]
@@ -1729,6 +1828,10 @@ static func _cpe2_mesh(path: String) -> ArrayMesh:
 		var C := PackedColorArray()
 		C.resize(nv)
 		C.fill(Color.WHITE)
+		if m.has_meta("depth") and not sname.begins_with("part~141519"):
+			for vi in nv:
+				var k := lerpf(0.55, 1.0, smoothstep(0.0, 1.0, (P[vi].x * side - depth.x) / (depth.y - depth.x)))
+				C[vi] = Color(k, k, k)
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = P
@@ -1767,36 +1870,80 @@ static func material_of(full: String, back := Color(0, 0, 0, 0)) -> Material:
 	var pat := int(parts[8]) if parts.size() > 8 else 0   # (the pattern the shader draws on it: a mesh grille, carbon, quilting...)
 	var beam := parts.size() > 9 and parts[9] == "1"    # (a lamp lit with the headlights only: a projector, a bulb, a parking lamp)
 	var mkey := "model|" + full.substr(full.find("~") + 1)
-	if glow > 0.0:   # a lamp of the model's: lit in its own colour, as strongly as the model says
+	if parts[0] == "tail" or parts[0] == "brake":
+		return _tail_mat(parts[0] == "brake")   # (every car's tail lamps are the same red: see _tail_mat)
+	if full.begins_with(TAIL_LENS):
+		return _tail_lens("off")   # (the part of it lit with the lamps is drawn with them: see _mesh_kit)
+	if full.begins_with(AMBER_LENS):   # the indicators' lens: amber glass (lit by set_signal: _signals)
+		return _car_shader_mat("amber_lens", {"base_color": Color("#7a3a06"), "metallic": 0.0, "roughness": 0.06, "coat": 1.0,
+			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.04, "metal_tint": 0.0}, true)
+	if parts[0] == "dark" and parts[1] == "d8dde2":   # the reversing lamps' lens: clear glass over a bright reflector
+		return _car_shader_mat("reverse_lens", {"base_color": Color("#9aa0a6"), "metallic": 0.6, "roughness": 0.12, "coat": 1.0,
+			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.3, "metal_tint": 0.4}, true)
+	if parts[0] == "part" and parts[1] == "141519" and metal == 0.0:   # a model's own tyre (build() gives it its size)
+		return _tyre_mat()
+	if parts[0] == "part" and parts[1] == "6d7075" and metal == 1.0:   # ...and brake disc
+		return _disc_mat()
+	if parts[0] == "gloss" and parts[1] == "14171c":   # a headlamp's housing: a smoked chrome reflector round the lenses
+		return _car_shader_mat("lamp_housing", {"base_color": Color("#4a5058"), "metallic": 1.0, "roughness": 0.14, "coat": 0.6,
+			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.42, "metal_tint": 0.3}, true)
+	if glow > 0.0 and beam:
+		return _beam_lens(mkey, col, Color("#" + parts[6]), glow)
+	if glow > 0.0:   # a lamp of the model's: lit in its own colour, as strongly as the model says (a coloured one, as keeps its colour)
 		if not _mats.has(mkey):
 			var m := StandardMaterial3D.new()
 			m.albedo_color = col
 			m.roughness = rough
 			m.emission_enabled = true
 			m.emission = Color("#" + parts[6])
-			m.emission_energy_multiplier = glow
+			m.emission_energy_multiplier = _lamp_energy(m.emission, glow)
 			m.cull_mode = BaseMaterial3D.CULL_DISABLED
-			if beam:
-				# by day the headlights are off: the lens is glass over a bright reflector, with only a glint of the bulb in it;
-				# at dusk it lights as the model says (set_night)
-				# (an amber lens keeps its colour; a clear one over a projector or a bulb reads dark, as glass does)
-				m.albedo_color = col * (0.85 if col.s > 0.4 else BEAM_LENS)
-				m.metallic = 0.15
-				m.roughness = minf(rough, 0.06)
-				m.emission_energy_multiplier = glow * lerpf(BEAM_DAY, 1.0, night)
-				_beam_lamps.append([m, glow])
 			_mats[mkey] = m
 		return _mats[mkey]
 	# everything else in the car paint shader, drawn from both sides as the model's materials are, with its clear coat
 	return _car_shader_mat(mkey, {"base_color": col, "metallic": metal, "roughness": rough, "coat": coat, "coat_roughness": coat_r, "pattern": pat,
 		"reflect_amount": lerpf(maxf(clampf((0.6 - rough) * 1.5, 0.04, 0.9), coat * 0.8), 1.0, metal),
-		"reflect_f0": lerpf(0.04, 0.75, metal) * (1.0 - rough * 0.5), "metal_tint": clampf(metal * 2.0, 0.0, 1.0)}, true, back)   # (a metal's reflections take its colour: dark metal stays dark)
+		"reflect_f0": lerpf(0.04, 0.75, metal) * (1.0 - rough * 0.5), "metal_tint": clampf(metal * 2.0, 0.0, 1.0),   # (a metal's reflections take its colour: dark metal stays dark)
+		"env_near": 1.0 if metal >= 0.9 else 0.0}, true, back)
 
 
-## A model's lamps that are lit with the headlights ([material, its full glow]): set_night turns them up at dusk.
+## A model's lamps that are lit with the headlights ([material, its full glow, linear]): set_night turns them up at dusk.
 static var _beam_lamps: Array = []
-const BEAM_DAY := 0.05    # how lit they are by day (a glint)
-const BEAM_LENS := 0.2    # a clear lens's colour by day, against the lamp's own: dark glass
+const BEAM_DAY := 0.02    # how lit they are by day (a glint of the bulb in the glass)
+const AMBER_GLOW := Vector3(1.0, 0.195, 0.0)   # amber light (#ff7a00, linear), as bright as keeps its colour (_lamp_energy)
+
+
+## A lamp lit with the headlights (a projector, a bulb, an amber parking lamp): glass, in the car paint shader so it shows
+## the sky as the lens of a real lamp does, with the lamp's light behind it (lamp_glow): by day only a glint, at dusk as
+## bright as the model says (set_night). A projector's lens is dark glass; a bulb's (a warm one: the classic lamps) is
+## clear glass over its silvered bowl; amber glass is amber.
+static func _beam_lens(mkey: String, col: Color, glow_col: Color, glow: float) -> ShaderMaterial:
+	if _mats.has(mkey):
+		return _mats[mkey]
+	var amber := col.s > 0.4
+	var bowl := not amber and col.b < col.r   # (a warm lamp: a bulb in a reflector)
+	var lc := glow_col.srgb_to_linear()
+	var full := AMBER_GLOW * 1.1 if amber else Vector3(lc.r, lc.g, lc.b) * glow
+	var look := {"base_color": Color("#14181e"), "metallic": 0.0, "roughness": 0.05, "coat": 1.0, "coat_roughness": 0.02,
+		"reflect_amount": 1.0, "reflect_f0": 0.05, "metal_tint": 0.0}
+	if amber:
+		look.base_color = Color("#b35a0c")
+	elif bowl:
+		look.merge({"base_color": Color("#8d939a"), "metallic": 0.7, "roughness": 0.16, "reflect_f0": 0.3, "metal_tint": 0.25}, true)
+	var m := _car_shader_mat(mkey, look, true)
+	m.set_shader_parameter("lamp_glow", full * lerpf(0.0 if amber else BEAM_DAY, 1.0, night))
+	_beam_lamps.append([m, full, 0.0 if amber else BEAM_DAY])
+	return m
+
+
+## How hard a coloured lamp may glow and keep its colour: tone mapping washes a strong colour out towards white (and a
+## red one through orange and peach), so a saturated lamp is held to about 1.1 in its brightest channel. White and
+## near-white lamps glow as asked.
+static func _lamp_energy(c: Color, glow: float) -> float:
+	if c.s <= 0.5:
+		return glow
+	var lc := c.srgb_to_linear()
+	return minf(glow, 1.1 / maxf(maxf(lc.r, lc.g), maxf(lc.b, 0.001)))
 
 
 ## Put the materials on a mesh whose surfaces are named by their material.
@@ -1822,6 +1969,193 @@ static func has_factory_wheels(shape_id: String) -> bool:
 	return PROFILES.get(shape_id, {}).has("parts")
 
 
+## Racing stripes, drawn by the paint shader, for the models whose meshes do not have their own (a car's style turns them on
+## with "stripes", in its accent colour): each stripe's width and the gap between the two, in metres.
+const STRIPES := {"static": [0.2, 0.07], "lastexit": [0.22, 0.08]}
+
+
+## A paint with racing stripes over it (see STRIPES).
+static func _striped(m: ShaderMaterial, col: Color, size: Array) -> ShaderMaterial:
+	var key := "striped|%d|%s|%s|%s" % [m.get_instance_id(), col.to_html(false), size[0], size[1]]
+	if not _mats.has(key):
+		var sm := m.duplicate() as ShaderMaterial
+		sm.set_shader_parameter("stripe_color", Color(col, 1.0))
+		sm.set_shader_parameter("stripe_size", Vector2(float(size[0]), float(size[1])))
+		_mats[key] = sm
+	return _mats[key]
+
+
+## Where the name on the tail of a model goes (x across, y up; its letters as CarLettering lays them), if one of the cars
+## has a name of its own on that model; an empty rectangle if not. The tail lamps' lens stays unlit behind it.
+static func _name_box(id: String) -> Rect2:
+	for c in Data.CARS:
+		if String(c.shape) != id:
+			continue
+		var text := String((c.style as Dictionary).get("badge", ""))
+		if text == "" or not CarLettering.has_design(text):
+			return Rect2()
+		var fr := TailFrames.of(id)
+		var sp := CarLettering.spec(text)
+		var ps := CarLettering.parts(text, fr)
+		if ps.is_empty():
+			return Rect2()
+		var x0 := float(ps[0].x)
+		var x1 := float(ps[ps.size() - 1].x) + float(ps[ps.size() - 1].width)
+		var h := float(sp.cap) * 0.6
+		return Rect2(x0, float(fr.y) + float(sp.dy) - h, x1 - x0, h * 2.0)
+	return Rect2()
+
+
+## The models' gloss black, their floor pan and trim in one (see _mesh_kit).
+const FLOOR_PAN := "gloss~0d0e10~"
+
+
+## The designer's red tail-lamp lens (its "tl"): lit with the tail lamps (_tail_lens).
+const TAIL_LENS := "dark~2a0305"
+## ...and its amber lens (indicators and side repeaters): lit by set_signal (_signals).
+const AMBER_LENS := "dark~6a3404"
+const SIGNAL_AMBER := Color("#ff6a00")
+
+
+## The indicators of a model, left and right (`surfs`: its surfaces, [full name, P, N, idx]; `ln`: its length): copies laid
+## just over its amber lenses (and amber parking lamps), each side's lit together. An end of the car with no amber lens
+## flashes the outer third of its own lamps instead (the white lamps at the front, the tail lamps at the back: the US way),
+## counting only what is near that end (not a spotlight on a pillar, nor a light strip along the sills).
+static func _signals(surfs: Array, ln: float, sig_l: SurfaceTool, sig_r: SurfaceTool) -> void:
+	var amber_end := [false, false]   # (front, back)
+	var lamps: Array = [[], []]       # (the lamps near each end: [P, N, idx, first index of the triangle, centre])
+	for sf in surfs:
+		var full: String = sf[0]
+		var kind := full.get_slice("~", 0)
+		var P: PackedVector3Array = sf[1]
+		var N: PackedVector3Array = sf[2]
+		var idx: PackedInt32Array = sf[3]
+		var lit_col := Color("#" + full.get_slice("~", 1)) if full != kind else Color.WHITE
+		var amber := full.begins_with(AMBER_LENS) or (kind == "headlens" and full != kind and lit_col.s > 0.4)
+		var white := (kind == "head" or kind == "headlens") and lit_col.s < 0.3
+		if not (amber or white or kind == "tail"):
+			continue
+		for t in range(0, idx.size(), 3):
+			var c := (P[idx[t]] + P[idx[t + 1]] + P[idx[t + 2]]) / 3.0
+			if amber:
+				_signal_tri(sig_l if c.x < 0.0 else sig_r, P, N, idx, t)
+				if c.z < -ln + 0.8:
+					amber_end[0] = true
+				elif c.z > -0.8:
+					amber_end[1] = true   # (a side repeater says nothing of either end)
+			elif white and c.z < -ln + 0.6:
+				lamps[0].append([P, N, idx, t, c])
+			elif kind == "tail" and c.z > -0.6:
+				lamps[1].append([P, N, idx, t, c])
+	for end in 2:
+		if amber_end[end]:
+			continue
+		var lo := [INF, INF]
+		var hi := [0.0, 0.0]
+		for e in lamps[end]:
+			var c: Vector3 = e[4]
+			var sd := 0 if c.x < 0.0 else 1
+			lo[sd] = minf(lo[sd], absf(c.x))
+			hi[sd] = maxf(hi[sd], absf(c.x))
+		for e in lamps[end]:
+			var c: Vector3 = e[4]
+			var sd := 0 if c.x < 0.0 else 1
+			if absf(c.x) >= hi[sd] - (hi[sd] - lo[sd]) / 3.0:
+				_signal_tri(sig_l if sd == 0 else sig_r, e[0], e[1], e[2], e[3])
+
+
+## The indicators' light: amber, as bright as keeps it amber (not lemon), over a dark lamp (a lit albedo would add the
+## sun to it), fading out with distance as lamp() does.
+static func _signal_mat() -> StandardMaterial3D:
+	var key := "signal"
+	if not _mats.has(key):
+		var m := lamp(SIGNAL_AMBER, 1.0).duplicate() as StandardMaterial3D
+		m.albedo_color = Color("#3a1800")
+		m.emission_energy_multiplier = 1.3
+		_mats[key] = m
+	return _mats[key]
+
+
+static func _signal_tri(st: SurfaceTool, P: PackedVector3Array, N: PackedVector3Array, idx: PackedInt32Array, t: int) -> void:
+	var na := N[idx[t]]
+	var nb := N[idx[t + 1]]
+	var nc := N[idx[t + 2]]
+	_tri(st, P[idx[t]] + na * 0.003, P[idx[t + 1]] + nb * 0.003, P[idx[t + 2]] + nc * 0.003, na, nb, nc)
+## Where a model's tail lamps are, for their far-away stand-ins (_lamp_quads): the corners of the lamp faces that look
+## back, gathered into 1 cm strips across the car, each side on its own ([lowest, highest, rearmost] of each strip).
+const LAMP_BINS := 160
+
+
+static func _lamp_bin(bins: Array, P: PackedVector3Array, N: PackedVector3Array, idx: PackedInt32Array) -> void:
+	for t in range(0, idx.size(), 3):
+		if (N[idx[t]] + N[idx[t + 1]] + N[idx[t + 2]]).z < 0.9:
+			continue   # (only what faces back)
+		for k in 3:
+			var p := P[idx[t + k]]
+			if p.y < 0.5:
+				continue   # (a lamp low in the bumper is not what is seen from afar)
+			var i := (0 if p.x < 0.0 else LAMP_BINS) + clampi(int(absf(p.x) * 100.0), 0, LAMP_BINS - 1)
+			var e: Variant = bins[i]
+			bins[i] = Vector3(minf(e.x, p.y), maxf(e.y, p.y), maxf(e.z, p.z)) if e != null else Vector3(p.y, p.y, p.z)
+
+
+## The tail lamps far away: a quad for each lamp (a run of strips with no gap of 8 cm in it) and one for the third brake
+## light (`chmsl`, lit only while braking), drawn by shaders/car_lamp_far.gdshader. Every vertex of a quad is at its
+## centre; the shader spreads them out.
+static func _lamp_quads(bins: Array, chmsl: AABB) -> ArrayMesh:
+	var quads: Array = []   # [centre, half size, lit only while braking]
+	for side in 2:
+		var sx := -1.0 if side == 0 else 1.0
+		var first := -1
+		var last := -1
+		var box := Vector3.ZERO
+		for k in LAMP_BINS + 8:
+			var e: Variant = bins[side * LAMP_BINS + k] if k < LAMP_BINS else null
+			if e != null:
+				if first < 0:
+					first = k
+					box = e
+				box = Vector3(minf(box.x, e.x), maxf(box.y, e.y), maxf(box.z, e.z))
+				last = k
+			elif first >= 0 and k - last >= 8:
+				var x0 := first / 100.0
+				var x1 := (last + 1) / 100.0
+				quads.append([Vector3(sx * (x0 + x1) / 2.0, (box.x + box.y) / 2.0, box.z + 0.004),
+					Vector2(maxf((x1 - x0) / 2.0, 0.02), maxf((box.y - box.x) / 2.0, 0.02)), false])
+				first = -1
+	if chmsl.size != Vector3.ZERO:
+		var c := chmsl.get_center()
+		quads.append([Vector3(c.x, c.y, chmsl.end.z + 0.004), Vector2(maxf(chmsl.size.x / 2.0, 0.02), maxf(chmsl.size.y / 2.0, 0.02)), true])
+	var V := PackedVector3Array()
+	var NN := PackedVector3Array()
+	var UV := PackedVector2Array()
+	var UV2 := PackedVector2Array()
+	var CC := PackedColorArray()
+	var bb := AABB()
+	for q in quads:
+		# (seen from behind, as a lamp is: clockwise)
+		for cr in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			V.append(q[0])
+			NN.append(Vector3.BACK)
+			UV.append(cr)
+			UV2.append(q[1])
+			CC.append(Color(1, 1, 1, 1.0 if q[2] else 0.0))
+		bb = bb.merge(AABB(q[0], Vector3.ZERO)) if bb.size != Vector3.ZERO else AABB(q[0], Vector3.ZERO).grow(0.01)
+	var m := ArrayMesh.new()
+	if V.is_empty():
+		return m
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = V
+	arr[Mesh.ARRAY_NORMAL] = NN
+	arr[Mesh.ARRAY_TEX_UV] = UV
+	arr[Mesh.ARRAY_TEX_UV2] = UV2
+	arr[Mesh.ARRAY_COLOR] = CC
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	m.custom_aabb = bb.grow(0.6)   # (the shader spreads the quads out: a lamp can be half a metre across on screen)
+	return m
+
+
 static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Dictionary, lq := false) -> Dictionary:
 	var f := FileAccess.open(pr.mesh_lq if lq and pr.has("mesh_lq") else pr.mesh, FileAccess.READ)
 	var body := ArrayMesh.new()
@@ -1836,9 +2170,11 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 	var mesh_path: String = pr.mesh_lq if lq and pr.has("mesh_lq") else pr.mesh
 	var mesh_size := f.get_length()
 	var n_surf := f.get_32()
+	var surfs: Array = []   # [full name, P, N, idx], read first: the tail lamps' lens is sorted by where the third brake light is
+	var brake_box := AABB()
+	var has_brake := false
 	for si in n_surf:
 		var full := f.get_buffer(f.get_32()).get_string_from_utf8()
-		var sname := full.get_slice("~", 0)   # ("gloss~0b0c0e~0.00~0.42": a gloss part, drawn in the model's own material)
 		var nv := f.get_32()
 		var P := _vec3s(f.get_buffer(nv * 12), nv)
 		var N := _vec3s(f.get_buffer(nv * 12), nv)
@@ -1847,32 +2183,52 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			var tmp := idx[t + 1]
 			idx[t + 1] = idx[t + 2]
 			idx[t + 2] = tmp
+		surfs.append([full, P, N, idx])
+		if full.get_slice("~", 0) == "brake":
+			for v in P:
+				brake_box = brake_box.expand(v) if has_brake else AABB(v, Vector3.ZERO)
+				has_brake = true
+	if not lq:
+		_signals(surfs, float(sh.l), sig_l, sig_r)
+	var lamp_bins: Array = []   # (where the tail lamps are, for their far-away stand-ins: _lamp_bin)
+	lamp_bins.resize(LAMP_BINS * 2)
+	var lens_arr: Array = []    # (the lit part of the lens: the last surface of the tails, after the lamps themselves)
+	var brake_hood: SurfaceTool = null
+	for sf in surfs:
+		var full: String = sf[0]
+		var sname := full.get_slice("~", 0)   # ("gloss~0b0c0e~0.00~0.42": a gloss part, drawn in the model's own material)
+		var P: PackedVector3Array = sf[1]
+		var N: PackedVector3Array = sf[2]
+		var idx: PackedInt32Array = sf[3]
+		var nv := P.size()
 		var C := PackedColorArray()
 		C.resize(nv)
 		C.fill(Color.WHITE)
+		if sname != "glass" and sname != "glass_solid":
+			# what faces the road is in the shade of the car: the paint shader takes the vertex colour as occlusion (of the
+			# sky's light and its reflection; its alpha under 0.75 says so), so the underside of a wing, a mirror, a sill
+			# or a bumper's roll-under is not lit like the top
+			# (the floor pan, the lowest 15 cm of the gloss black, which showed the sky as a light lip under the sills and
+			# bumpers, takes next to none of it)
+			var is_pan := full.begins_with(FLOOR_PAN)
+			var pan := INF
+			if is_pan:
+				for v in P:
+					pan = minf(pan, v.y)
+			for vi in nv:
+				var k := 1.0 - 0.75 * smoothstep(0.2, 0.8, -N[vi].y)
+				if is_pan:
+					k *= lerpf(0.05, 1.0, smoothstep(pan + 0.08, pan + 0.15, P[vi].y))
+				C[vi] = Color(k, k, k, 0.5)
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = P
 		arr[Mesh.ARRAY_NORMAL] = N
 		arr[Mesh.ARRAY_COLOR] = C
 		arr[Mesh.ARRAY_INDEX] = idx
-		if sname == "head" or sname == "tail" or (sname == "headlens" and full != sname):
-			# outer ends of the lamps (and a model's own indicators): amber indicators laid just over them
-			for t in range(0, idx.size(), 3):
-				var a := P[idx[t]]
-				var b := P[idx[t + 1]]
-				var c := P[idx[t + 2]]
-				var cx := (a.x + b.x + c.x) / 3.0
-				if absf(cx) < (0.5 if sname == "tail" else 0.6):
-					continue
-				var st: SurfaceTool = sig_l if cx < 0.0 else sig_r
-				var na := N[idx[t]]
-				var nb := N[idx[t + 1]]
-				var nc := N[idx[t + 2]]
-				_tri(st, a + na * 0.003, b + nb * 0.003, c + nc * 0.003, na, nb, nc)
 		if sname == "tail":
-			if full != sname:
-				kit["tail_name"] = full   # (the model's own lamp material)
+			if not lq:
+				_lamp_bin(lamp_bins, P, N, idx)
 			var uv := PackedVector2Array()
 			uv.resize(nv)
 			uv.fill(BodyBuilder.LED_UV)
@@ -1887,17 +2243,83 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			bm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			_keep_arrays(bm, Mesh.PRIMITIVE_TRIANGLES, arr)
 			kit["brake"] = bm
-			kit["brake_name"] = full
 			continue
+		if full.begins_with(TAIL_LENS) and not lq:
+			# the tail lamps' red lens: what is of the lamps goes with them (lit with them, and brighter when braking); the
+			# third brake light's housing stays on the body, unlit, with a copy just over it lit while braking; reflectors
+			# low on a bumper stay on the body
+			var lit_i := PackedInt32Array()
+			var keep_i := PackedInt32Array()
+			var hood := _new_st()
+			var n_hood := 0
+			var chmsl := brake_box.grow(0.1)
+			var name_box := _name_box(id).grow(0.005)
+			for t in range(0, idx.size(), 3):
+				var pa := P[idx[t]]
+				var pb := P[idx[t + 1]]
+				var pc := P[idx[t + 2]]
+				var ct := (pa + pb + pc) / 3.0
+				var tri := PackedInt32Array([idx[t], idx[t + 1], idx[t + 2]])
+				if name_box.has_area() and (name_box.has_point(Vector2(pa.x, pa.y)) or name_box.has_point(Vector2(pb.x, pb.y))
+						or name_box.has_point(Vector2(pc.x, pc.y))):
+					keep_i.append_array(tri)   # (behind the car's name, which lies on the lens: the lamp bar's dark middle)
+				elif has_brake and chmsl.has_point(ct):
+					keep_i.append_array(tri)
+					_tri(hood, pa + N[idx[t]] * 0.0015, pb + N[idx[t + 1]] * 0.0015, pc + N[idx[t + 2]] * 0.0015, N[idx[t]], N[idx[t + 1]], N[idx[t + 2]])
+					n_hood += 1
+				elif ct.y < 0.5:
+					keep_i.append_array(tri)
+				else:
+					lit_i.append_array(tri)
+			if not lit_i.is_empty():
+				_lamp_bin(lamp_bins, P, N, lit_i)
+				lens_arr = arr.duplicate()
+				lens_arr[Mesh.ARRAY_INDEX] = lit_i
+			if n_hood > 0:
+				brake_hood = hood
+			if keep_i.is_empty():
+				continue
+			arr[Mesh.ARRAY_INDEX] = keep_i
 		if full == LINE_SURFACE or full.begins_with(LINE_SURFACE + "~"):
 			if not lq and line_row(mesh_path) >= 0:
 				continue   # (the shut lines: the paint shader draws them, crisply)
 		if sname == "headlens":
 			sname = "head"
+		if sname == "plate" and full != sname:
+			# the number plates: the one at the back is lit at night by its lamp (_plate_lamp), so it is a surface of its own
+			var front_i := PackedInt32Array()
+			var back_i := PackedInt32Array()
+			for t in range(0, idx.size(), 3):
+				var cz := (P[idx[t]].z + P[idx[t + 1]].z + P[idx[t + 2]].z) / 3.0
+				(back_i if cz > -float(sh.l) * 0.5 else front_i).append_array(PackedInt32Array([idx[t], idx[t + 1], idx[t + 2]]))
+			if not back_i.is_empty():
+				var ba := arr.duplicate()
+				ba[Mesh.ARRAY_INDEX] = back_i
+				body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ba)
+				_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, ba)
+				names.append(sname)
+				mat_names.append(full)
+				kit["plate_lamp"] = body.get_surface_count() - 1
+			if front_i.is_empty():
+				continue
+			arr[Mesh.ARRAY_INDEX] = front_i
 		body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, arr)
 		names.append(sname)
 		mat_names.append(full)
+	if not lens_arr.is_empty():
+		var tm: ArrayMesh = kit.get("tails", ArrayMesh.new())
+		tm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, lens_arr)
+		_keep_arrays(tm, Mesh.PRIMITIVE_TRIANGLES, lens_arr)
+		kit["tails"] = tm
+		kit["tail_lens"] = tm.get_surface_count() - 1
+	if brake_hood and kit.has("brake"):
+		var bm: ArrayMesh = kit.brake
+		var ha := brake_hood.commit_to_arrays()
+		bm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ha)
+		_keep_arrays(bm, Mesh.PRIMITIVE_TRIANGLES, ha)
+	if not lq:
+		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB())
 	# number plate on the tail
 	var bbm := BodyBuilder.new(id, pr, sh, style)
 	var plate_y: float = pr.get("plate_y", bbm.floor_y + 0.29)
@@ -2278,9 +2700,10 @@ var _body_mi: MeshInstance3D      # the shell's detailed mesh (and its light ver
 var _far_mi: MeshInstance3D
 var _surface_names: Array = []
 var _surface_names_far: Array = []
-var _tail_own: StandardMaterial3D      # a model's own tail lamps (off and braking)
+var _tail_lens_i := -1                  # which surface of _tails is the lit part of the tail lamps' lens (-1: none)
+var _far_lens_i := -1                   # ...and of the light body, its lens
 var _brake_mi: MeshInstance3D           # a model's lamps lit only while braking (its third brake light)
-var _tail_own_on: StandardMaterial3D
+var _lamp_far: MeshInstance3D           # the tail lamps seen from afar (_lamp_quads)
 var _own_cabin := false        # the cabin seen through the glass is the model's own interior (see set_inside)
 var _own_steer: MeshInstance3D  # ...and its steering wheel
 var _own_steer_base := Transform3D()
@@ -2303,7 +2726,9 @@ var paint_color := Color(0.8, 0.8, 0.82)  # its body colour (the bits that fly o
 var _sig_l: MeshInstance3D
 var _sig_r: MeshInstance3D
 var _body: Node3D
-var _wheels: Array[Node3D] = []
+var _wheels: Array[Node3D] = []     # by wheel: its knuckle (where its hub is; the front ones steer), which holds its calliper
+var _spinners: Array[Node3D] = []   # ...and what turns with the wheel, on the knuckle
+var _wheel_rs: Array[float] = []    # ...and its radius (a model with bigger tyres at the back has two)
 var _wheel_steer := 0.0  # road-wheel angle of the front wheels, radians (+ = right)
 var _wheel_r := 0.32
 var _spin := 0.0
@@ -2497,6 +2922,8 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			var pb: Array = pr_look.paint_pbr
 			M["paint"] = material_of("paint~%s~%.2f~%.2f~%.2f~%.2f~000000~0.0" % [color.to_html(false), float(pb[0]), float(pb[1]),
 				float(pb[2]) if pb.size() > 2 else 0.0, float(pb[3]) if pb.size() > 3 else 0.05], back)
+		if style.get("stripes", false) and STRIPES.has(shape_id) and M.paint is ShaderMaterial:
+			M["paint"] = _striped(M.paint, Color(String(style.get("accent", "#f3f5ef"))), STRIPES[shape_id])
 		M["cargo"] = M.paint
 		if kit.get("truck", false):
 			M["paint"] = paint(cab_color)  # tractor unit; the box keeps the main colour
@@ -2505,6 +2932,8 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		var full: Array = kit.get("mat_names", names)
 		for i in names.size():
 			var own := material_of(String(full[i]), back)   # (a part in the model's own material)
+			if i == int(kit.get("plate_lamp", -1)):
+				own = _plate_lamp(String(full[i]))
 			body.set_surface_override_material(i, own if own else M[names[i]])
 			if String(names[i]) in ["paint", "accent"]:
 				var pm := body.get_surface_override_material(i) as ShaderMaterial
@@ -2522,6 +2951,11 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		var full_lq: Array = kit_lq.get("mat_names", names_lq)
 		for i in names_lq.size():
 			var own_lq := material_of(String(full_lq[i]), back)
+			if String(full_lq[i]).begins_with(TAIL_LENS):
+				own_lq = _tail_lens("lit")   # (the light body's lens is lit with the tail lamps: from afar it is the lamp)
+				_far_lens_i = i
+			elif i == int(kit_lq.get("plate_lamp", -1)):
+				own_lq = _plate_lamp(String(full_lq[i]))
 			if back.a > 0.0 and String(names_lq[i]) == "glass":
 				own_lq = _glass_solid()   # (a model's interior is drawn only as far as its detailed body: past that the glass is dark)
 			far.set_surface_override_material(i, own_lq if own_lq else M[names_lq[i]])
@@ -2561,16 +2995,27 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		_body.add_child(_own_steer)
 		_lod(_own_steer, 0.0, float(kit.get("lod_near", LOD_NEAR)))   # (with the interior)
 
-	_tail_own = material_of(String(kit.get("tail_name", ""))) as StandardMaterial3D
-	if _tail_own:   # the model's own tail lamps, and the same lit harder when braking
-		_tail_own_on = _tail_own.duplicate() as StandardMaterial3D
-		_tail_own_on.emission_energy_multiplier = _tail_own.emission_energy_multiplier * 1.8
-	_tails = _light(kit.tails, _tail_own if _tail_own else _tail_mat(false))
-	if kit.has("brake"):   # the third brake light, lit only while braking
-		_brake_mi = _light(kit.brake, material_of(String(kit.brake_name)))
+	# the tail lamps: the lamps themselves, and the lit part of their red lens (the last surface, when the model has one)
+	var lnear := float(kit.get("lod_near", LOD_NEAR))
+	_tail_lens_i = int(kit.get("tail_lens", -1))
+	_tails = _light(kit.tails, null)
+	_dress_tails(false)
+	if _tail_lens_i >= 0:
+		_lod(_tails, 0.0, lnear)   # (past that, the light body's own lens, lit the same, and the far lamps)
+	if kit.has("brake"):   # the third brake light (and a copy of its housing's lens), lit only while braking
+		_brake_mi = _light(kit.brake, null)
+		var nb := (kit.brake as ArrayMesh).get_surface_count()
+		_brake_mi.set_surface_override_material(0, _tail_mat(true))
+		for i in range(1, nb):
+			_brake_mi.set_surface_override_material(i, _tail_lens("brake"))
 		_brake_mi.visible = false
-	_sig_l = _light(kit.sig_l, lamp(Color("#ffaa18"), 5.0))
-	_sig_r = _light(kit.sig_r, lamp(Color("#ffaa18"), 5.0))
+	var tf: ArrayMesh = kit.get("tail_far")
+	if tf and tf.get_surface_count() > 0:   # the tail lamps from afar: never less than a pixel or two
+		_lamp_far = _light(tf, _lamp_far_mat())
+		_lamp_far.set_instance_shader_parameter("near", lnear)
+		_lod(_lamp_far, lnear, DRAW_DISTANCE)
+	_sig_l = _light(kit.sig_l, _signal_mat())
+	_sig_r = _light(kit.sig_r, _signal_mat())
 	_sig_l.visible = false
 	_sig_r.visible = false
 
@@ -2583,20 +3028,46 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	var factory := rim_style == "factory" and not own_wheels.is_empty()   # the model's own wheels and brake callipers
 	if rim_style == "factory" and not factory:
 		rim_style = "5spoke"
+	if factory and not style.has("rim_color"):   # (the model's own wheels in the colour it gives them, near and far)
+		var own_rim := _factory_rim(own_wheels[0][0])
+		if not own_rim.is_empty():
+			rim_col = own_rim[1]
 	var wkit: Array = [] if factory or kit.get("truck", false) else wheel_kit(rim_style)   # (one of the workshop's designs; the lorry keeps its own)
 	# the model's own wheels and the workshop's designs are as detailed as the body: past where it hands over, a plain wheel
 	var wnear: float = float(kit.get("lod_near", LOD_NEAR)) if factory or not wkit.is_empty() else LOD_NEAR
 	for p in kit.wheels:
 		var ww: float = p[2] if p.size() > 2 else kit.ww
+		var wr := float(kit.r)        # this wheel's own radius...
+		var w_frac := rim_frac        # ...and its rim's, as a fraction of it
+		# the knuckle: where the wheel's hub is, turning with the steering (the front axle) and holding the brake calliper;
+		# what turns with the wheel is on `sp`
 		var wn := Node3D.new()
 		wn.position = Vector3(p[0], kit.r, p[1])
+		var sp := Node3D.new()
+		wn.add_child(sp)
 		var rim_r: float = float(kit.r) * rim_frac
 		var mirror := 1.0 if float(p[0]) < 0.0 else -1.0   # (a design's face looks to -x: the outside of a left wheel)
 		var mi := MeshInstance3D.new()
 		if factory:
-			mi.mesh = _nearest_part(own_wheels, wn.position)[0]
+			# the model's own wheel, where the model has it: a car with bigger tyres at the back has its front hubs lower and its
+			# rear ones higher than the average the profile gives, and each tyre then stands on the road
+			var own: Array = _nearest_part(own_wheels, wn.position)
+			mi.mesh = own[0]
+			wn.position = own[1]
 			dress(mi)
-			wn.add_child(mi)
+			var ft := _factory_tyre(mi.mesh as ArrayMesh)
+			if not ft.is_empty():
+				mi.set_surface_override_material(ft[0], _tyre_mat(ft[1]))
+				var dims: Vector4 = ft[1]
+				wr = dims.z
+				ww = dims.x * 2.0
+				w_frac = dims.y / dims.z
+			# the rim in the car's wheel finish, as the workshop's designs are: a lacquered alloy (a dark one keeps its
+			# sheen and the horizon in it rather than going black) or polished chrome
+			var fr := _factory_rim(mi.mesh as ArrayMesh)
+			if not fr.is_empty():
+				mi.set_surface_override_material(fr[0], _alloy(rim_col, true))
+			sp.add_child(mi)
 		elif not wkit.is_empty():
 			# one of the workshop's designs, fitted to this car's own rims and tyre width, in a tyre made for it
 			var sz := wheel_kit_size()
@@ -2604,57 +3075,59 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			mi.mesh = wkit[0]
 			mi.scale = Vector3(ww / float(sz.width) * mirror, s_r, s_r)
 			_dress_kit(mi, rim_col)
-			wn.add_child(mi)
+			sp.add_child(mi)
 			var ty := MeshInstance3D.new()
 			ty.mesh = _designer_tyre(float(kit.r), rim_r, ww)
-			wn.add_child(ty)
+			sp.add_child(ty)
 			_lod(ty, 0.0, wnear)
 		else:
 			mi.mesh = _wheel_mesh(kit.r, ww, rim_style, rim_frac)
 			mi.set_surface_override_material(1, _rim_mat(rim_style, rim_col))
-			wn.add_child(mi)
-		var mf := MeshInstance3D.new()
-		mf.mesh = _wheel_mesh(kit.r, ww, rim_style, rim_frac, true)
+			sp.add_child(mi)
+		var mf := MeshInstance3D.new()   # (the far wheel: this one's size, in its colour)
+		mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true)
 		mf.set_surface_override_material(1, _rim_mat(rim_style, rim_col, true))
-		wn.add_child(mf)
+		sp.add_child(mf)
 		_lod(mi, 0.0, wnear)
 		_lod(mf, wnear, DRAW_DISTANCE)
 		add_child(wn)  # wheels stay level when the body rolls
 		_wheels.append(wn)
+		_spinners.append(sp)
+		_wheel_rs.append(wr)
 		_gone.append(false)
 		_calipers.append(null)
+		# the brake calliper is on the knuckle: it steers with the wheel, but does not turn with it
 		if factory and own_parts.has("calipers"):
 			var cp: Array = _nearest_part(own_parts.calipers, wn.position)
 			var mc := MeshInstance3D.new()
 			mc.mesh = cp[0]
 			dress(mc)
-			mc.position = cp[1]
+			mc.position = (cp[1] as Vector3) - wn.position
 			_lod(mc, 0.0, wnear)
-			add_child(mc)
+			wn.add_child(mc)
 			_calipers[_calipers.size() - 1] = mc
 		elif not wkit.is_empty() and wkit[1] != null:
-			# the design's own brake calliper, where its disc is: fixed to the car (it does not turn with the wheel)
+			# the design's own brake calliper, where its disc is
 			var kc := MeshInstance3D.new()
 			kc.mesh = wkit[1]
 			kc.material_override = _car_shader_mat("caliper|" + cal_col, {"base_color": Color(cal_col), "metallic": 0.1,
 				"roughness": 0.3, "coat": 0.8, "reflect_amount": 0.7, "reflect_f0": 0.05})
 			var csz := wheel_kit_size()
 			kc.scale = Vector3(ww / float(csz.width) * mirror, rim_r / float(csz.rim), rim_r / float(csz.rim))
-			kc.position = wn.position
 			_lod(kc, 0.0, wnear)
-			add_child(kc)
+			wn.add_child(kc)
 			_calipers[_calipers.size() - 1] = kc
 		elif not kit.get("truck", false):
-			# brake caliper: fixed to the car, curving round the disc behind the spokes
+			# brake caliper: curving round the disc behind the spokes
 			var cal := MeshInstance3D.new()
 			cal.mesh = _caliper_mesh(kit.r * rim_frac * 0.8, 0.055)
 			cal.material_override = _car_shader_mat("caliper|" + cal_col, {"base_color": Color(cal_col), "metallic": 0.1,
 				"roughness": 0.3, "coat": 0.8, "reflect_amount": 0.7, "reflect_f0": 0.05})
 			var outward := signf(p[0])
-			cal.position = Vector3(p[0] + outward * (ww / 2.0 - 0.012 - 0.085 + 0.045), kit.r, p[1])
+			cal.position = Vector3(outward * (ww / 2.0 - 0.012 - 0.085 + 0.045), 0.0, 0.0)
 			cal.rotation.x = 0.35
 			_lod(cal, 0.0, LOD_NEAR)
-			add_child(cal)
+			wn.add_child(cal)
 			_calipers[_calipers.size() - 1] = cal
 
 	if style.has("plate") or style.has("badge"):
@@ -2798,11 +3271,18 @@ static func set_night(k: float, sun_dir: Vector3, zenith: Color = DAY_ENV.env_ze
 	_beam()
 	_beam_mat.albedo_color = Color(1, 1, 1, k)
 	lamp(Color("#fff6d8"), 2.0).emission_energy_multiplier = lerpf(2.0, 7.0, k)
-	_tail_mat(false).emission_energy_multiplier = lerpf(0.9, 2.6, k)
+	for on in [false, true]:
+		_tail_mat(on)   # (each takes up `night` itself)
+	for lv in LENS_GLOW:
+		_tail_lens(lv)
+	for key in _mats:
+		if String(key).begins_with("plate_lamp|"):
+			(_mats[key] as ShaderMaterial).set_shader_parameter("lamp_glow", PLATE_LAMP * k)
+	_lamp_far_mat()
 	for halo in [false, true]:
 		_headlens_mat(halo).emission_energy_multiplier = lerpf(2.2, 6.0, k)
 	for bl in _beam_lamps:
-		(bl[0] as StandardMaterial3D).emission_energy_multiplier = float(bl[1]) * lerpf(BEAM_DAY, 1.0, k)
+		(bl[0] as ShaderMaterial).set_shader_parameter("lamp_glow", (bl[1] as Vector3) * lerpf(float(bl[2]), 1.0, k))
 	if _mirror_mat:
 		_mirror_mat.albedo_color = Color.WHITE.lerp(Color(0.22, 0.22, 0.25), k)
 	for key in _mats:
@@ -3184,8 +3664,71 @@ static func _grille_mat() -> StandardMaterial3D:
 	return _mats[key]
 
 
+## The tail lamps' light: one red for every car's tail lamps, one brighter while braking (and the third brake light).
+## Pure red, with no green in it: the tone mapping turns a red with any green in it orange, then peach, then white, the
+## brighter it is. So a lamp is only so bright, and braking shows mostly as more of it lighting (its whole lens: _tail_lens).
+## set_night turns both up after dark, enough to glow.
+const TAIL_RED := Color(1.0, 0.0, 0.015)
+const TAIL_GLOW := [1.0, 1.3]    # the tail lamps by day, at night
+const BRAKE_GLOW := [1.5, 2.0]   # ...and braking
+const LENS_GLOW := {"off": [0.0, 0.0], "lit": [0.1, 0.5], "brake": [0.85, 1.1]}   # their lens (_tail_lens)
+const FAR_GLOW := [[0.3, 1.0], [1.6, 2.2]]   # the far lamps (_lamp_far_mat): tail, braking; by day, at night
+
+
 static func _tail_mat(on: bool) -> StandardMaterial3D:
-	return _lens("tail_on", CarTextures.taillight(), 5.0) if on else _lens("tail_off", CarTextures.taillight(), 0.9)
+	var key := "tail_lamp|%s" % on
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color("#b0101a")
+		m.roughness = 0.2
+		m.emission_enabled = true
+		m.emission = TAIL_RED
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_mats[key] = m
+	var g: Array = BRAKE_GLOW if on else TAIL_GLOW
+	(_mats[key] as StandardMaterial3D).emission_energy_multiplier = lerpf(g[0], g[1], night)
+	return _mats[key]
+
+
+## The tail lamps' lens: red glass (in the car paint shader, so it mirrors the sky as glass does) with the lamp's light
+## behind it: "off" never lit (the third brake light's housing, reflectors low on a bumper), "lit" with the tail lamps
+## (a faint glow by day, a glowing lamp at night), "brake" while braking. Shared by every car.
+static func _tail_lens(level: String) -> ShaderMaterial:
+	var m := _car_shader_mat("tail_lens|" + level, {"base_color": Color("#640812"), "metallic": 0.0, "roughness": 0.08, "coat": 1.0,
+		"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.04, "metal_tint": 0.0}, true)
+	var g: Array = LENS_GLOW[level]
+	m.set_shader_parameter("lamp_glow", Vector3(TAIL_RED.r, TAIL_RED.g, TAIL_RED.b) * lerpf(g[0], g[1], night))
+	return m
+
+
+## The rear number plate of a model, lit at night by the plate lamp over it (the model's own plate material, glowing a warm
+## white as the headlights come on: set_night).
+const PLATE_LAMP := Vector3(1.0, 0.9, 0.75) * 0.35
+
+
+static func _plate_lamp(full: String) -> Material:
+	var key := "plate_lamp|" + full
+	if not _mats.has(key):
+		var src := material_of(full)
+		if not src is ShaderMaterial:
+			return src
+		_mats[key] = (src as ShaderMaterial).duplicate()
+	(_mats[key] as ShaderMaterial).set_shader_parameter("lamp_glow", PLATE_LAMP * night)
+	return _mats[key]
+
+
+## The far tail lamps' material (shaders/car_lamp_far.gdshader), shared; each car says whether it is braking.
+static func _lamp_far_mat() -> ShaderMaterial:
+	var key := "lamp_far"
+	if not _mats.has(key):
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/car_lamp_far.gdshader")
+		m.set_shader_parameter("lamp_color", Vector3(TAIL_RED.r, TAIL_RED.g, TAIL_RED.b))
+		_mats[key] = m
+	var lm := _mats[key] as ShaderMaterial
+	lm.set_shader_parameter("level_tail", lerpf(FAR_GLOW[0][0], FAR_GLOW[0][1], night))
+	lm.set_shader_parameter("level_brake", lerpf(FAR_GLOW[1][0], FAR_GLOW[1][1], night))
+	return lm
 
 
 static func _shadow() -> PlaneMesh:
@@ -3215,12 +3758,22 @@ func set_brake(on: bool) -> void:
 	if on == _braking:
 		return
 	_braking = on
-	if _tail_own:
-		_tails.material_override = _tail_own_on if on else _tail_own
-	else:
-		_tails.material_override = _tail_mat(on)
+	if _lamps_out:
+		return   # (smashed lamps stay dark: break_lamps)
+	_dress_tails(on)
 	if _brake_mi:
-		_brake_mi.visible = on and not _lamps_out
+		_brake_mi.visible = on
+	if _lamp_far:
+		_lamp_far.set_instance_shader_parameter("lit", 1.0 if on else 0.0)
+
+
+## The tail lamps' materials, lit or braking: the lamps and their lens, near and (the lens) on the light body.
+func _dress_tails(on: bool) -> void:
+	var lens := _tail_lens("brake" if on else "lit")
+	for i in _tails.mesh.get_surface_count():
+		_tails.set_surface_override_material(i, lens if i == _tail_lens_i else _tail_mat(on))
+	if _far_mi and _far_lens_i >= 0:
+		_far_mi.set_surface_override_material(_far_lens_i, lens)
 
 
 ## dir: -1 left, 1 right, 0 off. lit toggles the blink phase.
@@ -3329,7 +3882,7 @@ func wheel_contacts() -> Array[Vector3]:
 	var out: Array[Vector3] = []
 	for i in _wheels.size():
 		if not _gone[i]:
-			out.append(_wheels[i].global_position - global_transform.basis.y * _wheel_r)
+			out.append(_wheels[i].global_position - global_transform.basis.y * _wheel_rs[i])
 	return out
 
 
@@ -3437,8 +3990,12 @@ func break_lamps() -> void:
 				mi.set_surface_override_material(i, dull)
 	if _tails:
 		_tails.material_override = mat(Color("#3a1210"), 0.0, 0.5)
+	if _far_mi and _far_lens_i >= 0:
+		_far_mi.set_surface_override_material(_far_lens_i, mat(Color("#3a1210"), 0.0, 0.5))
 	if _brake_mi:
 		_brake_mi.visible = false
+	if _lamp_far:
+		_lamp_far.set_instance_shader_parameter("lit", -1.0)
 
 
 ## The number plate comes off with a hard knock.
@@ -3685,16 +4242,17 @@ func spin(v: float, dt: float) -> void:
 	if _spin == _applied_spin and _wheel_steer == _applied_steer:
 		return  # nothing turned since last time
 	_applied_spin = _spin
+	# the wheels turn on their knuckles, and the front knuckles steer (with the brake callipers on them)
+	var b_spin := Basis(Vector3.RIGHT, _spin)
+	var steered := _wheel_steer != _applied_steer
 	_applied_steer = _wheel_steer
-	# (the same turn as setting rotation.x and rotation.y on each wheel, in one go, worked out once for the
-	# wheels that steer and once for the ones that do not)
-	var b_front := Basis.from_euler(Vector3(_spin, -_wheel_steer, 0.0))
-	var b_rear := Basis.from_euler(Vector3(_spin, 0.0, 0.0))
+	var b_steer := Basis(Vector3.UP, -_wheel_steer)
 	for i in _wheels.size():
 		if _gone[i]:
 			continue
-		var wn := _wheels[i]
-		wn.transform = Transform3D(b_front if _wheel_front[i] else b_rear, wn.position)
+		_spinners[i].basis = b_spin
+		if steered and _wheel_front[i]:
+			_wheels[i].basis = b_steer
 
 
 ## Turn the front wheels to a road-wheel angle (radians, + = right).

@@ -3297,7 +3297,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	if kit.has("brake"):   # the third brake light (and a copy of its housing's lens), lit only while braking
 		_brake_mi = _light(kit.brake, null)
 		var nb := (kit.brake as ArrayMesh).get_surface_count()
-		_brake_mi.set_surface_override_material(0, _tail_mat(true))
+		_brake_mi.set_surface_override_material(0, _chmsl_mat())
 		for i in range(1, nb):
 			_brake_mi.set_surface_override_material(i, _tail_lens("brake"))
 		_brake_mi.visible = false
@@ -3583,6 +3583,7 @@ static func set_night(k: float, sun_dir: Vector3, zenith: Color = DAY_ENV.env_ze
 	lamp(Color("#fff6d8"), 2.0).emission_energy_multiplier = lerpf(2.0, 7.0, k)
 	for on in [false, true]:
 		_tail_mat(on)   # (each takes up `night` itself)
+	_chmsl_mat()
 	for lv in LENS_GLOW:
 		_tail_lens(lv)
 	for key in _mats:
@@ -4009,6 +4010,20 @@ static func _tail_mat(on: bool) -> StandardMaterial3D:
 		_mats[key] = m
 	var g: Array = BRAKE_GLOW if on else TAIL_GLOW
 	(_mats[key] as StandardMaterial3D).emission_energy_multiplier = lerpf(g[0], g[1], night)
+	return _mats[key]
+
+
+## The third brake light: the braking red, drawn after the glass. Many stand just inside the rear window, and drawn
+## before it they took its tint and the sky in it over them, and read pink by day. As a see-through material (that it
+## is not: alpha 1) it is drawn after the glass, which leaves no depth, and still behind the roof that does.
+static func _chmsl_mat() -> StandardMaterial3D:
+	var key := "tail_lamp|chmsl"
+	if not _mats.has(key):
+		var m := _tail_mat(true).duplicate() as StandardMaterial3D
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.render_priority = 1
+		_mats[key] = m
+	(_mats[key] as StandardMaterial3D).emission_energy_multiplier = _tail_mat(true).emission_energy_multiplier
 	return _mats[key]
 
 

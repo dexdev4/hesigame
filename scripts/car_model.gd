@@ -2266,6 +2266,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			var hw := _truck_hardware(sname)
 			if not hw.is_empty():
 				_append_arrays(arr, hw)
+			if sname == "chrome" and lq:
+				_append_arrays(arr, _truck_hardware("mirror_far"))
 				P = arr[Mesh.ARRAY_VERTEX]
 				N = arr[Mesh.ARRAY_NORMAL]
 				idx = arr[Mesh.ARRAY_INDEX]
@@ -2371,6 +2373,13 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			mat_names.append(CHIN_SURFACE)
 	if pr.get("truck", false):
 		var ta := _truck_lamps(kit, body, names, mat_names, lq)
+		if not lq:   # (its mirrors' glass, in the cars' mirror glass: a surface of its own)
+			var ma := (_truck_hardware("mirror") as Array).duplicate()
+			ma[Mesh.ARRAY_INDEX] = PackedInt32Array(range((ma[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()))
+			body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ma)
+			_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, ma)
+			names.append("chrome")
+			mat_names.append(MIRROR_SURFACE)
 		if not lq:   # (its lamp clusters' lit strips, for the far-away stand-ins as any car's)
 			var tP: PackedVector3Array = ta[Mesh.ARRAY_VERTEX]
 			_lamp_bin(lamp_bins, tP, ta[Mesh.ARRAY_NORMAL], PackedInt32Array(range(tP.size())))
@@ -2610,6 +2619,7 @@ static func _style_extras(id: String, style: Dictionary, pr: Dictionary, station
 const TAIL_SURFACE := "tail~ff2616~0.00~0.20~0.00~0.00~ff4130~7.0~0~0"     # a tail lamp's lit strip
 const LENS_SURFACE := "dark~2a0305~0.00~0.05~1.00~0.03~000000~0.0~0~0"     # ...and the red lens round it
 const AMBER_SURFACE := "dark~6a3404~0.00~0.05~1.00~0.03~000000~0.0~0~0"    # an indicator's amber lens
+const MIRROR_SURFACE := "chrome~a0a7ae~1.00~0.03~0.00~0.00~000000~0.0~0~0"  # a door mirror's glass
 
 
 ## The corner of the box round points P: the lowest (or with `high`, the highest) x, y and z.
@@ -2656,17 +2666,21 @@ const TRUCK_LENS_Z := 0.0255
 
 
 ## The lorry's hardware for one of its surfaces (arrays, built once; [] for a surface that gets none). In "dark": the housings
-## of its rear lamp clusters, a bracket behind the number plate, and the cab's mirrors on their arms. In "chrome": the
-## mirrors' glass and the reversing lamps. In "headlens" (amber lenses): the rear indicators. ~130 triangles.
+## of its rear lamp clusters, a bracket behind the number plate, and the cab's mirrors on their arms, each head with a rim
+## standing proud round its glass. In "chrome": the reversing lamps. In "headlens" (amber lenses): the rear indicators.
+## "mirror" is the mirrors' glass, set into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far",
+## for the light body, is the same glass darkened in its vertex colour, laid in with the chrome). ~230 triangles.
 static var _truck_parts := {}
 
 
 static func _truck_hardware(sname: String) -> Array:
-	if not sname in ["dark", "chrome", "headlens"]:
+	if not sname in ["dark", "chrome", "headlens", "mirror", "mirror_far"]:
 		return []
 	if _truck_parts.has(sname):
 		return _truck_parts[sname]
 	var st := _new_st()
+	if sname == "mirror_far":
+		st.set_color(Color(0.45, 0.45, 0.45))   # (the chrome's reflection darkened to about the mirror glass's)
 	var back := Vector3(0, 0, 1)
 	var lx0: float = TRUCK_LAMP_X[0]
 	var lx1: float = TRUCK_LAMP_X[1]
@@ -2679,9 +2693,14 @@ static func _truck_hardware(sname: String) -> Array:
 				for y in [1.98, 2.32]:   # the mirror's two arms, out from the cab's side
 					_box(st, Vector3(s * 1.27, y, -10.4), Vector3(0.24, 0.026, 0.026))
 				_box(st, Vector3(s * 1.47, 2.15, -10.42), Vector3(0.22, 0.42, 0.06))   # (its head: a tall lorry mirror)
+				for y in [1.9475, 2.3525]:   # (its rim, 1.5 cm wide and 6 mm proud of the head's back)
+					_box(st, Vector3(s * 1.47, y, -10.387), Vector3(0.22, 0.015, 0.006))
+				for x in [1.3675, 1.5725]:
+					_box(st, Vector3(s * x, 2.15, -10.387), Vector3(0.015, 0.39, 0.006))
+			"mirror", "mirror_far":   # (the glass, inside the rim, 5 mm behind its edge)
+				var gz := -10.389
+				_quad(st, Vector3(s * 1.375, 1.955, gz), Vector3(s * 1.565, 1.955, gz), Vector3(s * 1.565, 2.345, gz), Vector3(s * 1.375, 2.345, gz), back)
 			"chrome":
-				var gz := -10.42 + 0.031
-				_quad(st, Vector3(s * 1.375, 1.96, gz), Vector3(s * 1.565, 1.96, gz), Vector3(s * 1.565, 2.34, gz), Vector3(s * 1.375, 2.34, gz), back)
 				_quad(st, Vector3(s * (lx0 + 0.01), 0.6, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.1), 0.6, TRUCK_LENS_Z),
 					Vector3(s * (lx0 + 0.1), 0.67, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.01), 0.67, TRUCK_LENS_Z), back)
 			"headlens":

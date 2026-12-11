@@ -1969,6 +1969,10 @@ static func has_factory_wheels(shape_id: String) -> bool:
 	return PROFILES.get(shape_id, {}).has("parts")
 
 
+## The models' gloss black, their floor pan and trim in one (see _mesh_kit).
+const FLOOR_PAN := "gloss~0d0e10~"
+
+
 ## The designer's red tail-lamp lens (its "tl"): lit with the tail lamps (_tail_lens).
 const TAIL_LENS := "dark~2a0305"
 ## ...and its amber lens (indicators and side repeaters): lit by set_signal (_signals).
@@ -2163,6 +2167,22 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 		var C := PackedColorArray()
 		C.resize(nv)
 		C.fill(Color.WHITE)
+		if sname != "glass" and sname != "glass_solid":
+			# what faces the road is in the shade of the car: the paint shader takes the vertex colour as occlusion (of the
+			# sky's light and its reflection; its alpha under 0.75 says so), so the underside of a wing, a mirror, a sill
+			# or a bumper's roll-under is not lit like the top
+			# (the floor pan, the lowest 15 cm of the gloss black, which showed the sky as a light lip under the sills and
+			# bumpers, takes next to none of it)
+			var is_pan := full.begins_with(FLOOR_PAN)
+			var pan := INF
+			if is_pan:
+				for v in P:
+					pan = minf(pan, v.y)
+			for vi in nv:
+				var k := 1.0 - 0.75 * smoothstep(0.2, 0.8, -N[vi].y)
+				if is_pan:
+					k *= lerpf(0.05, 1.0, smoothstep(pan + 0.08, pan + 0.15, P[vi].y))
+				C[vi] = Color(k, k, k, 0.5)
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = P

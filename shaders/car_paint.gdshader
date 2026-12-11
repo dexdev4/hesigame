@@ -283,12 +283,23 @@ void fragment() {
 		metal_p *= 1.0 - gap;
 		pat_dark = max(pat_dark, max(gap, gap_shade * 0.6));
 	}
-	ALBEDO = albedo * ao;
 	METALLIC = metal_p;
 	ROUGHNESS = rough_p;
 	CLEARCOAT = coat_p;
 	CLEARCOAT_ROUGHNESS = coat_roughness;
 	SPECULAR = 0.5;
+	if (COLOR.a < 0.75) {
+		// a model's body (CarModel._mesh_kit): its vertex colour is the shade of what faces the road, out of the sky and
+		// under the car (where the sun's shadow misses its thin edges), so it takes the light of neither: a sill's roll-
+		// under and the floor pan's edge do not shine in a low sun
+		ALBEDO = albedo;
+		AO = occ;
+		AO_LIGHT_AFFECT = 0.0;
+		SPECULAR = 0.5 * occ;
+		CLEARCOAT = coat_p * occ;
+	} else {
+		ALBEDO = albedo * ao;
+	}
 
 	vec3 n_w = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 v_w = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
@@ -306,7 +317,7 @@ void fragment() {
 	}
 	vec3 tint = mix(vec3(1.0), albedo, metal_tint);
 	// less of the surroundings reaches surfaces deep in the arches and low down
-	EMISSION = env * tint * f * reflect_amount * mix(1.0, occ, 0.85) * (1.0 - pat_dark);
+	EMISSION = env * tint * f * reflect_amount * mix(1.0, occ, COLOR.a < 0.75 ? 1.0 : 0.85) * (1.0 - pat_dark);
 	if (candy > 0.0) {
 		// the bright metal under the lacquer glows through it in the middle of each panel, in the lacquer's colour
 		EMISSION += albedo * candy * 0.3 * pow(ndv0, 1.5) * occ;

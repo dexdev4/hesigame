@@ -10,8 +10,14 @@ edge each moved their side of it to a point of their own (gaps along every windo
   edge where the glass meets the paint, a hard edge) goes to one point, so nothing that was closed opens;
 - a cell keeps a point per surface (a decal or a trim stays off the paint under it), per side (the points that face
   against the way most of the cell faces, the far skin of a wing, get their own) and per layer along that way;
-- a thin piece (a roof rail, a wing's post, a mirror, an exhaust tip) keeps a point per way it faces (its top and its
-  sides), and the number plate and the lamps (plate~, tail~, brake~) are merged only on a fine grid: a plate stays a plate;
+- a point that takes in the edge where two surfaces meet (paint and a trim, the glass) stands on that edge, at the middle
+  of the cell's run of it: at the middle of all its points, an edge across the cells became a staircase of 11 cm steps
+  (the black trims round the wheel arches, a pillar beside the glass); it costs no triangle;
+- a thin piece (a roof rail, a wing's post, a mirror) keeps a point per way it faces (its top and its sides), and the
+  number plate and the lamps (plate~, tail~, brake~) are merged only on a fine grid: a plate stays a plate; and an exhaust
+  (its steel tip and the soot and bore in it, which the converter marks) on one TIP times finer: on the coarse grid a tip,
+  a few centimetres across, fell into one or two cells and its dark bore into the steel, a solid silver stud (its pipe,
+  whose end is inside the tip, stays a thin piece);
 - the normals are summed only over corners that face the same way, so a hard edge stays hard;
 - a triangle the merge turns over is left out (it would show its back), and the triangles a merge makes the same (many
   small ones of a flat patch) are drawn once.
@@ -28,6 +34,8 @@ import numpy as np
 
 EXACT = ("plate", "tail", "brake")   # (surfaces merged only on a fine grid)
 THIN = 2.0   # (a piece less than THIN cells across both ways is thin)
+TIP = 4.0   # (an exhaust is merged on a grid TIP times finer: open, its ring whole)
+TAIL = 0.5   # (an exhaust's pieces: those of its marked corners this near the tail, metres, under THIN cells every way)
 LAYER = 0.3   # (points of a cell this many cells apart along the way they face are two layers)
 
 
@@ -57,9 +65,11 @@ def _pieces(tri, n):
         lab = new
 
 
-def weld(names, res, grid, fine=5):
+def weld(names, res, grid, fine=5, exhaust=None):
     """res: surface name -> (positions (n*3, 3), normals), a triangle's corners in turn. Gives [(name, P, N, idx)] for the
-    surfaces that keep a triangle, in the order of names. The plate and the lamps are merged on a grid fine times finer."""
+    surfaces that keep a triangle, in the order of names. The plate and the lamps are merged on a grid fine times finer, and
+    the exhausts on one TIP times finer: exhaust, surface name -> whether each corner is an exhaust's (a piece with one is,
+    where it is small and at the tail)."""
     names = list(names)
     P = np.concatenate([res[k][0] for k in names]).astype(np.float64)
     Nn = np.concatenate([res[k][1] for k in names]).astype(np.float64)
@@ -80,9 +90,11 @@ def weld(names, res, grid, fine=5):
     un = _group_sum(pu, fa, U)
     wt = np.bincount(pu, weights=np.linalg.norm(fa, axis=1), minlength=U)
     un /= np.maximum(np.linalg.norm(un, axis=1, keepdims=True), 1e-12)
-    # how each position is merged: the plate and the lamps on a grid `fine` times finer (level 2), a thin piece (a roof rail,
-    # a wing's post, a mirror, an exhaust tip: under THIN cells across both ways) apart from the rest (level 1)
+    # how each position is merged: the plate and the lamps on a grid `fine` times finer (level 2), an exhaust's tip on one TIP
+    # times finer (level 3), a thin piece (a roof rail, a wing's post, a mirror: under THIN cells across both ways) apart from
+    # the rest (level 1)
     level = np.zeros(U, np.int64)
+    rear = upos[:, 2].max()
     start = 0
     for i, k in enumerate(names):
         n = len(res[k][0])
@@ -100,10 +112,17 @@ def weld(names, res, grid, fine=5):
         np.maximum.at(hi, pc, upos[pts])
         thin = np.sort(hi - lo, 1)[:, 1] < THIN * grid
         level[pts[thin[pc]]] = np.maximum(level[pts[thin[pc]]], 1)
+        if exhaust is not None and k in exhaust and np.any(exhaust[k]):   # (an exhaust: on its own fine grid)
+            mark = np.zeros(U, bool)
+            mark[tu.reshape(-1)[np.asarray(exhaust[k], bool)]] = True
+            ex = np.zeros(len(lo), bool)
+            ex[pc[mark[pts]]] = True
+            ex &= (np.max(hi - lo, 1) < THIN * grid) & (hi[:, 2] > rear - TAIL)
+            level[pts[ex[pc]]] = 3
     own = np.full(U, len(names))
     np.minimum.at(own, pu, S)
     # the positions of a cell (of the first surface that has them), and the way most of them face
-    cell = np.round(upos / np.array([grid, grid, grid / fine])[level][:, None]).astype(np.int64)
+    cell = np.round(upos / np.array([grid, grid, grid / fine, grid / TIP])[level][:, None]).astype(np.int64)
     _, gid = np.unique(np.concatenate([cell, level[:, None], own[:, None]], 1), axis=0, return_inverse=True)
     gid = gid.reshape(-1)
     G = gid.max() + 1
@@ -118,7 +137,7 @@ def weld(names, res, grid, fine=5):
     _, pc = np.unique(np.stack([gid, side], 1), axis=0, return_inverse=True)
     pc = pc.reshape(-1)
     # ...and of those, the ones that lie a layer apart along that way (a wing over the boot lid, a sill under a skirt)
-    d = np.sum(upos * ax[gid], 1) / np.array([grid, grid, grid / fine])[level]
+    d = np.sum(upos * ax[gid], 1) / np.array([grid, grid, grid / fine, grid / TIP])[level]
     o = np.lexsort((d, pc))
     new = np.ones(U, bool)
     new[1:] = (pc[o][1:] != pc[o][:-1]) | (np.diff(d[o]) > LAYER)
@@ -126,6 +145,13 @@ def weld(names, res, grid, fine=5):
     cl[o] = np.cumsum(new) - 1
     C = cl.max() + 1
     cpos = _group_sum(cl, upos, C) / np.bincount(cl, minlength=C)[:, None]
+    # ...but a point with a run of the edge between two surfaces in it stands on that edge (at the middle of its run), so
+    # the edge is a line through the cells, not a staircase round them
+    top = np.full(U, -1)
+    np.maximum.at(top, pu, S)
+    edge = (top != own) & (level == 0)
+    ne = np.bincount(cl, weights=edge.astype(np.float64), minlength=C)
+    cpos = np.where((ne > 0)[:, None], _group_sum(cl, upos * edge[:, None], C) / np.maximum(ne, 1.0)[:, None], cpos)
     # a vertex: a point and a surface, its normal the sum of its corners'; corners far off that (a hard edge, the corner
     # of a box) are vertices of their own, by the way they face
     vc = cl[pu]

@@ -2600,6 +2600,8 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		M["cargo"] = M.paint
 		if kit.get("truck", false):
 			M["paint"] = paint(cab_color)  # tractor unit; the box keeps the main colour
+		if String(style.get("livery", "")) == "police":
+			M["paint"] = police_paint(M.paint, shape_id)   # (black wings, bonnet and boot; the doors and roof in the paint)
 		var names: Array = kit.surfaces
 		_surface_names = names
 		var full: Array = kit.get("mat_names", names)
@@ -2797,6 +2799,14 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 				_body.add_child(mi)
 				_lod(mi, 0.0, BADGE_RANGE)
 				_badge_parts.append(mi)
+	if String(style.get("livery", "")) == "police" and POLICE_LIVERY.has(shape_id):
+		# POLICE along the front doors, on both sides
+		var lv: Dictionary = POLICE_LIVERY[shape_id]
+		var side := _side_x(body.mesh as ArrayMesh, _surface_names, float(lv.name_y), float(lv.name_z))
+		for mi: MeshInstance3D in CarLettering.door("POLICE", side, float(lv.name_y), float(lv.name_z)):
+			_body.add_child(mi)
+			_lod(mi, 0.0, 60.0)
+			_badge_parts.append(mi)
 	if style.has("fleet") and kit.get("truck", false):
 		# the haulier's name along both sides of the trailer
 		var acc := Color(style.get("accent", "#f3f5ef"))
@@ -2958,6 +2968,18 @@ static func traffic_rims(shape: String) -> Array:
 static func warm_kit(shape: String, style := {}) -> void:
 	_kit(shape, style, false)
 	_kit(shape, style, true)
+
+
+## Make what the police car adds to its body now (where its light bar and door lettering go, the bar itself, the lettering),
+## so that a pursuit does not build them in the middle of a race.
+static func warm_police(shape := "sedan") -> void:
+	var kit := _kit(shape)
+	var spot := _roof_spot(kit.body as ArrayMesh, kit.surfaces)
+	_lightbar_mesh(float(spot.y) - float(spot.foot))
+	if POLICE_LIVERY.has(shape):
+		var lv: Dictionary = POLICE_LIVERY[shape]
+		_side_x(kit.body as ArrayMesh, kit.surfaces, float(lv.name_y), float(lv.name_z))
+	CarLettering.warm_door("POLICE")
 
 
 ## Make the wheel meshes (near and far) of a body in one rim style now. `style` is the car's own style, for a body (a boss's
@@ -4641,44 +4663,186 @@ func set_inside(on: bool) -> void:
 var _inside := true
 
 
-var _bar_l: MeshInstance3D
-var _bar_r: MeshInstance3D
+## The police black-and-white, by body (its paint shader's livery: see car_paint.gdshader): where the doors are ("door": the
+## front door's leading edge z, the rear door's trailing edge z, the same below the height where it meets the wheel arch, that
+## height; from the body's shut lines, assets/models/body_lines.json), the roof ("roof": the waist height, above which the
+## pillars and roof keep the paint colour, from z to z), and where POLICE goes on the front doors ("name_y", "name_z").
+const POLICE_LIVERY := {
+	"sedan": {"door": [-2.95, -0.92, -1.43, 0.68], "roof": [0.86, -3.05, -0.5], "name_y": 0.615, "name_z": -2.36},
+}
 
 
-## Police light bar on the roof (roof_y: roof height).
-func add_lightbar(roof_y: float) -> void:
-	var base := MeshInstance3D.new()
-	base.mesh = box_mesh(Vector3(1.1, 0.08, 0.26))
-	base.material_override = mat(Color("#1b1d21"), 0.0, 0.5)
-	var z: float = -shape.l * 0.5 + 0.15
-	base.position = Vector3(0, roof_y + 0.08, z)
-	_body.add_child(base)
-	_bar_l = MeshInstance3D.new()
-	_bar_l.mesh = box_mesh(Vector3(0.5, 0.09, 0.22))
-	_bar_l.position = Vector3(-0.28, roof_y + 0.16, z)
-	_body.add_child(_bar_l)
-	_bar_r = MeshInstance3D.new()
-	_bar_r.mesh = box_mesh(Vector3(0.5, 0.09, 0.22))
-	_bar_r.position = Vector3(0.28, roof_y + 0.16, z)
-	_body.add_child(_bar_r)
+## Paint `base` (a car paint shader material) in the police black-and-white for body `shape_id` (kept: built once).
+static func police_paint(base: Material, shape_id: String) -> Material:
+	if not (base is ShaderMaterial) or not POLICE_LIVERY.has(shape_id):
+		return base
+	var key := "livery|police|%s|%d" % [shape_id, base.get_instance_id()]
+	if not _mats.has(key):
+		var lv: Dictionary = POLICE_LIVERY[shape_id]
+		var m := (base as ShaderMaterial).duplicate() as ShaderMaterial
+		var d: Array = lv.door
+		var r: Array = lv.roof
+		m.set_shader_parameter("livery", 1)
+		m.set_shader_parameter("livery_door", Vector4(d[0], d[1], d[2], d[3]))
+		m.set_shader_parameter("livery_roof", Vector3(r[0], r[1], r[2]))
+		_mats[key] = m
+	return _mats[key]
+
+
+## How far out the right side of a body is (m from the middle) at height y, z: the outermost of its paint within 4 cm (kept).
+static var _sides := {}
+
+
+static func _side_x(mesh: ArrayMesh, names: Array, y: float, z: float) -> float:
+	var key := "%d|%.3f|%.3f" % [mesh.get_instance_id() if mesh else 0, y, z]
+	if _sides.has(key):
+		return _sides[key]
+	var x := 0.0
+	var kept: Array = _pristine.get(mesh.get_instance_id() if mesh else 0, [])
+	for i in mini(names.size(), kept.size()):
+		if String(names[i]) != "paint":
+			continue
+		for p: Vector3 in ((kept[i] as Array)[1] as Array)[Mesh.ARRAY_VERTEX]:
+			if absf(p.y - y) < 0.04 and absf(p.z - z) < 0.3:
+				x = maxf(x, absf(p.x))
+	_sides[key] = x
+	return x
+
+
+var _bar: MeshInstance3D   # the police light bar (add_lightbar): its surfaces are the housing, the red and blue lamps, the lenses
+
+const BAR_LONG := 1.2    # the light bar's length, m
+const BAR_DEEP := 0.3    # ...and its depth, front to back
+const BAR_FOOT_X := 0.42 # where its two feet stand either side of the middle
+const BAR_RED := Color(1.0, 0.05, 0.035)   # its lamps (deep, so that lit they stay red and blue, not white)
+const BAR_BLUE := Color(0.08, 0.26, 1.0)
+
+
+## Police light bar, standing on its two feet on the roof (where the roof is: measured on the body, see _roof_spot): a dark
+## housing, red and blue lamp units under clear lenses (the lamps flash: flash_lightbar), a dark section in the middle.
+func add_lightbar() -> void:
+	if _bar != null:
+		return
+	var spot := _roof_spot(_body_mi.mesh as ArrayMesh, _surface_names)
+	_bar = MeshInstance3D.new()
+	_bar.mesh = _lightbar_mesh(float(spot.y) - float(spot.foot))
+	_bar.set_surface_override_material(0, _car_shader_mat("lightbar|housing", {"base_color": Color("#15171a"), "metallic": 0.15,
+		"roughness": 0.4, "coat": 0.35, "coat_roughness": 0.1, "reflect_amount": 0.55, "reflect_f0": 0.05}))
+	_bar.set_surface_override_material(3, _lightbar_lens())
+	_bar.position = Vector3(0, float(spot.y), float(spot.z))
+	_body.add_child(_bar)
 	flash_lightbar(0.0)
 
 
-## The light bar switched off, its lenses dull (a patrol car parked at the roadside).
+## Where a light bar stands on a body: {z: its middle, y: the underside of its housing, foot: the roof under its feet}.
+## The front of the roof's highest stretch, measured once for each body on a band either side of the middle (an aerial
+## or a fin can stand on the middle).
+static var _roof_spots := {}
+
+
+static func _roof_spot(mesh: ArrayMesh, names: Array) -> Dictionary:
+	var id := mesh.get_instance_id() if mesh else 0
+	if _roof_spots.has(id):
+		return _roof_spots[id]
+	var pts := PackedVector3Array()
+	var kept: Array = _pristine.get(id, [])
+	for i in mini(names.size(), kept.size()):
+		if String(names[i]) in ["paint", "glass"]:
+			pts.append_array(((kept[i] as Array)[1] as Array)[Mesh.ARRAY_VERTEX])
+	var band := {}   # 5 cm along the car: the highest point 0.3-0.45 m out from the middle
+	for p in pts:
+		if absf(p.x) >= 0.3 and absf(p.x) <= 0.45:
+			var k := floori(p.z / 0.05)
+			band[k] = maxf(band.get(k, -INF), p.y)
+	var top := -INF
+	for k in band:
+		top = maxf(top, band[k])
+	var front := INF
+	var back := -INF
+	for k in band:
+		if band[k] >= top - 0.012:
+			front = minf(front, k * 0.05)
+			back = maxf(back, (k + 1) * 0.05)
+	var z := minf(front + 0.04 + BAR_DEEP / 2.0, (front + back) / 2.0) if front < INF else -2.0
+	var crown := -INF   # the roof under the housing
+	var foot := -INF    # ...and under its feet
+	for p in pts:
+		if absf(p.z - z) < BAR_DEEP / 2.0 + 0.02 and absf(p.x) < BAR_LONG / 2.0:
+			crown = maxf(crown, p.y)
+			if absf(absf(p.x) - BAR_FOOT_X) < 0.05 and absf(p.z - z) < 0.12:
+				foot = maxf(foot, p.y)
+	if crown == -INF:
+		crown = 1.4
+	if foot == -INF:
+		foot = crown
+	var out := {"z": z, "y": crown + 0.025, "foot": foot}
+	_roof_spots[id] = out
+	return out
+
+
+## The light bar's mesh (built once for each height of its feet, `feet` m): its surfaces are 0 the housing (a chamfered base,
+## the feet, the middle section), 1 the red lamp units (left), 2 the blue ones (right), 3 the clear lenses over them. ~170
+## triangles. Its origin is the middle of the housing's underside.
+static func _lightbar_mesh(feet: float) -> ArrayMesh:
+	var key := "lightbar|%.3f" % feet
+	if _meshes.has(key):
+		return _meshes[key]
+	var m := ArrayMesh.new()
+	var hl := BAR_LONG / 2.0
+	var hd := BAR_DEEP / 2.0
+	var st := _new_st()
+	_prism(st, [Vector2(-hd, 0.0), Vector2(hd, 0.0), Vector2(hd, 0.028), Vector2(hd - 0.015, 0.045), Vector2(-hd + 0.015, 0.045),
+		Vector2(-hd, 0.028)], -hl, hl)
+	for s in [-1.0, 1.0]:
+		_box(st, Vector3(s * BAR_FOOT_X, -feet / 2.0 + 0.002, 0), Vector3(0.06, feet + 0.004, BAR_DEEP - 0.08))
+	_box(st, Vector3(0, 0.075, 0), Vector3(0.1, 0.06, BAR_DEEP - 0.1))   # (the middle: the siren's speaker)
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
+	for s in [-1.0, 1.0]:   # three lamp units a side, each lit through the lens front and back
+		var lu := _new_st()
+		for k in 3:
+			_box(lu, Vector3(s * (0.13 + k * 0.165), 0.077, 0), Vector3(0.145, 0.052, BAR_DEEP - 0.13))
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, lu.commit_to_arrays())
+	var lens := _new_st()
+	var lp := [Vector2(-hd + 0.025, 0.045), Vector2(hd - 0.025, 0.045), Vector2(hd - 0.025, 0.088), Vector2(hd - 0.05, 0.112),
+		Vector2(-hd + 0.05, 0.112), Vector2(-hd + 0.025, 0.088)]
+	_prism(lens, lp, -hl + 0.02, -0.055)
+	_prism(lens, lp, 0.055, hl - 0.02)
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, lens.commit_to_arrays())
+	_meshes[key] = m
+	return m
+
+
+## The light bar's clear polycarbonate lenses: the lamps show through them, the sky shines on them.
+static func _lightbar_lens() -> Material:
+	var key := "lightbar|lens"
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.9, 0.93, 0.96, 0.1)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.roughness = 0.06
+		m.metallic_specular = 0.9
+		m.cull_mode = BaseMaterial3D.CULL_BACK
+		_mats[key] = m
+	return _mats[key]
+
+
+## The light bar switched off, its lamps dull behind the lenses (a patrol car parked at the roadside).
 func lightbar_off() -> void:
-	if _bar_l == null:
+	if _bar == null:
 		return
-	_bar_l.material_override = mat(Color("#5a1818"), 0.0)
-	_bar_r.material_override = mat(Color("#18285a"), 0.0)
+	_bar.set_surface_override_material(1, mat(BAR_RED.darkened(0.7), 0.0, 0.35))
+	_bar.set_surface_override_material(2, mat(BAR_BLUE.darkened(0.7), 0.0, 0.35))
 
 
-## Alternating red and blue flashes.
+## The lamps flashing: each side twice in quick succession, then the other side (only the lamp units light, under the lenses).
 func flash_lightbar(t: float) -> void:
-	if _bar_l == null:
+	if _bar == null:
 		return
-	var phase := int(t * 6.0) % 2 == 0
-	_bar_l.material_override = mat(Color("#ff2a2a"), 6.0 if phase else 0.4)
-	_bar_r.material_override = mat(Color("#2a6bff"), 0.4 if phase else 6.0)
+	var c := fmod(t * 1.6, 1.0)   # (a cycle of 0.62 s)
+	var on_l := c < 0.11 or (c > 0.18 and c < 0.29)
+	var on_r := (c > 0.5 and c < 0.61) or (c > 0.68 and c < 0.79)
+	_bar.set_surface_override_material(1, mat(BAR_RED, 2.8, 0.35) if on_l else mat(BAR_RED.darkened(0.55), 0.3, 0.35))
+	_bar.set_surface_override_material(2, mat(BAR_BLUE, 4.0, 0.35) if on_r else mat(BAR_BLUE.darkened(0.55), 0.3, 0.35))
 
 
 ## Invulnerability glow: a soft amber halo pulsing on the road under the car.

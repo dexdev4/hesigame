@@ -71,6 +71,26 @@ vec2 _pattern_uv(vec3 p, vec3 n) {
 	return vec2(p.z, p.y);
 }
 
+// ---------------------------------------------------------------- details: liveries (CarModel.police_paint)
+// A livery paints part of the body in a second colour, by where the pixel is on the body (its own space: x across, y up,
+// z along, the tail at 0 and the nose at -length). livery 1, the police black-and-white: the paint colour stays on the
+// doors (from z livery_door.x back to livery_door.y, or to livery_door.z below the height livery_door.w, where the rear
+// door meets its wheel arch) and on the roof and pillars (above the height livery_roof.x, from z livery_roof.y to
+// livery_roof.z); the rest is livery_color. The edge is a pixel soft, so it never crawls.
+uniform int livery = 0;
+uniform vec4 livery_color : source_color = vec4(0.012, 0.013, 0.015, 1.0);
+uniform vec4 livery_door = vec4(0.0);
+uniform vec3 livery_roof = vec3(0.0);
+
+// How much of the paint colour a pixel keeps (1) against the livery's second colour (0).
+float _livery_keep(vec3 p, float px) {
+	float rear = p.y > livery_door.w ? livery_door.y : livery_door.z;
+	float door = min(min(p.z - livery_door.x, rear - p.z), livery_roof.x - p.y);
+	float roof = min(min(p.y - livery_roof.x, p.z - livery_roof.y), livery_roof.z - p.z);
+	return clamp(max(door, roof) / px + 0.5, 0.0, 1.0);
+}
+// ---------------------------------------------------------------- end of the liveries
+
 void fragment() {
 	float gap = 0.0;        // how much of this pixel is the gap itself
 	float gap_shade = 0.0;  // the shadow along it, on the panel edges
@@ -145,6 +165,9 @@ void fragment() {
 	}
 	if (candy > 0.0) {
 		albedo = mix(albedo, albedo * albedo * 1.7, candy);  // deeper and richer than the same colour in plain paint
+	}
+	if (livery > 0) {   // (a livery: see _livery_keep)
+		albedo = mix(livery_color.rgb, albedo, _livery_keep(obj_p, max(length(fwidth(obj_p)), 1e-5)));
 	}
 	float rough_p = roughness;
 	float coat_p = coat;

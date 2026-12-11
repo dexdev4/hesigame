@@ -218,6 +218,36 @@ static func fleet(text: String, colour: Color, side_x: float, y: float, z: float
 	return out
 
 
+## A name along a car's doors, on both sides (the right one first): flat letters a hair off the panel, which is `side_x` out
+## from the middle at the height `y` of their middle, centred on z, read from outside. In the look of the name (BADGES), at
+## DOOR_CAP high.
+const DOOR_CAP := 0.085
+
+
+static func door(text: String, side_x: float, y: float, z: float) -> Array:
+	var s := spec(text)
+	var r := _door_word(s)
+	var mat := material(String(s.finish))
+	var out: Array = []
+	for sgn in [1.0, -1.0]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = r.mesh
+		mi.set_surface_override_material(0, mat)
+		mi.position = Vector3(sgn * (side_x + 0.0008), y, z)
+		mi.rotation.y = sgn * PI / 2.0
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		out.append(mi)
+	return out
+
+
+static func _door_word(s: Dictionary) -> Dictionary:
+	return Lettering.word(String(s.text), font_of(s), {"cap": DOOR_CAP, "depth": 0.0015, "tracking": float(s.tracking), "align": 0})
+
+
+static func warm_door(text: String) -> void:
+	_door_word(spec(text))
+
+
 static func warm_fleet(text: String) -> void:
 	fleet(text, Color.WHITE, 0.0, 0.0, 0.0)
 

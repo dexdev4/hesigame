@@ -505,11 +505,26 @@ function makeDecal(api,shape0,mat,frame,layer=0){
   const shape=[];for(let i=0;i<shape0.length;i++){const a=shape0[i],b=shape0[(i+1)%shape0.length],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.014));
     for(let k=0;k<n;k++)shape.push([a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n]);}
   const N=shape.length,K=6;let cu=0,cv=0;for(const s of shape){cu+=s[0];cv+=s[1];}cu/=N;cv/=N;
-  const pts=[[cu,cv]];for(let k=1;k<=K;k++)for(const s of shape)pts.push([cu+(s[0]-cu)*k/K,cv+(s[1]-cv)*k/K]);
+  // an outline drawn past the edge of the face it is drawn for is pulled back toward its middle, point by point, to where
+  // the rays still land on that face: where they start to miss the body, or (on a front, rear or corner light) where the
+  // panel turns away from them steeper than frame.slope (3: about 70 degrees), round a corner onto the side. The decal ends
+  // there, instead of being smeared over the silhouette or slid sideways onto some other part of the body.
+  // (a landing within a step of the rays' reach counts as a miss; each outline point keeps where it landed, as a ray that
+  // grazes a corner may land or not by the step it starts from)
+  const land=(u,v,g=-1)=>{const o=frame.o(u,v),h=api.ray(o,frame.d,frame.maxT,g),t=h?Math.hypot(h[0]-o[0],h[1]-o[1],h[2]-o[2]):1e9;return t<frame.maxT-.012?{t,h}:null;};
+  const c0=land(cu,cv),sl=frame.slope||0;
+  if(c0)for(const s of shape){const du=s[0]-cu,dv=s[1]-cv,len=Math.hypot(du,dv),n=Math.max(1,Math.ceil(len/.015));
+    // (march out from the middle; then halve the step between the last good place and the first bad one. A light whose
+    // middle already lies on a steep panel is left to cover it: the slope counts only once the panel has faced the rays.)
+    let a=0,ha=c0,b=-1,lim=sl;const bad=(m,q)=>!q||(lim&&Math.abs(q.t-ha.t)>lim*(m-a)*len+.001);
+    for(let k=1;k<=n;k++){const m=k/n,q=land(cu+du*m,cv+dv*m,ha.t);
+      if(k===1&&q&&Math.abs(q.t-ha.t)>sl*m*len+.001)lim=0;
+      if(bad(m,q)){b=m;break;}a=m;ha=q;}
+    if(b>=0)for(let k=0;k<8;k++){const m=(a+b)/2,q=land(cu+du*m,cv+dv*m,ha.t);if(bad(m,q))b=m;else{a=m;ha=q;}}
+    s[0]=cu+du*a;s[1]=cv+dv*a;s[2]=ha.h;}
+  const pts=[[cu,cv]];for(let k=1;k<=K;k++)for(const s of shape)pts.push(k===K?s:[cu+(s[0]-cu)*k/K,cv+(s[1]-cv)*k/K]);
   const p=new Part(mat),off=.0022+layer*.0026;let miss=0,tg=-1;
-  for(const [u,v] of pts){let o=frame.o(u,v),h=api.ray(o,frame.d,frame.maxT,tg);
-    // edge fallback: slide the ray toward the body until it lands (wraps the decal onto the silhouette edge)
-    for(let k=1;!h&&k<=40;k++){const q=frame.shrink(u,v,k);o=frame.o(q[0],q[1]);h=api.ray(o,frame.d,frame.maxT);}
+  for(const [u,v,hs] of pts){const o=frame.o(u,v),h=hs||api.ray(o,frame.d,frame.maxT,tg);
     if(!h){miss++;p.v(o[0],o[1],o[2],u,v);continue;}
     tg=Math.hypot(h[0]-o[0],h[1]-o[1],h[2]-o[2]);
     p.v(h[0]-frame.d[0]*off,h[1]-frame.d[1]*off,h[2]-frame.d[2]*off,u,v);}
@@ -520,21 +535,21 @@ function makeDecal(api,shape0,mat,frame,layer=0){
 }
 // projection frames
 const FR={
-  F:(L)=>({maxT:.75,d:[1,0,0],o:(u,v)=>[-.4,v,u],shrink:(u,v,k)=>[u*(1-.015*k),v]}),
-  R:(L)=>({maxT:.75,d:[-1,0,0],o:(u,v)=>[L+.4,v,u],shrink:(u,v,k)=>[u*(1-.015*k),v]}),
+  F:(L)=>({maxT:.95,slope:3,d:[1,0,0],o:(u,v)=>[-.4,v,u]}),
+  R:(L)=>({maxT:.95,slope:3,d:[-1,0,0],o:(u,v)=>[L+.4,v,u]}),
   // (a side decal lands on the side of the body: a ray that goes deeper than 0.6 m from the middle has missed it)
-  S:(L,sg=1)=>({maxT:.8,d:[0,0,-sg],o:(u,v)=>[u,v,sg*1.4],shrink:(u,v,k)=>[u,v+(.55-v)*.02*k]}),
+  S:(L,sg=1)=>({maxT:.8,d:[0,0,-sg],o:(u,v)=>[u,v,sg*1.4]}),
   // tilted front/rear projections for lights that sit on sloping noses/decks:
   // the outline is drawn as seen from the front at the plane x=xr; rays come down at `deg` degrees.
-  FT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[Math.cos(a),-Math.sin(a),0];return {maxT:1.1,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u],shrink:(u,v,k)=>[u*(1-.015*k),v]};},
-  RT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[-Math.cos(a),-Math.sin(a),0];return {maxT:1.1,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u],shrink:(u,v,k)=>[u*(1-.015*k),v]};},
+  FT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[Math.cos(a),-Math.sin(a),0];return {maxT:1.1,slope:3,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u]};},
+  RT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[-Math.cos(a),-Math.sin(a),0];return {maxT:1.1,slope:3,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u]};},
   T:(L)=>({maxT:2.5,d:[0,-1,0],
-o:(u,v)=>[u,2.6,v],shrink:(u,v,k)=>[u,v*(1-.015*k)]}),
+o:(u,v)=>[u,2.6,v]}),
   // corner frame for wrap-around lights: yaw 0 = straight on (front/rear), 90 = from the side.
   // u is measured along the horizontal axis perpendicular to the ray, from the front (x=0) or rear (x=L) centre.
   Y:(L,yaw,rear=false,sg=1)=>{const a=yaw*Math.PI/180,s=Math.sin(a),c=Math.cos(a);
     const d=rear?[-c,0,-sg*s]:[c,0,-sg*s],uA=[s,0,sg*c],C=rear?[L,0,0]:[0,0,0];
-    return {maxT:2.3,d,o:(u,v)=>[C[0]-d[0]*1.6+uA[0]*u,v,C[2]-d[2]*1.6+uA[2]*u],shrink:(u,v,k)=>[u*(1-.015*k),v]};}
+    return {maxT:2.3,slope:3,d,o:(u,v)=>[C[0]-d[0]*1.6+uA[0]*u,v,C[2]-d[2]*1.6+uA[2]*u]};}
 };
 
 // ---------- car assembly ----------
@@ -1135,7 +1150,8 @@ CARS.push({
     k.F(rr(0,.27,.5,.09,.035),'grille',0,false);
     k.F(rr(0,.215,1.0,.016,.008),'gloss',0,false);
     k.T(pg([[.42,.2],[.7,.22],[.7,.38],[.42,.36]],.03),'vent');
-    k.R(pg([[.26,.86],[.8,.86],[.82,.84],[.82,.73],[.8,.73],[.8,.845],[.26,.845]],.004),'tl');
+    // (a dark wedge of lens between the two arms of the L of light)
+    k.R(pg([[.26,.86],[.8,.86],[.82,.84],[.82,.73],[.8,.73],[.3,.838]],.004),'tl');
     k.R(rr(.53,.854,.54,.008,.003),'tlGlow',1);k.R(rr(.81,.79,.008,.11,.003),'tlGlow',1);
     k.R(rr(0,.6,1.36,.26,.05),'grille',0,false);
     k.R(rr(0,.4,.46,.1,.008),'plate',0,false);
@@ -1286,7 +1302,8 @@ CARS.push({
     k.F(el(.68,.497,.011),'proj',1,true,[26,.12]);k.F(el(.76,.5,.011),'proj',1,true,[26,.12]);
     k.F(pg([[.46,.23],[.72,.25],[.7,.36],[.5,.38]],[.03,.04,.03,.03]),'grille');
     k.F(rr(0,.25,.56,.05,.025),'grille',0,false);
-    k.R(rr(0,.86,1.74,.012,.005),'tlGlow',0,false);
+    k.R(rr(0,.86,1.78,.042,.012),'tl',0,false);
+    k.R(rr(0,.86,1.74,.012,.005),'tlGlow',1,false);
     k.R(rr(0,.55,1.36,.24,.05),'vent',0,false);
     k.R(rr(0,.73,.46,.1,.008),'plate',0,false);
     k.S(rr(2.38,.205,1.62,.008,.004),'cyan');
@@ -1341,7 +1358,7 @@ CARS.push({
       for(const z of [-.42,.42])k.add(k.rbox('carbon',[4.45,(yd+yw)/2,z],[.035,(yw-yd)/2+.01,.008],.2));}
     k.R(pg([[.44,.72],[.93,.8],[.93,.88],[.44,.85]],.01),'tl');
     k.R(pg([[.47,.82],[.91,.835],[.91,.849],[.47,.835]],.003),'tlGlow',1);
-    k.R(pg([[.7,.823],[.78,.735],[.795,.745],[.72,.832]],.003),'tlGlow',1);
+    k.R(pg([[.7,.823],[.735,.785],[.75,.795],[.72,.832]],.003),'tlGlow',1);
     k.R(pg([[-.62,.42],[.62,.42],[.72,.68],[-.72,.68]],.02),'grille',0,false);
     for(const z of [-.09,.09])k.exhaust(z,.6,.05,.1);
     k.skirt(1.5,3.35);
@@ -1422,8 +1439,9 @@ CARS.push({
     k.F(el(.66,.82,.04),'proj',1);
     k.F(rr(.8,.6,.12,.04,.01),'amberLens');
     k.F(rr(0,.42,.5,.11,.008),'plate',0,false);
-    k.R(rr(.88,.92,.1,.34,.015),'tl');
-    k.R(rr(.88,1.0,.08,.12,.01),'tlGlow',1);k.R(rr(.88,.86,.08,.05,.01),'amberLens',1);k.R(rr(.88,.8,.08,.04,.01),'rev',1);
+    // (up to the rounded top of the lower body: the van's upper box stands out over it there)
+    k.R(rr(.88,.895,.1,.29,.015),'tl');
+    k.R(rr(.88,.975,.08,.1,.01),'tlGlow',1);k.R(rr(.88,.86,.08,.05,.01),'amberLens',1);k.R(rr(.88,.8,.08,.04,.01),'rev',1);
     k.R(rr(0,.62,.5,.11,.008),'plate',0,false);
     k.exhaust(-.6,.3,.03,.08);
     k.handle(1.85);k.handle(3.4,'trim',.18);

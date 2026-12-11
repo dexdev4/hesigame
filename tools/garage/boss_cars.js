@@ -181,8 +181,8 @@ CARS.push({
     k.F(rr(0,.7,.5,.11,.008),'plate',0,false);
     k.T(pg([[.6,.18],[1.0,.2],[1.0,.24],[.6,.22]],.01),'vent');
     // Y tail lamps joined by a bar, four exhausts, the spoiler at the roof's end
-    k.R(rr(0,.96,1.5,.022,.006),'tlGlow',0,false);
     k.R(pg([[.46,.9],[.84,.92],[.85,1.0],[.5,.99]],.012),'tl');
+    k.R(rr(0,.96,1.5,.022,.006),'tlGlow',1,false);
     k.R(pg([[.56,.955],[.83,.93],[.835,.94],[.57,.965]],.003),'tlGlow',1);
     k.R(pg([[.68,.945],[.75,.99],[.74,.996],[.67,.952]],.003),'tlGlow',1);
     k.R(rr(0,.78,.5,.11,.008),'plate',0,false);
@@ -219,11 +219,11 @@ CARS.push({
     return [-1,U(X(.2-y,x-.4,4.2-x),X(.32-y,.32-x),X(.36-y,x-4.3)),-1];},
   seams:[seamX(1.58,.22,.84,-.15),seamX(3.0,.24,.88,.15),seamTop(.25,.55,.6),seamZ(.55,.25,1.5,.6)],
   extras(k){const L=k.L;
-    const hT=[35,.25];
-    // round headlamps on the wings, with four points of light in each
-    k.F(el(.62,.705,.085,.075),'hlChrome',0,true,hT);k.F(el(.62,.705,.072,.064),'hl',1,true,hT);
-    for(const [du,dv] of [[-.032,.022],[.032,.022],[-.032,-.02],[.032,-.02]])k.F(rr(.62+du,.705+dv,.026,.01,.004),'drl',2,true,hT);
-    k.F(el(.62,.705,.022),'proj',2,true,hT);
+    // round headlamps in the fronts of the wings, facing forward, with four points of light in each
+    const hv=.635;
+    k.F(el(.62,hv,.085,.075),'hlChrome',0,true);k.F(el(.62,hv,.072,.064),'hl',1,true);
+    for(const [du,dv] of [[-.032,.022],[.032,.022],[-.032,-.02],[.032,-.02]])k.F(rr(.62+du,hv+dv,.026,.01,.004),'drl',2,true);
+    k.F(el(.62,hv,.022),'proj',2,true);
     // three intakes in the bumper, vents in the bonnet and over the front wheels
     k.F(pg([[-.36,.24],[.36,.24],[.4,.42],[-.4,.42]],[.03,.03,.04,.04]),'grille',0,false);
     k.F(pg([[.5,.22],[.8,.24],[.8,.42],[.54,.42]],[.03,.04,.03,.03]),'grille');
@@ -513,8 +513,8 @@ CARS.push({
     // the roof spine
     {const x0=2.2,x1=3.6,n=14;for(let i=0;i<n;i++){const x=lerp(x0,x1,(i+.5)/n),s=(k.roofY(x+.01)-k.roofY(x-.01))/.02;k.add(k.rbox('paint',[x,k.roofY(x)+.006,0],[(x1-x0)/n/2+.03,.012,.012],.15,M3.rz(Math.atan(s))));}}
     // a single blade of light across the tail, the mesh panel, the diffuser and the wide exhaust
-    k.R(rr(0,.84,1.76,.018,.006),'tlGlow',0,false);
     k.R(rr(0,.84,1.8,.05,.012),'tl',0,false);
+    k.R(rr(0,.84,1.76,.018,.006),'tlGlow',1,false);
     k.R(pg([[-.7,.44],[.7,.44],[.78,.74],[-.78,.74]],.03),'grille',1,false);
     k.R(rr(0,.4,.5,.09,.008),'plate',0,false);
     k.add(k.rbox('chrome',[L-.04,.58,0],[.04,.05,.2],.4));k.add(k.rbox('void',[L-.005,.58,0],[.008,.035,.18],.3));

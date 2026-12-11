@@ -96,9 +96,10 @@ vec2 _pattern_uv(vec3 p, vec3 n) {
 // z along, the tail at 0 and the nose at -length). livery 1, the police black-and-white: the paint colour stays on the
 // doors (from z livery_door.x back to livery_door.y, or to livery_door.z below the height livery_door.w, where the rear
 // door meets its wheel arch) and on the roof and pillars (above the height livery_roof.x, from z livery_roof.y to
-// livery_roof.z); the rest is livery_color. The edge is a pixel soft, so it never crawls.
+// livery_roof.z); the rest is livery_color (by default a real black paint, the game's #16181c: a blacker black has no
+// form left in it). The edge is a pixel soft, so it never crawls.
 uniform int livery = 0;
-uniform vec4 livery_color : source_color = vec4(0.012, 0.013, 0.015, 1.0);
+uniform vec4 livery_color : source_color = vec4(0.086, 0.094, 0.11, 1.0);
 uniform vec4 livery_door = vec4(0.0);
 uniform vec3 livery_roof = vec3(0.0);
 

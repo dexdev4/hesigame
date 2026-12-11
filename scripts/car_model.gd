@@ -2320,7 +2320,9 @@ static func _body_half_width(tris: PackedVector3Array, sx: float, y0: float, y1:
 ## `light`: the light body, which a lamp's wrapped part is kept inside (its triangles round the tail, _tail_tris, taken
 ## only if a lamp wraps).
 static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = [], light: ArrayMesh = null) -> ArrayMesh:
-	var quads: Array = []   # [centre, half size, LAMP_TAIL / LAMP_BRAKE / LAMP_MARKER / LAMP_WRAPPED, normal]
+	# [centre, half size, LAMP_TAIL / LAMP_BRAKE / LAMP_MARKER / LAMP_WRAPPED, normal] (and for a wrapped part, the height
+	# of its middle and its half height at its inner and outer ends: [inner y, inner h, outer y, outer h, which side])
+	var quads: Array = []
 	var body := PackedVector3Array()
 	for side in 2:
 		var sx := -1.0 if side == 0 else 1.0
@@ -2351,8 +2353,10 @@ static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = [], light: Ar
 				var x0 := k0 / 100.0
 				var x1 := (k1 + 1) / 100.0
 				# (no taller than a lamp is: 32 cm, the van's tall ones)
-				quads.append([Vector3(sx * (x0 + x1) / 2.0, (kept.x + kept.y) / 2.0, box.z + 0.004),
-					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((kept.y - kept.x) / 2.0, 0.02, 0.16)), LAMP_TAIL, Vector3.BACK])
+				var ym := (kept.x + kept.y) / 2.0
+				var hy := clampf((kept.y - kept.x) / 2.0, 0.02, 0.16)
+				quads.append([Vector3(sx * (x0 + x1) / 2.0, ym, box.z + 0.004),
+					Vector2(maxf((x1 - x0) / 2.0, 0.02), hy), LAMP_TAIL, Vector3.BACK])
 				# the part of it that wraps round the corner: a quad of its own, slanting forward from the end of that one to
 				# the lamp's outer end, so the bar runs its full length from behind and round the near corner (where the light
 				# body's own strip of it is thinner than a pixel); its end is kept inside the light body at that depth, so it
@@ -2366,11 +2370,31 @@ static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = [], light: Ar
 					body = _tail_tris(light)
 				if k1 >= 0 and wrap.z < INF and not body.is_empty():
 					var xw := minf((last + 1) / 100.0, _body_half_width(body, sx, wrap.x - 0.01, wrap.y + 0.01, wrap.z))
-					if xw > x1 + 0.01:
-						var a := Vector3(sx * x1, 0.0, box.z + 0.004)
+					# (it tapers from its lamp's quad, which it starts just inside of, so no seam shows between them as they
+					# grow in, to the lamp's own height at its outer end; and that end is kept inside the body at its top and
+					# its bottom as well, where the corner rounds over: the widest of the body across the lamp's height let
+					# its top corner stand out past the silhouette)
+					var yo := Vector2(wrap.x, wrap.y)
+					for it in 2:
+						var ke := clampi(ceili(xw * 100.0 - 0.001) - 1, k1 + 1, last)
+						yo = Vector2(INF, -INF)
+						for kb in range(ke, k1, -1):
+							var eb: Variant = bins[side * LAMP_BINS + kb]
+							if eb != null:
+								yo = Vector2(minf(yo.x, eb.x), maxf(yo.y, eb.y))
+								if kb <= ke - 1:
+									break   # (the two strips inside the end, or the nearest one with the lamp in it)
+						if yo.x == INF:
+							yo = Vector2(wrap.x, wrap.y)
+						var hc := maxf((yo.y - yo.x) / 2.0, 0.006)
+						var yc := (yo.x + yo.y) / 2.0
+						yo = Vector2(yc - hc, yc + hc)
+						xw = minf(xw, minf(_body_half_width(body, sx, yo.y - 0.004, yo.y, wrap.z), _body_half_width(body, sx, yo.x, yo.x + 0.004, wrap.z)))
+					if xw >= x1 and Vector2(xw - x1, box.z - wrap.z).length() > 0.01:   # (it may run on mostly forward, along the flank)
+						var a := Vector3(sx * (x1 - 0.015), 0.0, box.z + 0.004)
 						var b := Vector3(sx * xw, 0.0, wrap.z + 0.004)
-						quads.append([(a + b) / 2.0 + Vector3(0, (wrap.x + wrap.y) / 2.0, 0), Vector2(a.distance_to(b) / 2.0,
-							clampf((wrap.y - wrap.x) / 2.0, 0.02, 0.16)), LAMP_WRAPPED, Vector3(sx * (a.z - b.z), 0.0, xw - x1).normalized()])
+						quads.append([(a + b) / 2.0 + Vector3(0, ym, 0), Vector2(a.distance_to(b) / 2.0, hy), LAMP_WRAPPED,
+							Vector3(sx * (a.z - b.z), 0.0, xw - (x1 - 0.015)).normalized(), [ym, hy, (yo.x + yo.y) / 2.0, (yo.y - yo.x) / 2.0, sx]])
 				first = -1
 	if chmsl.size != Vector3.ZERO:
 		var c := chmsl.get_center()
@@ -2389,10 +2413,15 @@ static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = [], light: Ar
 	for q in quads:
 		# (seen from behind, as a lamp is: clockwise)
 		for cr in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-			V.append(q[0])
+			if q.size() > 4:   # (a wrapped part: each end at its own height, the outer end the one out towards its side)
+				var o := 2 if cr.x * float(q[4][4]) > 0.0 else 0
+				V.append(Vector3(q[0].x, q[4][o], q[0].z))
+				UV2.append(Vector2(q[1].x, q[4][o + 1]))
+			else:
+				V.append(q[0])
+				UV2.append(q[1])
 			NN.append(q[3])
 			UV.append(cr)
-			UV2.append(q[1])
 			CC.append(Color(1, 0.0 if q[2] == LAMP_MARKER else 1.0, 0.0 if q[2] == LAMP_WRAPPED else 1.0, 1.0 if q[2] == LAMP_BRAKE else 0.0))
 		bb = bb.merge(AABB(q[0], Vector3.ZERO)) if bb.size != Vector3.ZERO else AABB(q[0], Vector3.ZERO).grow(0.01)
 	var m := ArrayMesh.new()

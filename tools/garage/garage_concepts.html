@@ -478,8 +478,17 @@ function buildWheel(S,front){
   const bz=zf(r0)-.05;
   parts.push(lathe('disc',[[.09,bz],[rim*.8,bz],[rim*.8,bz-.026],[.09,bz-.026]],48));
   parts.push(lathe('rimInner',[[0,bz+.012],[.085,bz+.012],[.09,bz]],24));
-  {const c=rbox('caliper',.034,.075,.026,.22),a=front?.75:.65;
-    c.xf(M3.rz(a),[Math.cos(a)*rim*.72,Math.sin(a)*rim*.72,bz+.028]);parts.push(c);}
+  // (the calliper: a sector that hugs the disc, outboard of it, with a bridge over its edge and two piston bulges on its face)
+  {const a=front?.75:.65,zo=bz+.034,sector=(r0,r1,a0,a1,n)=>{const o=[];
+      for(let k=0;k<=n;k++){const t=a0+(a1-a0)*k/n;o.push([Math.cos(t)*r1,Math.sin(t)*r1]);}
+      for(let k=n;k>=0;k--){const t=a0+(a1-a0)*k/n;o.push([Math.cos(t)*r0,Math.sin(t)*r0]);}return o;};
+    const c=extrude('caliper',sector(rim*.6,rim*.84,a-.38,a+.38,6),bz+.004,zo,false);
+    c.append(extrude('caliper',sector(rim*.8,rim*.84,a-.16,a+.16,2),bz-.03,bz+.004,false));
+    for(const s of [-1,1]){const t=a+s*.18,d=new Part('caliper'),top=d.v(0,0,.006);   // (a low six-sided dome)
+      for(let k=0;k<6;k++){const u=k/6*Math.PI*2;d.v(Math.cos(u)*.011,Math.sin(u)*.011,.0042);d.v(Math.cos(u)*.016,Math.sin(u)*.016,0);}
+      for(let k=0;k<6;k++){const i=1+2*k,j=1+2*((k+1)%6);d.t(top,i,j);d.q(i,i+1,j+1,j);}
+      d.normals().orientOut([0,0,0]).xf(M3.I(),[Math.cos(t)*rim*.72,Math.sin(t)*rim*.72,zo]);c.append(d);}
+    parts.push(c);}
   // face
   const face=new Part('rim');
   function spoke(a0,twist,w0,w1,depth=.022,crown=.004){

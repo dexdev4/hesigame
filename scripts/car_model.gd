@@ -3572,6 +3572,9 @@ static func set_night(k: float, sun_dir: Vector3, zenith: Color = DAY_ENV.env_ze
 	lamp(Color("#fff6d8"), 2.0).emission_energy_multiplier = lerpf(2.0, 7.0, k)
 	for on in [false, true]:
 		_tail_mat(on)   # (each takes up `night` itself)
+	for blue in [false, true]:   # (a police light bar's lit lamps, red and blue, if there are any)
+		if _mats.has("lightbar|lamp|%s|lit" % blue):
+			_bar_lamp(blue, "lit")
 	for lv in LENS_GLOW:
 		_tail_lens(lv)
 	for key in _mats:
@@ -3645,6 +3648,9 @@ static func warm_police(shape := "sedan") -> void:
 	var kit := _kit(shape)
 	var spot := _roof_spot(kit.body as ArrayMesh, kit.surfaces)
 	_lightbar_mesh(float(spot.y) - float(spot.foot))
+	for blue in [false, true]:
+		for level in ["lit", "dim", "off"]:
+			_bar_lamp(blue, level)
 	if POLICE_LIVERY.has(shape):
 		var lv: Dictionary = POLICE_LIVERY[shape]
 		_side_x(kit.body as ArrayMesh, kit.surfaces, float(lv.name_y), float(lv.name_z))
@@ -5477,12 +5483,14 @@ var _bar: MeshInstance3D   # the police light bar (add_lightbar): its surfaces a
 const BAR_LONG := 1.2    # the light bar's length, m
 const BAR_DEEP := 0.3    # ...and its depth, front to back
 const BAR_FOOT_X := 0.42 # where its two feet stand either side of the middle
-const BAR_RED := Color(1.0, 0.05, 0.035)   # its lamps (deep, so that lit they stay red and blue, not white)
-const BAR_BLUE := Color(0.08, 0.26, 1.0)
+const BAR_RED := Color(1.0, 0.0, 0.015)   # its lamps' light: pure primaries (as TAIL_RED), so lit they stay red and blue,
+const BAR_BLUE := Color(0.0, 0.2, 1.0)    # never peach and lilac (a touch of green keeps the blue from violet)
+const BAR_GLOW := [1.1, 1.8]   # ...lit, by day and at night (held low, as every coloured lamp is: _lamp_energy)
+const BAR_TINT := [Color(0.5, 0.03, 0.04), Color(0.04, 0.09, 0.5)]   # the lenses over the red and the blue lamps
 
 
 ## Police light bar, standing on its two feet on the roof (where the roof is: measured on the body, see _roof_spot): a dark
-## housing, red and blue lamp units under clear lenses (the lamps flash: flash_lightbar), a dark section in the middle.
+## housing, red and blue lamp units under red and blue lenses (the lamps flash: flash_lightbar), a dark section in the middle.
 func add_lightbar() -> void:
 	if _bar != null:
 		return
@@ -5544,8 +5552,8 @@ static func _roof_spot(mesh: ArrayMesh, names: Array) -> Dictionary:
 
 
 ## The light bar's mesh (built once for each height of its feet, `feet` m): its surfaces are 0 the housing (a chamfered base,
-## the feet, the middle section), 1 the red lamp units (left), 2 the blue ones (right), 3 the clear lenses over them. ~170
-## triangles. Its origin is the middle of the housing's underside.
+## the feet, the middle section), 1 the red lamp units (left), 2 the blue ones (right), 3 the lenses over them (tinted red and
+## blue in their vertex colour). ~170 triangles. Its origin is the middle of the housing's underside.
 static func _lightbar_mesh(feet: float) -> ArrayMesh:
 	var key := "lightbar|%.3f" % feet
 	if _meshes.has(key):
@@ -5568,33 +5576,62 @@ static func _lightbar_mesh(feet: float) -> ArrayMesh:
 	var lens := _new_st()
 	var lp := [Vector2(-hd + 0.025, 0.045), Vector2(hd - 0.025, 0.045), Vector2(hd - 0.025, 0.088), Vector2(hd - 0.05, 0.112),
 		Vector2(-hd + 0.05, 0.112), Vector2(-hd + 0.025, 0.088)]
+	lens.set_color(BAR_TINT[0])
 	_prism(lens, lp, -hl + 0.02, -0.055)
+	lens.set_color(BAR_TINT[1])
 	_prism(lens, lp, 0.055, hl - 0.02)
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, lens.commit_to_arrays())
 	_meshes[key] = m
 	return m
 
 
-## The light bar's clear polycarbonate lenses: the lamps show through them, the sky shines on them.
+## The light bar's polycarbonate lenses, tinted red and blue (their vertex colour): the lamps show through them, the sky
+## glints on them (a little: a strong sheen over the whole bar pales it to a milky box).
 static func _lightbar_lens() -> Material:
 	var key := "lightbar|lens"
 	if not _mats.has(key):
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.9, 0.93, 0.96, 0.1)
+		m.albedo_color = Color(1, 1, 1, 0.3)
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.roughness = 0.06
-		m.metallic_specular = 0.9
+		m.roughness = 0.08
+		m.metallic_specular = 0.5
 		m.cull_mode = BaseMaterial3D.CULL_BACK
 		_mats[key] = m
 	return _mats[key]
+
+
+## A light bar's lamp units (shared by every police car): "lit", "dim" (between their flashes) or "off" (switched off). A
+## dark body, its colour from the light it gives (a lamp's own colour in its albedo pales in the sun); switched off, a deep
+## red or blue behind the lens.
+static func _bar_lamp(blue: bool, level: String) -> StandardMaterial3D:
+	var key := "lightbar|lamp|%s|%s" % [blue, level]
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		if level == "off":
+			m.albedo_color = Color("#081448") if blue else Color("#3a0508")
+			m.roughness = 0.2
+		else:
+			m.albedo_color = Color("#02061e") if blue else Color("#1a0204")
+			m.roughness = 0.3
+			m.emission_enabled = true
+			m.emission = BAR_BLUE if blue else BAR_RED
+		_mats[key] = m
+	var m := _mats[key] as StandardMaterial3D
+	if level == "lit":
+		m.emission_energy_multiplier = lerpf(BAR_GLOW[0], BAR_GLOW[1], night)
+	elif level == "dim":
+		m.emission_energy_multiplier = 0.12
+	return m
 
 
 ## The light bar switched off, its lamps dull behind the lenses (a patrol car parked at the roadside).
 func lightbar_off() -> void:
 	if _bar == null:
 		return
-	_bar.set_surface_override_material(1, mat(BAR_RED.darkened(0.7), 0.0, 0.35))
-	_bar.set_surface_override_material(2, mat(BAR_BLUE.darkened(0.7), 0.0, 0.35))
+	_bar.set_surface_override_material(1, _bar_lamp(false, "off"))
+	_bar.set_surface_override_material(2, _bar_lamp(true, "off"))
 
 
 ## The lamps flashing: each side twice in quick succession, then the other side (only the lamp units light, under the lenses).
@@ -5604,8 +5641,8 @@ func flash_lightbar(t: float) -> void:
 	var c := fmod(t * 1.6, 1.0)   # (a cycle of 0.62 s)
 	var on_l := c < 0.11 or (c > 0.18 and c < 0.29)
 	var on_r := (c > 0.5 and c < 0.61) or (c > 0.68 and c < 0.79)
-	_bar.set_surface_override_material(1, mat(BAR_RED, 2.8, 0.35) if on_l else mat(BAR_RED.darkened(0.55), 0.3, 0.35))
-	_bar.set_surface_override_material(2, mat(BAR_BLUE, 4.0, 0.35) if on_r else mat(BAR_BLUE.darkened(0.55), 0.3, 0.35))
+	_bar.set_surface_override_material(1, _bar_lamp(false, "lit" if on_l else "dim"))
+	_bar.set_surface_override_material(2, _bar_lamp(true, "lit" if on_r else "dim"))
 
 
 ## Invulnerability glow: a soft amber halo pulsing on the road under the car.

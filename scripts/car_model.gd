@@ -1197,7 +1197,13 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 
 ## The far-away wheel: a plain tyre, the rim's face inside a dark ring (its barrel) round a dark centre, and on a wheel
 ## with spokes the dark gaps between five of them, so it still reads as a wheel rather than a disc.
-static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float, style := "") -> ArrayMesh:
+## A model's own wheel passes its rim's design (parts.json, from the garage designer), so that the wheel does not change at
+## the switch: `n` spokes (n gaps, as open as the near wheel's: wider than the five's above), or on a solid disc ("steel",
+## "holes") n dark holes, or ("disc") none; no dark centre, as its hub is the rim's colour, and `cap` "chrome" puts its big
+## bright cap there (a fourth surface).
+static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float, style := "", n := 0, cap := "") -> ArrayMesh:
+	if _meshes.has(key):
+		return _meshes[key]
 	var hw := width / 2.0
 	var rr := r * rim_frac
 	var tire := _new_st()
@@ -1205,19 +1211,35 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float,
 		Vector2(lerpf(rr, r, 0.55), hw + 0.01), Vector2(rr, hw - 0.02)], 14)
 	var rim := _new_st()
 	var dark := _new_st()
-	var spoked := not ["steel", "aero", "hubcap", "vent"].has(style)
+	var shine := _new_st()
+	var spoked := not ["steel", "aero", "hubcap", "vent", "holes", "disc"].has(style)
+	var gaps := n if n > 0 else 5
+	var open := [[0.36, -0.2], [0.36, 0.2], [0.8, 0.32], [0.8, -0.32]]   # (radius, half the gap's angle for five spokes)
+	if n > 0:
+		var pair := 0.75 if style == "split" else 1.0   # (paired spokes leave less open)
+		open = [[0.36, -0.55 * PI / gaps * pair], [0.36, 0.55 * PI / gaps * pair], [0.8, 0.75 * PI / gaps * pair],
+			[0.8, -0.75 * PI / gaps * pair]]
 	for side in [-1.0, 1.0]:
 		_cyl(rim, Vector3(side * (hw - 0.03), 0, 0), rr * 0.9, 0.02, Vector3.RIGHT, 14)
 		_cyl(dark, Vector3(side * (hw - 0.04), 0, 0), rr, 0.02, Vector3.RIGHT, 14)
-		_cyl(dark, Vector3(side * (hw - 0.018), 0, 0), rr * (0.3 if spoked else 0.45), 0.006, Vector3.RIGHT, 10)
+		if cap == "chrome":
+			_cyl(shine, Vector3(side * (hw - 0.018), 0, 0), minf(0.11, rr * 0.5), 0.006, Vector3.RIGHT, 12)
+		elif n == 0:
+			_cyl(dark, Vector3(side * (hw - 0.018), 0, 0), rr * (0.3 if spoked else 0.45), 0.006, Vector3.RIGHT, 10)
+		var x: float = side * (hw - 0.0185)
 		if spoked:
-			var x: float = side * (hw - 0.0185)
-			for k in 5:
-				var a := TAU * (k + 0.5) / 5.0
+			for k in gaps:
+				var a := TAU * (k + 0.5) / float(gaps)
 				var q: Array = []
-				for c in [[0.36, -0.2], [0.36, 0.2], [0.8, 0.32], [0.8, -0.32]]:
+				for c in open:
 					q.append(Vector3(x, cos(a + float(c[1])) * rr * float(c[0]), sin(a + float(c[1])) * rr * float(c[0])))
 				_quad(dark, q[0], q[1], q[2], q[3], Vector3(side, 0, 0))
+		elif n > 0 and style != "disc":
+			var h := rr * 0.12
+			for k in n:
+				var a := TAU * k / float(n) + 0.3
+				var c := Vector3(x, cos(a) * rr * 0.74, sin(a) * rr * 0.74)
+				_quad(dark, c + Vector3(0, -h, -h), c + Vector3(0, h, -h), c + Vector3(0, h, h), c + Vector3(0, -h, h), Vector3(side, 0, 0))
 	var m := ArrayMesh.new()
 	tire.commit(m)
 	rim.commit(m)
@@ -1225,6 +1247,9 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float,
 	m.surface_set_material(0, _tyre_mat())
 	m.surface_set_material(1, _alloy(Color("#c3c8ce")))  # (each car puts its own on: see build())
 	m.surface_set_material(2, mat(Color("#0d0e10"), 0.0, 0.9))
+	if cap == "chrome":
+		shine.commit(m)
+		m.surface_set_material(3, _alloy(Color(Data.RIM_CHROME)))
 	_meshes[key] = m
 	return m
 
@@ -1767,7 +1792,9 @@ static func _parts(dir: String) -> Dictionary:
 				if k == "calipers" and out.has("wheels"):
 					dp = (_nearest_part(out.wheels, at)[0] as ArrayMesh).get_meta("depth", Vector2.ZERO)
 				var m := _cpe2_mesh(dir + String(w.file), signf(at.x) if at.x != 0.0 else 1.0, dp)
-				if m != null:
+				if m != null and k == "wheels" and w.has("style"):   # (a wheel keeps its rim's design: the far wheel follows it)
+					list.append([m, at, {"style": String(w.style), "n": int(w.get("n", 5)), "cap": String(w.get("cap", "rim"))}])
+				elif m != null:
 					list.append([m, at])
 			if not list.is_empty():
 				out[k] = list
@@ -3331,10 +3358,13 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		var rim_r: float = float(kit.r) * rim_frac
 		var mirror := 1.0 if float(p[0]) < 0.0 else -1.0   # (a design's face looks to -x: the outside of a left wheel)
 		var mi := MeshInstance3D.new()
+		var far_rim: Dictionary = {}   # (the design of a model's own rim, which its far wheel follows: parts.json)
 		if factory:
 			# the model's own wheel, where the model has it: a car with bigger tyres at the back has its front hubs lower and its
 			# rear ones higher than the average the profile gives, and each tyre then stands on the road
 			var own: Array = _nearest_part(own_wheels, wn.position)
+			if own.size() > 2:
+				far_rim = own[2]
 			mi.mesh = own[0]
 			wn.position = own[1]
 			dress(mi)
@@ -3368,7 +3398,12 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			mi.set_surface_override_material(1, _rim_mat(rim_style, rim_col))
 			sp.add_child(mi)
 		var mf := MeshInstance3D.new()   # (the far wheel: this one's size, in its colour)
-		mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true)
+		if far_rim.is_empty():
+			mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true)
+		else:   # (a model's own wheel: its design's spokes or holes, and its chrome cap)
+			var fr := [snappedf(wr, 0.005), snappedf(ww, 0.005), snappedf(w_frac, 0.01), String(far_rim.style), int(far_rim.n), String(far_rim.cap)]
+			mf.mesh = _wheel_mesh_lq("wheel%s_%s_%s_%s_true_%s_%s" % [fr[0], fr[1], fr[3], fr[2], fr[4], fr[5]], fr[0], fr[1], fr[2], fr[3],
+				fr[4], fr[5])
 		mf.set_surface_override_material(1, _rim_mat(rim_style, rim_col, true))
 		sp.add_child(mf)
 		_lod(mi, 0.0, wnear)

@@ -516,7 +516,11 @@ if not LQ:
         write_cpe2(os.path.join(pdir, fname), local)
         pos = [round(float(t[0]), 4), round(float(t[1]), 4), round(float(t[2] - REAR), 4)]
         if name.startswith("Wheel_"):
-            manifest["wheels"].append({"file": fname, "pos": pos})
+            w = {"file": fname, "pos": pos}
+            ex = n.get("extras", {})
+            if "style" in ex:   # (the rim's design, export.js: the game's far wheel follows it)
+                w.update(style=str(ex["style"]), n=int(ex.get("n", 5)), cap=str(ex.get("cap", "rim")))
+            manifest["wheels"].append(w)
         elif name.startswith("Caliper_"):
             manifest["calipers"].append({"file": fname, "pos": pos})
         elif name == "SteeringWheel":

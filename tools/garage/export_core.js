@@ -261,7 +261,12 @@ function writeGLB(file, car) {
     if (name.startsWith('Wheel_') || name.startsWith('Caliper_')) {
       const c = corners[name.slice(-2)];
       node.translation = toG(c[0], c[1], c[2]);
-      if (name.startsWith('Wheel_')) node.extras = {rim: car.rims[name.slice(-2)]};   // (the rim's radius: the workshop's wheels are fitted to it)
+      // (the rim's radius: the workshop's wheels are fitted to it; and its design, which the game's far wheel follows: the
+      // style, the number of spokes or holes, and the centre cap, with the designer's defaults)
+      if (name.startsWith('Wheel_')) {
+        const rs = Object.assign({style: 'spoke', n: 5, cap: 'rim'}, car.S.wheels.rimStyle || {});
+        node.extras = {rim: car.rims[name.slice(-2)], style: rs.style, n: rs.n, cap: rs.cap || 'rim'};
+      }
       xf = (x, y, z) => [-z, y, x];
     } else if (name === 'SteeringWheel' && steer) {
       const t = toG(steer.wc[0], steer.wc[1], steer.wc[2]), ph = -steer.th, cs = Math.cos(ph), sn = Math.sin(ph);

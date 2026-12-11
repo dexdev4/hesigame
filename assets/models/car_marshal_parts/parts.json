@@ -6,7 +6,10 @@
     -0.8,
     0.345,
     -4.131
-   ]
+   ],
+   "style": "steel",
+   "n": 8,
+   "cap": "chrome"
   },
   {
    "file": "wheel_fr.mesh",
@@ -14,7 +17,10 @@
     0.8,
     0.345,
     -4.131
-   ]
+   ],
+   "style": "steel",
+   "n": 8,
+   "cap": "chrome"
   },
   {
    "file": "wheel_rl.mesh",
@@ -22,7 +28,10 @@
     -0.8,
     0.345,
     -1.091
-   ]
+   ],
+   "style": "steel",
+   "n": 8,
+   "cap": "chrome"
   },
   {
    "file": "wheel_rr.mesh",
@@ -30,7 +39,10 @@
     0.8,
     0.345,
     -1.091
-   ]
+   ],
+   "style": "steel",
+   "n": 8,
+   "cap": "chrome"
   }
  ],
  "calipers": [

@@ -6,7 +6,10 @@
     -0.762,
     0.31,
     -3.255
-   ]
+   ],
+   "style": "disc",
+   "n": 10,
+   "cap": "rim"
   },
   {
    "file": "wheel_fr.mesh",
@@ -14,7 +17,10 @@
     0.762,
     0.31,
     -3.255
-   ]
+   ],
+   "style": "disc",
+   "n": 10,
+   "cap": "rim"
   },
   {
    "file": "wheel_rl.mesh",
@@ -22,7 +28,10 @@
     -0.76,
     0.31,
     -0.703
-   ]
+   ],
+   "style": "disc",
+   "n": 10,
+   "cap": "rim"
   },
   {
    "file": "wheel_rr.mesh",
@@ -30,7 +39,10 @@
     0.76,
     0.31,
     -0.703
-   ]
+   ],
+   "style": "disc",
+   "n": 10,
+   "cap": "rim"
   }
  ],
  "calipers": [

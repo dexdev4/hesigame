@@ -6,7 +6,10 @@
     -0.84,
     0.345,
     -3.7652
-   ]
+   ],
+   "style": "spoke",
+   "n": 14,
+   "cap": "rim"
   },
   {
    "file": "wheel_fr.mesh",
@@ -14,7 +17,10 @@
     0.84,
     0.345,
     -3.7652
-   ]
+   ],
+   "style": "spoke",
+   "n": 14,
+   "cap": "rim"
   },
   {
    "file": "wheel_rl.mesh",
@@ -22,7 +28,10 @@
     -0.835,
     0.355,
     -1.0052
-   ]
+   ],
+   "style": "spoke",
+   "n": 14,
+   "cap": "rim"
   },
   {
    "file": "wheel_rr.mesh",
@@ -30,7 +39,10 @@
     0.835,
     0.355,
     -1.0052
-   ]
+   ],
+   "style": "spoke",
+   "n": 14,
+   "cap": "rim"
   }
  ],
  "calipers": [

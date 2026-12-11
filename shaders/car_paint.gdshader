@@ -24,6 +24,7 @@ uniform vec4 pearl_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);  // pearlesc
 uniform float pearl : hint_range(0.0, 1.0) = 0.0;
 uniform float candy : hint_range(0.0, 1.0) = 0.0;        // candy: a deep tinted lacquer over bright metal
 uniform float sheen : hint_range(0.0, 1.0) = 0.0;        // matte and satin: a soft glow at glancing angles instead of reflections
+uniform vec3 lamp_glow = vec3(0.0);                      // a lamp's own light behind its glass (linear, may pass 1): tail lenses, headlamps (CarModel)
 // The inside of a model's body and greenhouse, seen through the glass: a material drawn from both sides (render_mode
 // cull_disabled, see CarModel._car_shader_mat) shows its back faces in this colour when its alpha is set.
 uniform vec4 back_color : source_color = vec4(0.0);
@@ -286,6 +287,7 @@ void fragment() {
 		}
 	}
 	EMISSION *= 1.0 - gap;   // (no flake or candy glow in a gap either)
+	EMISSION += lamp_glow;
 	if (back_color.a > 0.5 && !FRONT_FACING) {   // the lining of the cabin: matt, in the shade of the roof
 		ALBEDO = back_color.rgb * ao * 0.7;
 		METALLIC = 0.0;

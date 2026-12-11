@@ -3187,9 +3187,12 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	if kit.has("surfaces"):
 		# a model with its own interior: the inside of its body, seen through the glass, is drawn in the lining's colour
 		var back := Color(String(PROFILES[shape_id].back)) if PROFILES.get(shape_id, {}).has("back") else Color(0, 0, 0, 0)
+		# (a body with nothing inside it, the lorry's cab, has dark solid glass, near and far: clear glass would show the
+		# road through it)
+		var hollow := back.a == 0.0 and bool(PROFILES.get(shape_id, {}).get("no_cabin", false))
 		M = {
 			"paint": paint(color, String(style.get("finish", "gloss")), Color(String(style.pearl)) if String(style.get("pearl", "")) != "" else Color(0, 0, 0, 0), back),
-			"glass": _glass(), "glass_solid": _glass_solid(),
+			"glass": _glass_solid() if hollow else _glass(), "glass_solid": _glass_solid(),
 			"dark": mat(Color("#18191b"), 0.0, 0.6), "gloss": _gloss(), "under": mat(Color("#0b0c0e"), 0.0, 0.95),
 			"chrome": _chrome(), "plate": mat(Color("#e8e6dc"), 0.0, 0.6),
 			"head": lamp(Color("#fff6d8"), 2.0), "headlens": _headlens_mat(style.get("halo", false)), "grille": _grille_mat(),

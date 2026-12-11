@@ -1885,8 +1885,9 @@ static func material_of(full: String, back := Color(0, 0, 0, 0)) -> Material:
 	if parts[0] == "part" and parts[1] == "6d7075" and metal == 1.0:   # ...and brake disc
 		return _disc_mat()
 	if parts[0] == "gloss" and parts[1] == "14171c":   # a headlamp's housing: a smoked chrome reflector round the lenses
-		return _car_shader_mat("lamp_housing", {"base_color": Color("#4a5058"), "metallic": 1.0, "roughness": 0.14, "coat": 0.6,
-			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.42, "metal_tint": 0.3}, true)
+		# (its reflection takes the dark grey of the metal: a mirror of the sky would read as blue paint)
+		return _car_shader_mat("lamp_housing", {"base_color": Color("#4a5058"), "metallic": 1.0, "roughness": 0.22, "coat": 0.6,
+			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.18, "metal_tint": 0.8}, true)
 	if glow > 0.0 and beam:
 		return _beam_lens(mkey, col, Color("#" + parts[6]), glow)
 	if glow > 0.0:   # a lamp of the model's: lit in its own colour, as strongly as the model says (a coloured one, as keeps its colour)
@@ -1924,12 +1925,13 @@ static func _beam_lens(mkey: String, col: Color, glow_col: Color, glow: float) -
 	var bowl := not amber and col.b < col.r   # (a warm lamp: a bulb in a reflector)
 	var lc := glow_col.srgb_to_linear()
 	var full := AMBER_GLOW * 1.1 if amber else Vector3(lc.r, lc.g, lc.b) * glow
-	var look := {"base_color": Color("#14181e"), "metallic": 0.0, "roughness": 0.05, "coat": 1.0, "coat_roughness": 0.02,
-		"reflect_amount": 1.0, "reflect_f0": 0.05, "metal_tint": 0.0}
+	# (a projector's dark glass is darker than the smoked housing round it, with a sharp highlight)
+	var look := {"base_color": Color("#06080b"), "metallic": 0.0, "roughness": 0.05, "coat": 0.7, "coat_roughness": 0.02,
+		"reflect_amount": 1.0, "reflect_f0": 0.03, "metal_tint": 0.0}
 	if amber:
-		look.base_color = Color("#b35a0c")
+		look.merge({"base_color": Color("#b35a0c"), "coat": 1.0, "reflect_f0": 0.05}, true)
 	elif bowl:
-		look.merge({"base_color": Color("#8d939a"), "metallic": 0.7, "roughness": 0.16, "reflect_f0": 0.3, "metal_tint": 0.25}, true)
+		look.merge({"base_color": Color("#8d939a"), "metallic": 0.7, "roughness": 0.16, "coat": 1.0, "reflect_f0": 0.3, "metal_tint": 0.25}, true)
 	var m := _car_shader_mat(mkey, look, true)
 	m.set_shader_parameter("lamp_glow", full * lerpf(0.0 if amber else BEAM_DAY, 1.0, night))
 	_beam_lamps.append([m, full, 0.0 if amber else BEAM_DAY])

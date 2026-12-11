@@ -57,6 +57,7 @@ var _started := false  # it has played (until then it starts from its beginning)
 var _at := 0.0         # where it stopped (s into the song)
 var _paused := false   # paused with the game
 var _loading := false
+var _failed := false   # the file did not load (it is not asked for again)
 var _pending := 0.0    # the fade it comes in with once the file is in (0: not wanted yet)
 
 
@@ -238,7 +239,7 @@ func _kill() -> void:
 
 
 func _load() -> void:
-	if _stream != null or _loading:
+	if _stream != null or _loading or _failed:
 		return
 	if ResourceLoader.load_threaded_request(PATH) == OK:
 		_loading = true
@@ -259,6 +260,7 @@ func _process(_delta: float) -> void:
 func _got(res: Resource) -> void:
 	_stream = res as AudioStreamMP3
 	if _stream == null:
+		_failed = true
 		push_warning("theme music: %s did not load" % PATH)
 		return
 	configure(_stream)

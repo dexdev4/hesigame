@@ -146,11 +146,18 @@ class Part{
     for(let i=0;i<N.length;i+=3){const l=Math.hypot(N[i],N[i+1],N[i+2])||1;N[i]/=l;N[i+1]/=l;N[i+2]/=l;}
     return this;}
   flip(){const I=this.I;for(let i=0;i<I.length;i+=3){const t=I[i+1];I[i+1]=I[i+2];I[i+2]=t;}for(let i=0;i<this.N.length;i++)this.N[i]=-this.N[i];return this;}
+  // a closed solid turned to face out (by the sign of its volume)
+  outward(){const P=this.P,I=this.I;let v=0;for(let i=0;i<I.length;i+=3){const a=I[i]*3,b=I[i+1]*3,c=I[i+2]*3;
+      v+=P[a]*(P[b+1]*P[c+2]-P[b+2]*P[c+1])-P[a+1]*(P[b]*P[c+2]-P[b+2]*P[c])+P[a+2]*(P[b]*P[c+1]-P[b+1]*P[c]);}
+    if(v<0)this.flip();return this;}
   orientOut(c){let s=0;const P=this.P,N=this.N;for(let i=0;i<P.length;i+=3)s+=N[i]*(P[i]-c[0])+N[i+1]*(P[i+1]-c[1])+N[i+2]*(P[i+2]-c[2]);if(s<0)this.flip();return this;}
   xf(m,t=[0,0,0],from=0){const P=this.P,N=this.N;
     for(let i=from*3;i<P.length;i+=3){const x=P[i],y=P[i+1],z=P[i+2];
       P[i]=m[0]*x+m[1]*y+m[2]*z+t[0];P[i+1]=m[3]*x+m[4]*y+m[5]*z+t[1];P[i+2]=m[6]*x+m[7]*y+m[8]*z+t[2];
       const a=N[i],b=N[i+1],c=N[i+2];N[i]=m[0]*a+m[1]*b+m[2]*c;N[i+1]=m[3]*a+m[4]*b+m[5]*c;N[i+2]=m[6]*a+m[7]*b+m[8]*c;}
+    // a mirroring transform turns the faces inside out: reverse their corners, so that they still face the way their normals do
+    if(m[0]*(m[4]*m[8]-m[5]*m[7])-m[1]*(m[3]*m[8]-m[5]*m[6])+m[2]*(m[3]*m[7]-m[4]*m[6])<0){const I=this.I;
+      for(let i=0;i<I.length;i+=3)if(I[i]>=from&&I[i+1]>=from&&I[i+2]>=from){const s=I[i+1];I[i+1]=I[i+2];I[i+2]=s;}}
     return this;}
   append(o){const base=this.count;for(const [a,b] of [[this.P,o.P],[this.N,o.N],[this.M,o.M],[this.T,o.T]])for(let i=0;i<b.length;i++)a.push(b[i]);for(let i=0;i<o.I.length;i++)this.I.push(o.I[i]+base);return this;}
   clone(){const p=new Part(this.mat);p.P=this.P.slice();p.N=this.N.slice();p.M=this.M.slice();p.T=this.T.slice();p.I=this.I.slice();return p;}
@@ -172,7 +179,7 @@ function rbox(mat,hx,hy,hz,e=.3,nu=10,nv=20){
 const p=new Part(mat);
   grid(p,nu+1,nv,(i,j)=>{const ph=-Math.PI/2+Math.PI*i/nu,th=-Math.PI+2*Math.PI*j/nv;
     const cp=Math.cos(ph);return [hx*sp(cp,e)*sp(Math.cos(th),e),hy*sp(Math.sin(ph),e),hz*sp(cp,e)*sp(Math.sin(th),e)];},true);
-  return p.normals();}
+  return p.normals().flip();}   // (the grid winds it inside out: turned to face out)
 // cylinder between two points (with caps)
 function cyl(mat,p0,p1,r0,r1=r0,segs=20,caps=true){
   const d=vsub(p1,p0),L=Math.hypot(...d),w=vnorm(d);
@@ -183,8 +190,9 @@ function cyl(mat,p0,p1,r0,r1=r0,segs=20,caps=true){
 function extrude(mat,poly,z0,z1,smooth=true){const p=new Part(mat),n=poly.length;
   if(smooth){grid(p,2,n,(i,j)=>[poly[j][0],poly[j][1],i?z1:z0],true);}
   else{for(let j=0;j<n;j++){const a=poly[j],b=poly[(j+1)%n],s=p.count;p.v(a[0],a[1],z0);p.v(b[0],b[1],z0);p.v(b[0],b[1],z1);p.v(a[0],a[1],z1);p.q(s,s+1,s+2,s+3);}}
-  for(const z of [z0,z1]){let cx=0,cy=0;for(const q of poly){cx+=q[0];cy+=q[1];}cx/=n;cy/=n;const c=p.v(cx,cy,z),s=p.count;for(const q of poly)p.v(q[0],q[1],z);for(let j=0;j<n;j++)p.t(c,s+j,s+(j+1)%n);}
-  return p.normals();}
+  for(const z of [z0,z1]){let cx=0,cy=0;for(const q of poly){cx+=q[0];cy+=q[1];}cx/=n;cy/=n;const c=p.v(cx,cy,z),s=p.count;for(const q of poly)p.v(q[0],q[1],z);
+    for(let j=0;j<n;j++){if(z===z0)p.t(c,s+(j+1)%n,s+j);else p.t(c,s+j,s+(j+1)%n);}}   // (the two ends face opposite ways)
+  return p.normals().outward();}
 function mirrorZ(part){return part.clone().xf(M3.sc(1,1,-1));}
 
 // ---------- 2D shape helpers (decal outlines) ----------
@@ -356,13 +364,23 @@ function buildBody(S){
   // wheel-well tubs, visible through the arch cut-outs (the cut itself is done per pixel in the shader)
   const liner=new Part('liner');
   for(const a of arches)for(const sg of [1,-1]){
-    const ok=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return y>sec(x).bot+.002;};
-    let a0=0;while(a0>-Math.PI/2&&ok(a0-.005))a0-=.005;let a1=Math.PI;while(a1<1.5*Math.PI&&ok(a1+.005))a1+=.005;
+    // (the tub ends where the body's underside is at the tub's inner wall, not at the floor in the middle: below that it would
+    // hang under the car like a mud flap)
+    // (the inner wall still reaches down to the floor: it is inboard, behind the wheel, and closes the well, so the cabin floor
+    // can't be seen through the arch from the side)
+    const fl=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return y>sec(x).bot+.002;};
+    const ok=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return fl(t)&&inside(x,y-.006,sg*(a.zWell-.003));};
+    const sweep=f=>{let a0=0;while(a0>-Math.PI/2&&f(a0-.005))a0-=.005;let a1=Math.PI;while(a1<1.5*Math.PI&&f(a1+.005))a1+=.005;return [a0,a1];};
+    const [a0,a1]=sweep(ok),[b0,b1]=sweep(fl);
     const N=110,C=5,arc=[];
     for(let i=0;i<=N;i++){const t=a0+(a1-a0)*i/N,x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);let ze=hwAt(x,y);if(!(ze>a.zWell+.01))ze=a.zWell+.01;arc.push([x,y,ze+.007]);}
+    const t0=liner.I.length;
     grid(liner,N+1,C,(i,j)=>{const q=arc[i];return [q[0],q[1],sg*lerp(a.zWell,q[2],j/(C-1))];});
-    const c=liner.v(a.x,a.cy,sg*a.zWell),s0=liner.count;for(const q of arc)liner.v(q[0],q[1],sg*a.zWell);
-    for(let i=0;i<N;i++)liner.t(c,s0+i,s0+i+1);liner.t(c,s0+N,s0);}
+    const c=liner.v(a.x,a.cy,sg*a.zWell),s0=liner.count;
+    for(let i=0;i<=N;i++){const t=b0+(b1-b0)*i/N;liner.v(a.x+a.Ra*Math.cos(t),a.cy+a.Ra*Math.sin(t),sg*a.zWell);}
+    for(let i=0;i<N;i++)liner.t(c,s0+i,s0+i+1);liner.t(c,s0+N,s0);
+    // (the right-hand tub is the left one mirrored: its corners reversed, so that it too faces the wheel)
+    if(sg<0)for(let i=t0;i<liner.I.length;i+=3){const s=liner.I[i+1];liner.I[i+1]=liner.I[i+2];liner.I[i+2]=s;}}
   liner.normals();
   return {body,api,liner};
 }
@@ -492,11 +510,26 @@ function makeDecal(api,shape0,mat,frame,layer=0){
   const shape=[];for(let i=0;i<shape0.length;i++){const a=shape0[i],b=shape0[(i+1)%shape0.length],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.014));
     for(let k=0;k<n;k++)shape.push([a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n]);}
   const N=shape.length,K=6;let cu=0,cv=0;for(const s of shape){cu+=s[0];cv+=s[1];}cu/=N;cv/=N;
-  const pts=[[cu,cv]];for(let k=1;k<=K;k++)for(const s of shape)pts.push([cu+(s[0]-cu)*k/K,cv+(s[1]-cv)*k/K]);
+  // an outline drawn past the edge of the face it is drawn for is pulled back toward its middle, point by point, to where
+  // the rays still land on that face: where they start to miss the body, or (on a front, rear or corner light) where the
+  // panel turns away from them steeper than frame.slope (3: about 70 degrees), round a corner onto the side. The decal ends
+  // there, instead of being smeared over the silhouette or slid sideways onto some other part of the body.
+  // (a landing within a step of the rays' reach counts as a miss; each outline point keeps where it landed, as a ray that
+  // grazes a corner may land or not by the step it starts from)
+  const land=(u,v,g=-1)=>{const o=frame.o(u,v),h=api.ray(o,frame.d,frame.maxT,g),t=h?Math.hypot(h[0]-o[0],h[1]-o[1],h[2]-o[2]):1e9;return t<frame.maxT-.012?{t,h}:null;};
+  const c0=land(cu,cv),sl=frame.slope||0;
+  if(c0)for(const s of shape){const du=s[0]-cu,dv=s[1]-cv,len=Math.hypot(du,dv),n=Math.max(1,Math.ceil(len/.015));
+    // (march out from the middle; then halve the step between the last good place and the first bad one. A light whose
+    // middle already lies on a steep panel is left to cover it: the slope counts only once the panel has faced the rays.)
+    let a=0,ha=c0,b=-1,lim=sl;const bad=(m,q)=>!q||(lim&&Math.abs(q.t-ha.t)>lim*(m-a)*len+.001);
+    for(let k=1;k<=n;k++){const m=k/n,q=land(cu+du*m,cv+dv*m,ha.t);
+      if(k===1&&q&&Math.abs(q.t-ha.t)>sl*m*len+.001)lim=0;
+      if(bad(m,q)){b=m;break;}a=m;ha=q;}
+    if(b>=0)for(let k=0;k<8;k++){const m=(a+b)/2,q=land(cu+du*m,cv+dv*m,ha.t);if(bad(m,q))b=m;else{a=m;ha=q;}}
+    s[0]=cu+du*a;s[1]=cv+dv*a;s[2]=ha.h;}
+  const pts=[[cu,cv]];for(let k=1;k<=K;k++)for(const s of shape)pts.push(k===K?s:[cu+(s[0]-cu)*k/K,cv+(s[1]-cv)*k/K]);
   const p=new Part(mat),off=.0022+layer*.0026;let miss=0,tg=-1;
-  for(const [u,v] of pts){let o=frame.o(u,v),h=api.ray(o,frame.d,frame.maxT,tg);
-    // edge fallback: slide the ray toward the body until it lands (wraps the decal onto the silhouette edge)
-    for(let k=1;!h&&k<=40;k++){const q=frame.shrink(u,v,k);o=frame.o(q[0],q[1]);h=api.ray(o,frame.d,frame.maxT);}
+  for(const [u,v,hs] of pts){const o=frame.o(u,v),h=hs||api.ray(o,frame.d,frame.maxT,tg);
     if(!h){miss++;p.v(o[0],o[1],o[2],u,v);continue;}
     tg=Math.hypot(h[0]-o[0],h[1]-o[1],h[2]-o[2]);
     p.v(h[0]-frame.d[0]*off,h[1]-frame.d[1]*off,h[2]-frame.d[2]*off,u,v);}
@@ -507,20 +540,21 @@ function makeDecal(api,shape0,mat,frame,layer=0){
 }
 // projection frames
 const FR={
-  F:(L)=>({maxT:.75,d:[1,0,0],o:(u,v)=>[-.4,v,u],shrink:(u,v,k)=>[u*(1-.015*k),v]}),
-  R:(L)=>({maxT:.75,d:[-1,0,0],o:(u,v)=>[L+.4,v,u],shrink:(u,v,k)=>[u*(1-.015*k),v]}),
-  S:(L,sg=1)=>({maxT:1.1,d:[0,0,-sg],o:(u,v)=>[u,v,sg*1.4],shrink:(u,v,k)=>[u,v+(.55-v)*.02*k]}),
+  F:(L)=>({maxT:.95,slope:3,d:[1,0,0],o:(u,v)=>[-.4,v,u]}),
+  R:(L)=>({maxT:.95,slope:3,d:[-1,0,0],o:(u,v)=>[L+.4,v,u]}),
+  // (a side decal lands on the side of the body: a ray that goes deeper than 0.6 m from the middle has missed it)
+  S:(L,sg=1)=>({maxT:.8,d:[0,0,-sg],o:(u,v)=>[u,v,sg*1.4]}),
   // tilted front/rear projections for lights that sit on sloping noses/decks:
   // the outline is drawn as seen from the front at the plane x=xr; rays come down at `deg` degrees.
-  FT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[Math.cos(a),-Math.sin(a),0];return {maxT:1.1,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u],shrink:(u,v,k)=>[u*(1-.015*k),v]};},
-  RT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[-Math.cos(a),-Math.sin(a),0];return {maxT:1.1,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u],shrink:(u,v,k)=>[u*(1-.015*k),v]};},
+  FT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[Math.cos(a),-Math.sin(a),0];return {maxT:1.1,slope:3,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u]};},
+  RT:(L,deg,xr)=>{const a=deg*Math.PI/180,d=[-Math.cos(a),-Math.sin(a),0];return {maxT:1.1,slope:3,d,o:(u,v)=>[xr-d[0]*.55,v-d[1]*.55,u]};},
   T:(L)=>({maxT:2.5,d:[0,-1,0],
-o:(u,v)=>[u,2.6,v],shrink:(u,v,k)=>[u,v*(1-.015*k)]}),
+o:(u,v)=>[u,2.6,v]}),
   // corner frame for wrap-around lights: yaw 0 = straight on (front/rear), 90 = from the side.
   // u is measured along the horizontal axis perpendicular to the ray, from the front (x=0) or rear (x=L) centre.
   Y:(L,yaw,rear=false,sg=1)=>{const a=yaw*Math.PI/180,s=Math.sin(a),c=Math.cos(a);
     const d=rear?[-c,0,-sg*s]:[c,0,-sg*s],uA=[s,0,sg*c],C=rear?[L,0,0]:[0,0,0];
-    return {maxT:2.3,d,o:(u,v)=>[C[0]-d[0]*1.6+uA[0]*u,v,C[2]-d[2]*1.6+uA[2]*u],shrink:(u,v,k)=>[u*(1-.015*k),v]};}
+    return {maxT:2.3,slope:3,d,o:(u,v)=>[C[0]-d[0]*1.6+uA[0]*u,v,C[2]-d[2]*1.6+uA[2]*u]};}
 };
 
 // ---------- car assembly ----------
@@ -569,12 +603,22 @@ function makeKit(api,S,parts){
     sideZ:(x,y)=>api.hwAt(x,y),
     topY:(x,z=0)=>api.topY(x,z),
     roofY:x=>api.cab.roofF(x),
-    // exhaust tip pointing rearward
-    exhaust:(z,y,r,len=.12,mat='chrome',shape='round')=>{const x=L-.02;
-      const tip=lathe(mat,[[r*.82,0],[r,0],[r,len],[r*1.04,len+.004],[r*.86,len+.006],[r*.82,len*.4]],28);
-      tip.xf(M3.basis([0,0,1],[0,1,0],[1,0,0]),[x-len*.55,y,z]);
-      const inner=lathe('void',[[0,len*.35],[r*.83,len*.35]],20);inner.xf(M3.basis([0,0,1],[0,1,0],[1,0,0]),[x-len*.55,y,z]);
-      add(tip);add(inner);add(cyl('rimInner',[L-.32,y+.005,z*.95],[x-len*.5,y,z],r*.75,r*.75,12));},
+    // exhaust tip pointing rearward: a brushed steel sleeve with a polished rolled lip, sooty inside, coming out of a dark
+    // bezel in the bodywork. A tip that would hang below the bumper is raised until its top tucks in behind the bumper's
+    // lower edge (tuck:false keeps it where it is: a pipe meant to show under the car); a tip set into the tail stands
+    // at least 3.5 cm proud of it.
+    exhaust:(z,y,r,len=.12,mat='tip',shape='round',o={})=>{
+      let yb=null;for(let yy=.05;yy<1.2;yy+=.0025)if(api.inside(L-.05,yy,z)){yb=yy;break;}
+      if(o.tuck!==false&&yb!=null&&y+r<yb+.4*r)y=yb-.6*r;
+      let xs=null;for(let xx=L+.1;xx>L-.3;xx-=.002)if(api.inside(xx,y,z)){xs=xx;break;}   // (the tail, along the tip's axis)
+      const x0=Math.max(L-.02-len*.55,xs==null?-1:xs+.035-len),bx=M3.basis([0,0,-1],[0,1,0],[1,0,0]),at=[x0,y,z];
+      const tip=lathe(mat,[[r*.82,0],[r,0],[r,len],[r*1.04,len+.004],[r*.9,len+.006]],28);tip.xf(bx,at);
+      const soot=lathe('void',[[r*.9,len+.006],[r*.86,len+.002],[r*.83,len*.4]],28);soot.xf(bx,at);
+      const bore=lathe('void',[[r*.83,len*.4],[0,len*.4]],20);bore.xf(bx,at);
+      // the bezel round it: its face 3.5 cm in front of the lip (flush with the tail where the tip comes out of it)
+      const zb=len-.035,bz=lathe(o.bezel||'trim',[[r*1.3,zb-.03],[r*1.3,zb],[r*1.03,zb]],28);bz.xf(bx,at);
+      add(tip);add(soot);add(bore);add(bz);
+      add(cyl('chassis',[L-.15,y+.004,z*.97],[x0+.01,y,z],r*.72,r*.72,12));},
     // airfoil wing spanning z, chord along x
     wing:(mat,xLead,y,span,chord,thick,aoa=.12)=>{const pf=[];const n=16;
       for(let i=0;i<=n;i++){const t=i/n,xx=t*chord,yy=thick*5*chord*(.2969*Math.sqrt(t)-.126*t-.3516*t*t+.2843*t*t*t-.1015*t*t*t*t);pf.push([xx,yy*1.0]);}
@@ -584,7 +628,7 @@ function makeKit(api,S,parts){
     mirrorPart:(x,y,matCap,matArm='trim',size=[.085,.06,.115])=>{
       const yb=api.cab.baseY(x),z=Math.max(api.hwAt(x,yb-.04),api.hwAt(x,yb-.1))-.015,yc=yb+.02+size[1];
       const cap=rbox(matCap,size[0],size[1],size[2],.38);cap.xf(M3.ry(-.1),[x+.03,yc,z+size[2]*.72]);
-      const gl=rbox('chrome',.01,size[1]*.8,size[2]*.84,.25);gl.xf(M3.ry(-.1),[x+.03+size[0]*.93,yc,z+size[2]*.72]);
+      const gl=rbox('mirror',.01,size[1]*.8,size[2]*.84,.25);gl.xf(M3.ry(-.1),[x+.03+size[0]*.93,yc,z+size[2]*.72]);
 
       const arm=rbox(matArm,.045,.016,.055,.3);arm.xf(M3.I(),[x+.02,yb+.02,z+.03]);
       sym(cap);sym(gl);sym(arm);},
@@ -644,6 +688,8 @@ const LIB={
   flashB:{c:'#1a3cff',m:0,r:.1,flash:2},
   cyan:{c:'#46ecff',m:0,r:.1,e:[.35,2.6,3.6]},
   rubber:{c:'#0a0a0b',m:0,r:.8},
+  tip:{c:'#c8ccd0',m:1,r:.25},   // exhaust tips: brushed stainless
+  mirror:{c:'#a0a7ae',m:1,r:.03},   // door mirror glass: darker than the chrome trim, as a silvered pane behind glass is
 };
 function mat(def){
   const c=hexLin(def.c||'#808080');
@@ -977,7 +1023,7 @@ CARS.push({
     k.handle(2.36,'trim',.11);
     k.mirrorPart(1.44,.90,'trim');
     k.wipers();
-    k.exhaust(-.42,.26,.024,.1);
+    k.exhaust(-.42,.26,.024,.1,'tip','round',{tuck:false});   // (a small pipe under the bumper, as the car had)
   }
 });
 
@@ -1109,7 +1155,8 @@ CARS.push({
     k.F(rr(0,.27,.5,.09,.035),'grille',0,false);
     k.F(rr(0,.215,1.0,.016,.008),'gloss',0,false);
     k.T(pg([[.42,.2],[.7,.22],[.7,.38],[.42,.36]],.03),'vent');
-    k.R(pg([[.26,.86],[.8,.86],[.82,.84],[.82,.73],[.8,.73],[.8,.845],[.26,.845]],.004),'tl');
+    // (a dark wedge of lens between the two arms of the L of light)
+    k.R(pg([[.26,.86],[.8,.86],[.82,.84],[.82,.73],[.8,.73],[.3,.838]],.004),'tl');
     k.R(rr(.53,.854,.54,.008,.003),'tlGlow',1);k.R(rr(.81,.79,.008,.11,.003),'tlGlow',1);
     k.R(rr(0,.6,1.36,.26,.05),'grille',0,false);
     k.R(rr(0,.4,.46,.1,.008),'plate',0,false);
@@ -1260,7 +1307,8 @@ CARS.push({
     k.F(el(.68,.497,.011),'proj',1,true,[26,.12]);k.F(el(.76,.5,.011),'proj',1,true,[26,.12]);
     k.F(pg([[.46,.23],[.72,.25],[.7,.36],[.5,.38]],[.03,.04,.03,.03]),'grille');
     k.F(rr(0,.25,.56,.05,.025),'grille',0,false);
-    k.R(rr(0,.86,1.74,.012,.005),'tlGlow',0,false);
+    k.R(rr(0,.86,1.78,.042,.012),'tl',0,false);
+    k.R(rr(0,.86,1.74,.012,.005),'tlGlow',1,false);
     k.R(rr(0,.55,1.36,.24,.05),'vent',0,false);
     k.R(rr(0,.73,.46,.1,.008),'plate',0,false);
     k.S(rr(2.38,.205,1.62,.008,.004),'cyan');
@@ -1315,7 +1363,7 @@ CARS.push({
       for(const z of [-.42,.42])k.add(k.rbox('carbon',[4.45,(yd+yw)/2,z],[.035,(yw-yd)/2+.01,.008],.2));}
     k.R(pg([[.44,.72],[.93,.8],[.93,.88],[.44,.85]],.01),'tl');
     k.R(pg([[.47,.82],[.91,.835],[.91,.849],[.47,.835]],.003),'tlGlow',1);
-    k.R(pg([[.7,.823],[.78,.735],[.795,.745],[.72,.832]],.003),'tlGlow',1);
+    k.R(pg([[.7,.823],[.735,.785],[.75,.795],[.72,.832]],.003),'tlGlow',1);
     k.R(pg([[-.62,.42],[.62,.42],[.72,.68],[-.72,.68]],.02),'grille',0,false);
     for(const z of [-.09,.09])k.exhaust(z,.6,.05,.1);
     k.skirt(1.5,3.35);
@@ -1396,8 +1444,9 @@ CARS.push({
     k.F(el(.66,.82,.04),'proj',1);
     k.F(rr(.8,.6,.12,.04,.01),'amberLens');
     k.F(rr(0,.42,.5,.11,.008),'plate',0,false);
-    k.R(rr(.88,.92,.1,.34,.015),'tl');
-    k.R(rr(.88,1.0,.08,.12,.01),'tlGlow',1);k.R(rr(.88,.86,.08,.05,.01),'amberLens',1);k.R(rr(.88,.8,.08,.04,.01),'rev',1);
+    // (up to the rounded top of the lower body: the van's upper box stands out over it there)
+    k.R(rr(.88,.895,.1,.29,.015),'tl');
+    k.R(rr(.88,.975,.08,.1,.01),'tlGlow',1);k.R(rr(.88,.86,.08,.05,.01),'amberLens',1);k.R(rr(.88,.8,.08,.04,.01),'rev',1);
     k.R(rr(0,.62,.5,.11,.008),'plate',0,false);
     k.exhaust(-.6,.3,.03,.08);
     k.handle(1.85);k.handle(3.4,'trim',.18);

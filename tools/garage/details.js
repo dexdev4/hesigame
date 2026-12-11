@@ -1,7 +1,7 @@
 // Details of the real cars each design is drawn after that the designs themselves leave out, so that every car reads as a
 // real one up close: its badge on the nose, the shark-fin or mast antenna, the third brake light, the side repeaters (or,
 // on the American cars, the amber and red side markers), the fuel filler door, the wiper on a hatchback's rear window, the
-// rear doors of the van; and a chrome bezel round each headlamp projector or bulb, as in a real lamp. designer.js puts this
+// rear doors of the van; and a thin steel bezel round each headlamp projector or bulb, as in a real lamp. designer.js puts this
 // into the designer's code after more_cars.js (CARS, makeDecal, FR and every helper of the page are in scope). Each car's own
 // extras run first, then these. Everything here is small and on the body, inside the car's outline: the hit boxes, measured
 // from the meshes afterwards, are unchanged by it.
@@ -17,8 +17,9 @@
 //   fuel: the filler door over the rear wheel {side, r} (or w and h for a square flap; x and y to place it by hand; cap: a
 //          chrome filler cap in it)
 //   repeater: an amber repeater on each front wing; markers: the US side markers, amber at the front, red at the back
-// (the new lenses, badges and bezels are in materials the cars already have, the designer's own amber and red lenses, trim
-// and chrome, so that they add no surface, and no draw call, to a car)
+// (the new lenses, badges and bezels are in materials the cars already have, the designer's own amber and red lenses, trim,
+// chrome and the exhaust tips' brushed steel, so that they add no surface, and no draw call, to a car: but Blue Static, which
+// has no exhaust, gets the steel for its bezels alone)
 const DET = {
   pulse:   {badge: {y: .708, rx: .036, ry: .024}, fin: true, chmsl: {x: 3.826, base: 3.6, dy: -.016}, wiper: true, fuel: {side: -1}},
   vector:  {badge: {y: .63, rx: .04, ry: .024, layer: 1}, fin: true, chmsl: 'glass', fuel: {side: -1}, repeater: true},
@@ -27,11 +28,11 @@ const DET = {
   kestrel: {badge: {y: .665, rx: .042, ry: .042, layer: 1, round: true}, mast: 'front', wiper: true, fuel: {side: -1}, repeater: true},
   vanta:   {badge: {y: .64, rx: .036, ry: .036, round: true}, fin: true, chmsl: 'glass', fuel: {side: -1}},
   bruiser: {badge: {y: .6, rx: .07, ry: .018, layer: 1, bar: true}, chmsl: 'glass', fuel: {side: -1, r: .07, cap: true}, markers: true},
-  halcyon: {badge: {top: .2, rx: .02, ry: .03}},
+  halcyon: {badge: {top: .2, rx: .02, ry: .03}, chmsl: 'glass'},
   copperhead: {mast: {x: -.3, side: -1}, markers: true},
   marshal: {badge: {y: .7, rx: .04, ry: .026, layer: 1}, chmsl: 'glass', fuel: {side: 1}, markers: true},
-  static:  {badge: {top: .24, rx: .018, ry: .028}, fuel: {side: -1, w: .12, h: .07}},
-  lastexit:{badge: {top: .3, rx: .026, ry: .022}},
+  static:  {badge: {top: .24, rx: .018, ry: .028}, fuel: {side: -1, w: .12, h: .07}, chmsl: 'glass'},
+  lastexit:{badge: {top: .3, rx: .026, ry: .022}, chmsl: 'glass'},
   suv:     {badge: {y: .72, rx: .045, ry: .03, layer: 1}, fin: true, chmsl: 'roof', wiper: true, fuel: {side: -1, r: .09}},
   van:     {badge: {y: .76, rx: .055, ry: .035, layer: 1}, chmsl: 'van', fuel: {side: 1, x: 2.45, y: .95, r: .07}, van: true},
   sedan:   {badge: {y: .67, rx: .042, ry: .028, layer: 1}, fin: true, chmsl: 'glass', fuel: {side: 1}, markers: true},
@@ -40,12 +41,12 @@ const DET = {
   risingsun:  {badge: {y: .6, rx: .04, ry: .022, layer: 2}, fin: true, chmsl: 'glass', fuel: {side: -1}},
   blackice:   {badge: {y: .6, rx: .07, ry: .022, layer: 1, bar: true}, fin: true, chmsl: 'roof', wiper: true, fuel: {side: -1}},
   kingpin:    {badge: {top: .3, rx: .03, ry: .036}, fin: true, chmsl: 'roof', fuel: {side: -1, r: .08}},
-  widowmaker: {badge: {top: .28, rx: .026, ry: .032}, fuel: {side: 1, x: .75, y: .7, r: .055}},
+  widowmaker: {badge: {top: .28, rx: .026, ry: .032}, fuel: {side: 1, x: .75, y: .7, r: .055}, chmsl: 'glass'},
   knightfall: {badge: {top: .2, rx: .045, ry: .016}, fin: true, chmsl: 'glass', fuel: {side: -1}},
   silverarrow:{badge: {y: .44, rx: .045, ry: .045, layer: 2, round: true}, chmsl: 'glass', fuel: {side: -1}},
-  sidewinder: {badge: {top: .26, rx: .032, ry: .02}},
+  sidewinder: {badge: {top: .26, rx: .032, ry: .02}, chmsl: 'glass'},
   oldflame:   {badge: {top: .22, rx: .02, ry: .03}},
-  apex:       {badge: {y: .46, rx: .04, ry: .022, layer: 2}},
+  apex:       {badge: {y: .4, rx: .04, ry: .022, layer: 2}, chmsl: 'glass'},
 };
 // the lenses the details add (the designer's own amberLens is darker: a lamp's unlit corner)
 const DET_MATS = {
@@ -199,7 +200,7 @@ function details(S, k, d) {
   }
 }
 
-// a chrome bezel round every headlamp projector and bulb (unless the design has drawn one there already)
+// a thin bezel of brushed steel round every headlamp projector and bulb (unless the design has drawn one there already)
 function withBezels(k) {
   const F0 = k.F, chromed = [];
   k.F = (shape, mat, layer = 0, mirror = true, tilt = null) => {
@@ -207,7 +208,7 @@ function withBezels(k) {
     if (mat === 'proj' || mat === 'warm') {
       const g0 = grown(shape, 0);
       const has = chromed.some(g => Math.abs(g0.cu - g.cu) < g.hu && Math.abs(g0.cv - g.cv) < g.hv);
-      if (!has) F0(grown(shape, Math.min(.01, Math.max(.0035, .34 * Math.min(g0.hu, g0.hv)))).shape, 'chrome', layer - .5, mirror, tilt);
+      if (!has) F0(grown(shape, Math.min(.004, Math.max(.002, .12 * Math.min(g0.hu, g0.hv)))).shape, 'tip', layer - .5, mirror, tilt);
     }
     F0(shape, mat, layer, mirror, tilt);
   };

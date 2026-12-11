@@ -185,6 +185,109 @@ def right_way_out(P, N, T, label, liner=False, ends=(-2.0, 2.0)):
     return N, tri.reshape(-1)
 
 
+def _pieces(P, tri):
+    """Which piece each triangle is in (a piece: a run of triangles joined by shared corners)."""
+    key = np.round(P / 1e-4).astype(np.int64)
+    _, vid = np.unique(key, axis=0, return_inverse=True)
+    vid = vid.reshape(-1)
+    parent = np.arange(vid.max() + 1)
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for a, b, c in vid[tri]:
+        ra = find(a)
+        parent[find(b)] = ra
+        parent[find(c)] = ra
+    return np.array([find(v) for v in vid[tri[:, 0]]])
+
+
+def same_way(P, N, T, label):
+    """A safety net after right_way_out, piece by piece (the exporter's mirrored copies used to come out with their faces and
+    their normals pointing different ways): a right-hand piece that has a left-hand twin (its mirror image) faces the way the
+    twin does, its corners and its normals both; and any other piece whose normals disagree with the way its faces are wound
+    over most of it is wound the way its normals point. The game draws a model's back faces in the cabin lining's colour, and
+    lights a face by its normal."""
+    from scipy.spatial import cKDTree
+    tri = T.reshape(-1, 3).copy()
+    N = N.copy()
+    if not len(tri):
+        return N, T
+    comp = _pieces(P, tri)
+
+    def geo():
+        A, B, C = P[tri[:, 0]], P[tri[:, 1]], P[tri[:, 2]]
+        return np.cross(B - A, C - A), (A + B + C) / 3, N[tri[:, 0]] + N[tri[:, 1]] + N[tri[:, 2]]
+    g, cen, vn = geo()
+    area = np.linalg.norm(g, axis=1)
+    pcx = {u: float(cen[comp == u, 0].mean()) for u in np.unique(comp)}
+    fixed = [0, 0, 0]
+
+    def by_normals(sel):   # (wound the way its normals point, where they disagree over most of it)
+        a = area[sel].sum()
+        if a > 0 and area[sel & ((g * vn).sum(1) < 0)].sum() > 0.5 * a:
+            tri[sel] = tri[sel][:, [0, 2, 1]]
+            fixed[2] += int(sel.sum())
+    for u, x in pcx.items():
+        if x <= 0.01:
+            by_normals(comp == u)
+    g, cen, vn = geo()
+    left = cen[:, 0] < -0.005
+    li = np.nonzero(left)[0]
+    tree = cKDTree(cen[li] * [-1, 1, 1]) if len(li) else None
+    for u, x in pcx.items():
+        if x <= 0.01:
+            continue
+        sel = np.nonzero(comp == u)[0]
+        twin = None
+        if tree is not None:
+            dd, ii = tree.query(cen[sel], distance_upper_bound=0.002)
+            ok = np.isfinite(dd)
+            if ok.mean() > 0.8:
+                twin = (sel[ok], li[ii[ok]])
+        if twin is None:
+            by_normals(comp == u)
+            continue
+        a, b = twin
+        mg = g[b] * [-1, 1, 1]
+        mn = vn[b] * [-1, 1, 1]
+        if ((g[a] * mg).sum(1) < 0).mean() > 0.5:
+            tri[comp == u] = tri[comp == u][:, [0, 2, 1]]
+            fixed[0] += len(sel)
+        if ((vn[a] * mn).sum(1) < 0).mean() > 0.5:
+            N[np.unique(tri[comp == u])] *= -1.0
+            fixed[1] += len(sel)
+    if any(fixed):
+        print("facing", label, "the way its twin does: %d triangles rewound, %d with their normals turned; %d rewound to their normals" % tuple(fixed))
+    return N, tri.reshape(-1)
+
+
+def glass_up(P, N, T, label):
+    """A sheet of glass high on the car that faces down into it (Old Flame's window over the engine) is turned to face up: the
+    game draws a model's glass from the front only."""
+    tri = T.reshape(-1, 3).copy()
+    if not len(tri):
+        return N, T
+    comp = _pieces(P, tri)
+    A, B, C = P[tri[:, 0]], P[tri[:, 1]], P[tri[:, 2]]
+    g = np.cross(B - A, C - A)
+    flip = np.zeros(len(tri), bool)
+    for u in np.unique(comp):
+        sel = comp == u
+        n = g[sel].sum(0)
+        n /= max(np.linalg.norm(n), 1e-12)
+        if n[1] < -0.5 and float(((A[sel] + B[sel] + C[sel]) / 3)[:, 1].mean()) > 0.8:
+            flip |= sel
+    if flip.any():
+        print("turning", label, "up:", int(flip.sum()), "triangles faced down into the car")
+        N = N.copy()
+        N[np.unique(tri[flip])] *= -1.0
+        tri[flip] = tri[flip][:, [0, 2, 1]]
+    return N, tri.reshape(-1)
+
+
 root = j["nodes"][j["scenes"][j.get("scene", 0)]["nodes"][0]]
 assert "matrix" not in root and root.get("translation", [0, 0, 0]) == [0, 0, 0] or "translation" not in root, "a moved root node is not handled"
 _bz = [(j["accessors"][q["attributes"]["POSITION"]]["min"][2], j["accessors"][q["attributes"]["POSITION"]]["max"][2])
@@ -215,6 +318,10 @@ for ci in root.get("children", []):
         N = acc(q["attributes"]["NORMAL"]) @ M.T
         T = acc(q["indices"]).reshape(-1) if "indices" in q else np.arange(len(P))
         N, T = right_way_out(P, N, T, name + " " + mname, kind == "under", ENDS)
+        if not mname.endswith(":seam"):   # (the panel lines lie flat on the paint: the game draws them from the paint shader)
+            N, T = same_way(P, N, T, name + " " + mname)
+        if kind == "glass":
+            N, T = glass_up(P, N, T, name + " " + mname)
         s = parts.setdefault(exact(kind, j["materials"][q["material"]]), [[], []])
         s[0].append(P[T])
         s[1].append(N[T])
@@ -295,10 +402,11 @@ def measure():
     tyre = float(np.mean([w[2] for w in wheels]))
     axles = sorted(set(round(REAR - w[1][2], 2) for w in wheels))
     plate = None
-    plates = [res[k][0] for k in res if k.split("~")[0] == "plate"]
-    if plates:  # (the model's own number plate at the back: the game letters that one)
-        pp = np.concatenate(plates)
-        pp = pp[pp[:, 2] > -0.6]
+    plates = [res[k] for k in res if k.split("~")[0] == "plate"]
+    if plates:  # (the model's own number plate at the back: the game letters that one; its face, the points facing back)
+        pp = np.concatenate([q[0] for q in plates])
+        pn = np.concatenate([q[1] for q in plates])
+        pp = pp[(pp[:, 2] > -0.6) & (np.abs(pn[:, 2]) > 0.8)]
         if len(pp):
             plate = [round(float((pp[:, 1].min() + pp[:, 1].max()) / 2), 3), round(float(pp[:, 2].max()), 3)]
     pm = next((m for m in j["materials"] if m.get("name") in ("Paint", "paint:paint")), None)
@@ -393,6 +501,8 @@ if not LQ:
             T = acc(q["indices"]).reshape(-1) if "indices" in q else np.arange(len(P))
             if name != "Interior":
                 N, T = right_way_out(P, N, T, name + " " + m.get("name", ""), False, (-99.0, 99.0))
+            if name in ("Interior", "SteeringWheel"):
+                N, T = same_way(P, N, T, name + " " + m.get("name", ""))
             key = "part~" + mat_tag(m)
             if name == "Interior":   # (in the car's space)
                 P = to_game(P @ M.T + t)

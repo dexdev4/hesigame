@@ -21,7 +21,7 @@ const CAT = {paint: 'paint', glass: 'glass', glassDark: 'glass', trim: 'gloss', 
   rimInner: 'gloss', void: 'dark', chassis: 'under', liner: 'under', hl: 'gloss', hlChrome: 'chrome', drl: 'head', proj: 'head', warm: 'head',
   cyan: 'head', tl: 'dark', tlGlow: 'tail', tlDim: 'tail', amber: 'headlens', amberLens: 'dark', rev: 'dark', grille: 'grille', slats: 'grille',
   vent: 'grille', carbon: 'gloss', plate: 'plate', flashR: 'dark', flashB: 'dark', rubber: 'dark', shelf: 'dark', seam: 'dark',
-  chmsl: 'brake'};   // (brake: lit only while the car brakes: the third brake light, see details.js)
+  chmsl: 'brake', tip: 'chrome', mirror: 'chrome'};   // (brake: lit only while the car brakes: the third brake light, see details.js)
 const HEAD = new Set(['drl', 'proj', 'warm', 'cyan']), TAIL = new Set(['tlGlow', 'tlDim']), IND = new Set(['amber']);
 // patterns the designer draws in its shader: the game's car shader draws these too (the material says which, in
 // extras.pattern: a mesh grille, slats, carbon, a vent's louvres, quilting, tartan, pleats, wood), from where the part is;
@@ -195,7 +195,7 @@ function exportCar(S0) {
     rims[nm] = front ? W.rimF : W.rimR;
     for (const q of __buildWheel(S, front)) {
       const c = q.clone();
-      if (sg < 0) { c.xf(M3.sc(1, 1, -1)); for (let i = 0; i < c.I.length; i += 3) { const t = c.I[i + 1]; c.I[i + 1] = c.I[i + 2]; c.I[i + 2] = t; } }
+      if (sg < 0) c.xf(M3.sc(1, 1, -1));   // (a mirror: xf reverses the faces' corners too)
       const node = (c.mat === 'caliper' ? 'Caliper_' : 'Wheel_') + nm;
       for (let i = 0; i < c.I.length; i += 3) out.tri(node, c.mat, vert(c, c.I[i]), vert(c, c.I[i + 1]), vert(c, c.I[i + 2]));
     }

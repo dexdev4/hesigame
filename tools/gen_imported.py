@@ -22,8 +22,12 @@ MANIFEST = {
     "truck": "car_traffic_truck",
 }
 TRAFFIC = {"suv", "van", "sedan", "hatch", "truck"}
-# bodies whose tail lamps run across the tail at the usual height of the name, and that have a pocket for the plate modelled in lower down
-TAIL_BAR = {"halcyon", "static", "lastexit", "sidewinder", "oldflame", "apex"}
+# where the name goes on the tail of a body whose usual place for it (0.74 up) is taken by its lamps, its plate, an emblem or
+# its exhausts: a clear stretch of the tail panel, measured on the model
+BADGE_Y = {"halcyon": 0.78, "sidewinder": 0.775, "lastexit": 0.78, "kingpin": 0.88, "overdrive": 0.68, "hot_hatch": 0.765,
+           "compact": 0.77, "apex": 0.67, "static": 0.63, "copperhead": 0.67, "oldflame": 0.63}
+# where the game makes a plate on a body that has none of its own (on the grille under the name)
+PLATE_Y = {"lastexit": 0.47}
 FLAGS = {"van": {"van": True}, "truck": {"truck": True}}
 
 
@@ -71,9 +75,10 @@ def entry(sid, name):
     if d.get("plate"):  # (a model that has its own number plate: the game's goes where it is)
         pr["plate_y"] = d["plate"][0]
         pr["plate_z"] = d["plate"][1]
-    if sid in TAIL_BAR:
-        pr["plate_y"] = 0.5
-        pr["badge_y"] = 0.63
+    if not d.get("plate") and sid in PLATE_Y:
+        pr["plate_y"] = PLATE_Y[sid]
+    if sid in BADGE_Y:
+        pr["badge_y"] = BADGE_Y[sid]
     if sid in TRAFFIC:
         pr["lod_near"] = 18.0
         pr["no_cabin"] = sid == "truck"

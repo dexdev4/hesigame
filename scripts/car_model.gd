@@ -1255,6 +1255,25 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float,
 	return m
 
 
+## What the far wheel of each of the workshop's designs shows (_wheel_mesh_lq): its spokes (the gaps between them) or its
+## holes, how many, and its cap, as the designer builds them (tools/garage/wheels_core.js DESIGNS: laced and forked spokes
+## as split ones, a vented disc as a ring of holes). The models' own wheels say so themselves (parts.json).
+const WHEEL_FAR := {
+	"steel": {"style": "steel", "n": 6, "cap": ""}, "5spoke": {"style": "spoke", "n": 5, "cap": ""},
+	"multi": {"style": "spoke", "n": 10, "cap": ""}, "mesh": {"style": "split", "n": 10, "cap": ""},
+	"turbine": {"style": "spoke", "n": 14, "cap": ""}, "double": {"style": "split", "n": 5, "cap": ""},
+	"split": {"style": "split", "n": 5, "cap": ""}, "blade": {"style": "spoke", "n": 7, "cap": ""},
+	"aero": {"style": "disc", "n": 10, "cap": ""}, "wire": {"style": "split", "n": 16, "cap": "chrome"},
+	"tri": {"style": "spoke", "n": 3, "cap": ""}, "star": {"style": "spoke", "n": 8, "cap": ""},
+	"vent": {"style": "holes", "n": 10, "cap": ""}, "deep": {"style": "classic", "n": 6, "cap": ""},
+	"y5": {"style": "split", "n": 5, "cap": ""}, "twist10": {"style": "spoke", "n": 10, "cap": ""},
+	"classic": {"style": "classic", "n": 5, "cap": ""}, "pepper": {"style": "holes", "n": 6, "cap": ""},
+	"forged": {"style": "split", "n": 6, "cap": ""}, "rally": {"style": "spoke", "n": 6, "cap": ""},
+	"hubcap": {"style": "steel", "n": 8, "cap": "chrome"}, "mono12": {"style": "spoke", "n": 12, "cap": ""},
+	"directional": {"style": "spoke", "n": 5, "cap": ""}, "track7": {"style": "spoke", "n": 7, "cap": ""},
+}
+
+
 ## The workshop's wheel designs, built with the garage designer's own wheel (tools/garage/export_wheels.js) at one size
 ## (WHEELS_DIR + "wheels.json": a rim of that radius in a tyre of that width) and fitted to each car's own: what turns with
 ## the wheel (surfaces "rim", "barrel", "void", "disc", "chrome", its face towards -x) and the brake calliper, which does not.
@@ -1353,9 +1372,23 @@ static func _designer_tyre(r: float, rim: float, width: float) -> ArrayMesh:
 	return m
 
 
+## A dark rim far off (_rim_mat): how much of the sky its flat face mirrors, and how much lighter than the rim it is, a
+## satin face lit as the near wheel's dished spokes are on average from any side.
+const RIM_FAR_REFLECT := 0.15
+const RIM_FAR_LIFT := 0.1
+
+
 ## The material of a wheel's rim (surface 1 of its mesh): the alloy in the rim's colour, or plain steel. The distant wheel
-## (`lq`) is a plain disc in the same colour (steel is a grey alloy there).
+## (`lq`) is a plain disc in the same colour (steel is a grey alloy there; one of the workshop's designs, style "design",
+## is in its own colour, as it is up close, whatever it is).
 static func _rim_mat(style: String, col: Color, lq := false) -> Material:
+	if lq and style != "steel" and col.get_luminance() < 0.3:
+		# (a dark rim far off: its face is one flat disc, side on to the eye from behind, and at that grazing angle the alloy
+		# mirrored the sky as a mid grey, where the near wheel's dished spokes and the dark between them read black from the
+		# chase camera's height; and seen square on, in the shade, it was black where the near wheel's spokes catch the sky.
+		# A satin face a shade lighter than the rim, with a faint reflection, reads as the near wheel does from both)
+		return _car_shader_mat("alloy_far|" + col.to_html(), {"base_color": col.lightened(RIM_FAR_LIFT), "metallic": 0.0, "roughness": 0.55,
+			"coat": 0.0, "reflect_amount": RIM_FAR_REFLECT, "reflect_f0": 0.06, "metal_tint": 0.0, "flake": 0.0, "env_near": 0.0})
 	if lq:
 		return _alloy(col if style != "steel" else Color("#6f7378"))
 	return _alloy(col) if style != "steel" else mat(Color("#6f7378"), 0.0, 0.5, 0.5)
@@ -3561,13 +3594,15 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			mi.set_surface_override_material(1, _rim_mat(rim_style, rim_col))
 			sp.add_child(mi)
 		var mf := MeshInstance3D.new()   # (the far wheel: this one's size, in its colour)
+		if far_rim.is_empty() and not wkit.is_empty():
+			far_rim = WHEEL_FAR.get(rim_style, {})   # (one of the workshop's designs: its spokes or holes, and its cap)
 		if far_rim.is_empty():
 			mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true)
 		else:   # (a model's own wheel: its design's spokes or holes, and its chrome cap)
 			var fr := [snappedf(wr, 0.005), snappedf(ww, 0.005), snappedf(w_frac, 0.01), String(far_rim.style), int(far_rim.n), String(far_rim.cap)]
 			mf.mesh = _wheel_mesh_lq("wheel%s_%s_%s_%s_true_%s_%s" % [fr[0], fr[1], fr[3], fr[2], fr[4], fr[5]], fr[0], fr[1], fr[2], fr[3],
 				fr[4], fr[5])
-		mf.set_surface_override_material(1, _rim_mat(rim_style, rim_col, true))
+		mf.set_surface_override_material(1, _rim_mat(rim_style if wkit.is_empty() else "design", rim_col, true))
 		sp.add_child(mf)
 		_lod(mi, 0.0, wnear)
 		_lod(mf, wnear, DRAW_DISTANCE)

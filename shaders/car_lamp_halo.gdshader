@@ -6,7 +6,8 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, skip_vertex_tr
 // which adds next to nothing over a dark road and sky: this is what makes a braking car ahead read at night.
 // Only drawn after dark (set_night shows it); at any distance, as a lamp's glow is.
 // Each vertex: VERTEX the lamp's centre, UV which corner (-1/1), UV2 the lamp's half size (m), COLOR.a 1 for a lamp
-// lit only while braking (the third brake light), COLOR.g 0 for a marker lamp, which braking does not brighten.
+// lit only while braking (the third brake light), COLOR.g 0 for a marker lamp, which braking does not brighten, COLOR.b 0
+// for the part of a lamp that wraps round the tail's corner (it has no glow of its own: its lamp's glow covers it).
 //
 // Light, not a panel: it falls away smoothly from the lamp's middle line (its spine: the lamp's long side, less its short
 // one) in every direction, brightest on the lamp and with no flat top or ring round it, and hardly at all beyond the lamp's
@@ -63,7 +64,7 @@ void vertex() {
 	// light, which the roof and the rear window's frame hide; and it fades into the haze far off, which does not touch what
 	// is drawn added, fog_disabled)
 	float facing = dot(NORMAL, -normalize(c));
-	v_level *= smoothstep(brake_only ? 0.75 : 0.5, brake_only ? 0.97 : 0.95, facing) * (1.0 - smoothstep(120.0, 360.0, d));
+	v_level *= smoothstep(brake_only ? 0.75 : 0.5, brake_only ? 0.97 : 0.95, facing) * (1.0 - smoothstep(120.0, 360.0, d)) * step(0.5, COLOR.b);
 	if (v_level <= 0.0) {
 		VERTEX = vec3(0.0, 0.0, 1.0);   // (nothing to draw: behind the eye)
 	}

@@ -2223,6 +2223,7 @@ const LAMP_BINS := 160
 const LAMP_TAIL := 0      # (what lamp a far quad is: _lamp_quads)
 const LAMP_BRAKE := 1
 const LAMP_MARKER := 2
+const LAMP_WRAPPED := 3
 const LAMP_WRAP := 0.025   # how far forward of a lamp's rear plane its back still reaches (more: it wraps round the corner)
 
 
@@ -2259,13 +2260,59 @@ static func _lamp_put(bins: Array, x: float, ya: float, yb: float, z: float) -> 
 	bins[i] = Vector3(minf(e.x, ya), maxf(e.y, yb), maxf(e.z, z)) if e != null else Vector3(ya, yb, z)
 
 
+## The triangles of a body round its tail (within 60 cm of the back), for _body_half_width: three corners each.
+static func _tail_tris(mesh: ArrayMesh) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for sa: Array in pristine(mesh):
+		var arrays: Array = sa[1]
+		var P: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(P.size()))
+		for t in range(0, idx.size() - 2, 3):
+			var a := P[idx[t]]
+			var b := P[idx[t + 1]]
+			var c := P[idx[t + 2]]
+			if maxf(a.z, maxf(b.z, c.z)) > -0.6:
+				out.append_array([a, b, c])
+	return out
+
+
+## How far out (towards side `sx`) a body (_tail_tris) reaches between heights y0 and y1, no further forward than z.
+static func _body_half_width(tris: PackedVector3Array, sx: float, y0: float, y1: float, z: float) -> float:
+	var best := 0.0
+	for t in range(0, tris.size(), 3):
+		var poly: Array = [tris[t], tris[t + 1], tris[t + 2]]
+		if maxf(poly[0].x * sx, maxf(poly[1].x * sx, poly[2].x * sx)) <= best:
+			continue
+		for pl in [[Vector3.UP, y0], [Vector3.DOWN, -y1], [Vector3.BACK, z]]:   # (clipped to the slab)
+			var n: Vector3 = pl[0]
+			var d: float = pl[1]
+			var cut: Array = []
+			for i in poly.size():
+				var p: Vector3 = poly[i]
+				var q: Vector3 = poly[(i + 1) % poly.size()]
+				var dp := p.dot(n) - d
+				var dq := q.dot(n) - d
+				if dp >= 0.0:
+					cut.append(p)
+				if (dp >= 0.0) != (dq >= 0.0):
+					cut.append(p + (q - p) * (dp / (dp - dq)))
+			poly = cut
+			if poly.is_empty():
+				break
+		for p: Vector3 in poly:
+			best = maxf(best, p.x * sx)
+	return best
+
+
 ## The tail lamps far away: a quad for each lamp (a run of strips with no gap of 8 cm in it), one for the third brake
 ## light (`chmsl`, lit only while braking) and one for each marker lamp (`markers`, their boxes: a lorry's clearance
 ## markers, lit with the tail lamps and no brighter braking), drawn by shaders/car_lamp_far.gdshader (and their glow,
 ## car_lamp_halo). Every vertex of a quad is at its centre; the shader spreads them out. Its colour says what lamp it is:
-## alpha 1 the third brake light, green 0 a marker.
-static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = []) -> ArrayMesh:
-	var quads: Array = []   # [centre, half size, LAMP_TAIL / LAMP_BRAKE / LAMP_MARKER]
+## alpha 1 the third brake light, green 0 a marker, blue 0 the part of a lamp that wraps round the tail's corner (no glow
+## of its own: its lamp's quad glows), whose normal says which way it faces.
+## `body`: the light body's triangles round the tail (_tail_tris), which a lamp's wrapped part is kept inside.
+static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = [], body := PackedVector3Array()) -> ArrayMesh:
+	var quads: Array = []   # [centre, half size, LAMP_TAIL / LAMP_BRAKE / LAMP_MARKER / LAMP_WRAPPED, normal]
 	for side in 2:
 		var sx := -1.0 if side == 0 else 1.0
 		var first := -1
@@ -2296,14 +2343,32 @@ static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = []) -> ArrayM
 				var x1 := (k1 + 1) / 100.0
 				# (no taller than a lamp is: 32 cm, the van's tall ones)
 				quads.append([Vector3(sx * (x0 + x1) / 2.0, (kept.x + kept.y) / 2.0, box.z + 0.004),
-					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((kept.y - kept.x) / 2.0, 0.02, 0.16)), LAMP_TAIL])
+					Vector2(maxf((x1 - x0) / 2.0, 0.02), clampf((kept.y - kept.x) / 2.0, 0.02, 0.16)), LAMP_TAIL, Vector3.BACK])
+				# the part of it that wraps round the corner: a quad of its own, slanting forward from the end of that one to
+				# the lamp's outer end, so the bar runs its full length from behind and round the near corner (where the light
+				# body's own strip of it is thinner than a pixel); its end is kept inside the light body at that depth, so it
+				# does not stand out past the body's side seen from the other corner
+				var wrap := Vector3(INF, -INF, INF)   # (its lowest, highest and most forward strip)
+				for kb in range(k1 + 1, last + 1):
+					var eb: Variant = bins[side * LAMP_BINS + kb]
+					if eb != null:
+						wrap = Vector3(minf(wrap.x, eb.x), maxf(wrap.y, eb.y), minf(wrap.z, eb.z))
+				if k1 >= 0 and wrap.z < INF and not body.is_empty():
+					var xw := minf((last + 1) / 100.0, _body_half_width(body, sx, wrap.x - 0.01, wrap.y + 0.01, wrap.z))
+					if xw > x1 + 0.01:
+						var a := Vector3(sx * x1, 0.0, box.z + 0.004)
+						var b := Vector3(sx * xw, 0.0, wrap.z + 0.004)
+						quads.append([(a + b) / 2.0 + Vector3(0, (wrap.x + wrap.y) / 2.0, 0), Vector2(a.distance_to(b) / 2.0,
+							clampf((wrap.y - wrap.x) / 2.0, 0.02, 0.16)), LAMP_WRAPPED, Vector3(sx * (a.z - b.z), 0.0, xw - x1).normalized()])
 				first = -1
 	if chmsl.size != Vector3.ZERO:
 		var c := chmsl.get_center()
-		quads.append([Vector3(c.x, c.y, chmsl.end.z + 0.004), Vector2(maxf(chmsl.size.x / 2.0, 0.02), maxf(chmsl.size.y / 2.0, 0.02)), LAMP_BRAKE])
+		quads.append([Vector3(c.x, c.y, chmsl.end.z + 0.004), Vector2(maxf(chmsl.size.x / 2.0, 0.02), maxf(chmsl.size.y / 2.0, 0.02)), LAMP_BRAKE,
+			Vector3.BACK])
 	for mb: AABB in markers:
 		var c := mb.get_center()
-		quads.append([Vector3(c.x, c.y, mb.end.z + 0.004), Vector2(maxf(mb.size.x / 2.0, 0.02), maxf(mb.size.y / 2.0, 0.02)), LAMP_MARKER])
+		quads.append([Vector3(c.x, c.y, mb.end.z + 0.004), Vector2(maxf(mb.size.x / 2.0, 0.02), maxf(mb.size.y / 2.0, 0.02)), LAMP_MARKER,
+			Vector3.BACK])
 	var V := PackedVector3Array()
 	var NN := PackedVector3Array()
 	var UV := PackedVector2Array()
@@ -2314,10 +2379,10 @@ static func _lamp_quads(bins: Array, chmsl: AABB, markers: Array = []) -> ArrayM
 		# (seen from behind, as a lamp is: clockwise)
 		for cr in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			V.append(q[0])
-			NN.append(Vector3.BACK)
+			NN.append(q[3])
 			UV.append(cr)
 			UV2.append(q[1])
-			CC.append(Color(1, 0.0 if q[2] == LAMP_MARKER else 1.0, 1, 1.0 if q[2] == LAMP_BRAKE else 0.0))
+			CC.append(Color(1, 0.0 if q[2] == LAMP_MARKER else 1.0, 0.0 if q[2] == LAMP_WRAPPED else 1.0, 1.0 if q[2] == LAMP_BRAKE else 0.0))
 		bb = bb.merge(AABB(q[0], Vector3.ZERO)) if bb.size != Vector3.ZERO else AABB(q[0], Vector3.ZERO).grow(0.01)
 	var m := ArrayMesh.new()
 	if V.is_empty():
@@ -2578,8 +2643,9 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			var hm := ArrayMesh.new()
 			hm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ha)
 			kit["brake_off"] = hm
-	if not lq:
-		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB(), kit.get("tail_markers", []))
+	if not lq:   # (the far lamps are drawn with the light body: what of them wraps round a corner is kept inside it)
+		var light: ArrayMesh = _kit(id, style, true).body if pr.has("mesh_lq") else body
+		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB(), kit.get("tail_markers", []), _tail_tris(light))
 	# number plate on the tail
 	var bbm := BodyBuilder.new(id, pr, sh, style)
 	var plate_y: float = pr.get("plate_y", bbm.floor_y + 0.29)

@@ -22,6 +22,7 @@ uniform float flake_far = 3.2;                           // how far away the fla
 uniform float flake_tint : hint_range(0.0, 1.0) = 0.55;  // how much of the paint colour the flakes take (0 white, 1 the colour itself)
 uniform vec4 pearl_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);  // pearlescent: the colour it turns to at a glancing view
 uniform float pearl : hint_range(0.0, 1.0) = 0.0;
+uniform float pearl_from = 0.0;   // ...only this far out across the body and beyond (|x|, m; 0 all of it): CarModel._glass_far
 uniform float candy : hint_range(0.0, 1.0) = 0.0;        // candy: a deep tinted lacquer over bright metal
 uniform float sheen : hint_range(0.0, 1.0) = 0.0;        // matte and satin: a soft glow at glancing angles instead of reflections
 // Chrome and bright metal (CarModel sets it): the surroundings they mirror are taken as near, a sphere 4 m round a
@@ -285,7 +286,8 @@ void fragment() {
 	if (pearl > 0.0) {
 		// a fine pearl layer in the paint: the colour turns towards the pearl hue as the panel turns away from the eye
 		float turn = pow(1.0 - ndv0, 1.7);
-		albedo = mix(albedo, pearl_color.rgb, clamp(turn * 1.2, 0.0, 1.0) * pearl);
+		float out_x = pearl_from > 0.0 ? smoothstep(pearl_from - 0.02, pearl_from + 0.02, abs(obj_p.x)) : 1.0;
+		albedo = mix(albedo, pearl_color.rgb, clamp(turn * 1.2, 0.0, 1.0) * pearl * out_x);
 	}
 	if (candy > 0.0) {
 		albedo = mix(albedo, albedo * albedo * 1.7, candy);  // deeper and richer than the same colour in plain paint

@@ -454,6 +454,7 @@ const PROFILES := {
 		"parts": "res://assets/models/car_widowmaker_parts/",
 		"paint_pbr": [0, 0.42, 1, 0.03],
 		"back": "#18181a",
+		"glass_body": [1.0, 0.6],   # (its low, narrow cabin: through a side window at a slant, its far side's door tops and buttress)
 		"eye": [-0.37, 0.93, -1.922],
 		"plate_z": -0.037},
 	"sidewinder": {
@@ -3851,7 +3852,8 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			elif i == int(kit_lq.get("plate_lamp", -1)):
 				own_lq = _plate_lamp(String(full_lq[i]))
 			if back.a > 0.0 and String(names_lq[i]) == "glass":
-				own_lq = _glass_far()   # (a model's interior is drawn only as far as its detailed body: past that the glass is dark)
+				# (a model's interior is drawn only as far as its detailed body: past that the glass is dark)
+				own_lq = _glass_far(color, PROFILES.get(shape_id, {}).get("glass_body", []))
 			far.set_surface_override_material(i, own_lq if own_lq else M[names_lq[i]])
 		var near: float = kit.get("lod_near", LOD_NEAR)  # detailed imported/forged bodies hand over sooner
 		_lod(body, 0.0, near)
@@ -4407,12 +4409,25 @@ static func _glass() -> Material:
 ## through it head-on, and the sky in it, reflect_amount 0.45 in car_glass, no stronger). _glass_solid, a van's and the
 ## lorry's, mirrored about twice as much of the sky at a slant and showed no cabin, so the glass darkened and turned blue as
 ## a car went past the hand-over. (Its reflection: about car_glass's, min(0.1 + 1.25 f, 1) x 0.45, as the paint shader's
-## Fresnel from 0.14, x 0.5, with no clear coat: measured on the Comet's rear and side windows at 20 and 25 m. What shows
-## through the detailed glass it cannot show: where that is light, a white car's own far side through a side window, its
-## glass stays darker.)
-static func _glass_far() -> Material:
-	return _car_shader_mat("glass_far", {"base_color": Color("#1b1e23"), "metallic": 0.0, "roughness": 0.05, "coat": 0.0,
-		"reflect_amount": 0.5, "reflect_f0": 0.14})
+## Fresnel from 0.14, x 0.5, with no clear coat: measured on the Comet's rear and side windows at 20 and 25 m.)
+## What shows through the detailed glass it cannot show, but where a model's side windows show its own bodywork at a slant
+## (its profile's "glass_body": [how much, from how far out across the body the side windows are, |x| in metres]; the
+## Widowmaker's low, narrow cabin, through which its far side's door tops and buttress show), the side windows turn
+## towards the paint's colour as they turn away from the eye (the shader's pearl, there only, cached per paint colour): a
+## white Widowmaker's side window was dark grey from afar where up close it shows white. Its rear window and the glass
+## over its engine, inside that, stay dark, as they are up close: at a slant from behind, they turn away from the eye as
+## much as the side windows do.
+static func _glass_far(paint := Color(0, 0, 0, 0), body: Array = []) -> Material:
+	var params := {"base_color": Color("#1b1e23"), "metallic": 0.0, "roughness": 0.05, "coat": 0.0, "reflect_amount": 0.5, "reflect_f0": 0.14}
+	if body.size() < 2 or float(body[0]) <= 0.0:
+		return _car_shader_mat("glass_far", params)
+	params["pearl"] = clampf(float(body[0]), 0.0, 1.0)
+	params["pearl_from"] = float(body[1])
+	params["pearl_color"] = paint.darkened(GLASS_BODY_SHADE)   # (seen through the tinted glass and across the cabin's shade)
+	return _car_shader_mat("glass_far|%s|%.2f|%.2f" % [paint.to_html(false), float(body[0]), float(body[1])], params)
+
+
+const GLASS_BODY_SHADE := 0.3
 
 
 ## Opaque dark glass for vans and trucks, whose bodies are closed boxes.

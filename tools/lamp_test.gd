@@ -11,7 +11,8 @@ extends Node
 ## - the third brake light (its surface "brake~...") is there, dark, and lights only while the car brakes, and not at all once
 ##   a crash has put the lamps out;
 ## - every tail lamp surface of the model is drawn (none is dropped when a model has more than one);
-## - the lorry's clearance markers stay lit at the tail lamps' level when it brakes, near and far.
+## - the lorry's clearance markers stay lit at the tail lamps' level when it brakes, near and far;
+## - a third brake light inside the rear window shows its unlit housing, drawn after the glass, whenever it is not lit.
 ## Exits 1 if anything is wrong.
 
 var _bad := 0
@@ -141,6 +142,17 @@ func _check_handover(id: String, m: CarModel) -> void:
 			_fail("%s: the box of %s %s does not hold their mesh %s (culled early)" % [id, what[gi], gi.custom_aabb, own])
 
 
+## A third brake light inside the rear window has its housing, unlit, drawn after the glass (or the glass tints it mauve):
+## shown whenever the lamp is not lit (braking or not, smashed), and never with it, and it hands over with the body.
+func _check_brake_off(id: String, m: CarModel, lit: bool) -> void:
+	if m._brake_off == null:
+		return
+	if m._brake_off.visible == lit:
+		_fail("%s: the third brake light's unlit housing is %s while the lamp is %s" % [id, "shown" if lit else "hidden", "lit" if lit else "not lit"])
+	if m._brake_off.visibility_range_end <= 0.0 or not m._brake_off.custom_aabb.has_volume():
+		_fail("%s: the third brake light's unlit housing has no hand-over of its own" % id)
+
+
 ## The lorry's clearance markers on the top corners of its box are position lamps: lit with the tail lamps, and no
 ## brighter when it brakes (they pulsed with every brake), near and from afar.
 func _check_markers(m: CarModel) -> void:
@@ -206,23 +218,28 @@ func _ready() -> void:
 			else:
 				if m._brake_mi.visible:
 					_fail("%s: third brake light lit while not braking" % job[0])
+				_check_brake_off(String(job[0]), m, false)
 				m.set_brake(true)
 				if not m._brake_mi.visible:
 					_fail("%s: third brake light not lit while braking" % job[0])
+				_check_brake_off(String(job[0]), m, true)
 				m.set_brake(false)
 				if m._brake_mi.visible:
 					_fail("%s: third brake light still lit after braking" % job[0])
+				_check_brake_off(String(job[0]), m, false)
 				m.break_lamps()
 				m.set_brake(true)
 				if m._brake_mi.visible:
 					_fail("%s: third brake light lit with the lamps smashed" % job[0])
+				_check_brake_off(String(job[0]), m, false)
 		if n_tail > 0:   # (on a car of its own: the checks above have smashed this one's lamps)
 			var m2 := CarModel.new()
 			add_child(m2)
 			m2.build(shape_id, job[2], Color("#b5322a"), job[3])
 			_check_tails(String(job[0]), m2, names)
 			m2.queue_free()
-		print("%-16s beam lamps %d, tail surfaces %d, third brake light %s" % [job[0], n_beam, n_tail, "yes" if has_brake else "no"])
+		print("%-16s beam lamps %d, tail surfaces %d, third brake light %s" % [job[0], n_beam, n_tail,
+			("yes, inside the rear window" if m._brake_off else "yes") if has_brake else "no"])
 		beams += n_beam
 		m.queue_free()
 	# the lorry's lamps are its own (_truck_lamps): they hand over as any car's

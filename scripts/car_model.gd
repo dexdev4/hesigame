@@ -2064,19 +2064,20 @@ static func _signals(surfs: Array, ln: float, sig_l: SurfaceTool, sig_r: Surface
 				_signal_tri(sig_l if sd == 0 else sig_r, e[0], e[1], e[2], e[3])
 
 
-## The lorry's indicators, for _signals: the amber lenses at the front of its cab (a plain "headlens" in its mesh) and the
-## rear ones laid in with its lamp clusters (_truck_hardware); its plain tail boxes, which the clusters replace, flash nothing.
+## The lorry's indicators, for _signals: the amber lamps on the corners of its cab and the rear ones laid in with its lamp
+## clusters (_truck_hardware); the patches of its mesh that these replace (its plain tail boxes, the ragged lamps at the
+## front) flash nothing.
 static func _truck_signal_surfs(surfs: Array) -> Array:
 	var out: Array = []
 	for sf in surfs:
 		var kind := (sf[0] as String).get_slice("~", 0)
-		if kind == "tail":
-			continue
-		out.append([AMBER_SURFACE, sf[1], sf[2], sf[3]] if kind == "headlens" else sf)
-	var hw := _truck_hardware("headlens")
-	var hP: PackedVector3Array = hw[Mesh.ARRAY_VERTEX]
-	out.append([AMBER_SURFACE, hP, hw[Mesh.ARRAY_NORMAL],
-		hw[Mesh.ARRAY_INDEX] if hw[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(hP.size()))])
+		if not kind in ["tail", "head", "headlens"]:
+			out.append(sf)
+	for part in ["front_amber", "headlens"]:
+		var hw := _truck_hardware(part)
+		var hP: PackedVector3Array = hw[Mesh.ARRAY_VERTEX]
+		out.append([AMBER_SURFACE, hP, hw[Mesh.ARRAY_NORMAL],
+			hw[Mesh.ARRAY_INDEX] if hw[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(hP.size()))])
 	return out
 
 
@@ -2263,16 +2264,26 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 				P = arr[Mesh.ARRAY_VERTEX]
 				N = arr[Mesh.ARRAY_NORMAL]
 				idx = arr[Mesh.ARRAY_INDEX]
+			if sname == "head" or sname == "headlens":
+				# (its front lamps are ragged patches in the corners of the cab: clean lamps in their place, in housings that
+				# cover the patches, _truck_hardware; its amber ones, lit at dusk, are a surface of their own, after these)
+				arr[Mesh.ARRAY_VERTEX] = PackedVector3Array()
+				arr[Mesh.ARRAY_NORMAL] = PackedVector3Array()
+				arr[Mesh.ARRAY_COLOR] = PackedColorArray()
+				arr[Mesh.ARRAY_INDEX] = PackedInt32Array()
+				if sname == "head":
+					_append_arrays(arr, _truck_hardware("front_head"))
+					full = TRUCK_HEAD_SURFACE
 			var hw := _truck_hardware(sname)
 			if not hw.is_empty():
 				_append_arrays(arr, hw)
 			if sname == "chrome" and lq:
 				_append_arrays(arr, _truck_hardware("mirror_far"))
-				P = arr[Mesh.ARRAY_VERTEX]
-				N = arr[Mesh.ARRAY_NORMAL]
-				idx = arr[Mesh.ARRAY_INDEX]
+			P = arr[Mesh.ARRAY_VERTEX]
+			N = arr[Mesh.ARRAY_NORMAL]
+			idx = arr[Mesh.ARRAY_INDEX]
 			if sname == "headlens":
-				full = AMBER_SURFACE   # (its indicators are amber, as are the rear ones laid in with them: _truck_signal_surfs)
+				full = AMBER_SURFACE   # (the rear indicators laid in with it are amber: _truck_signal_surfs)
 		if sname == "tail":
 			if not lq:
 				_lamp_bin(lamp_bins, P, N, idx)
@@ -2373,13 +2384,14 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			mat_names.append(CHIN_SURFACE)
 	if pr.get("truck", false):
 		var ta := _truck_lamps(kit, body, names, mat_names, lq)
-		if not lq:   # (its mirrors' glass, in the cars' mirror glass: a surface of its own)
-			var ma := (_truck_hardware("mirror") as Array).duplicate()
-			ma[Mesh.ARRAY_INDEX] = PackedInt32Array(range((ma[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()))
-			body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ma)
-			_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, ma)
-			names.append("chrome")
-			mat_names.append(MIRROR_SURFACE)
+		if not lq:   # (its mirrors' glass, in the cars' mirror glass, and the amber lamps on its cab's corners: surfaces of their own)
+			for part in [["mirror", "chrome", MIRROR_SURFACE], ["front_amber", "head", TRUCK_PARK_SURFACE]]:
+				var ma := (_truck_hardware(part[0]) as Array).duplicate()
+				ma[Mesh.ARRAY_INDEX] = PackedInt32Array(range((ma[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()))
+				body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ma)
+				_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, ma)
+				names.append(part[1])
+				mat_names.append(part[2])
 		if not lq:   # (its lamp clusters' lit strips, for the far-away stand-ins as any car's)
 			var tP: PackedVector3Array = ta[Mesh.ARRAY_VERTEX]
 			_lamp_bin(lamp_bins, tP, ta[Mesh.ARRAY_NORMAL], PackedInt32Array(range(tP.size())))
@@ -2663,18 +2675,28 @@ static func _append_arrays(arr: Array, add: Array) -> void:
 const TRUCK_LAMP_X := [0.665, 1.115]
 const TRUCK_LAMP_Y := [0.56, 0.71]
 const TRUCK_LENS_Z := 0.0255
+## ...and its front lamps (its cab's face is flat to x 0.76, then turns back round the corner): the headlamps' middle (x)
+## and the front of their housings (z), where the corner's face is (its middle, on the right) and how it turns (dz/dx).
+const TRUCK_HEAD_X := 0.64
+const TRUCK_HEAD_Z := -10.957
+const TRUCK_CORNER := Vector3(0.8975, 0.81, -10.9245)
+const TRUCK_CORNER_TURN := 0.145
+const TRUCK_HEAD_SURFACE := "head~fff2d8~0.00~0.20~0.00~0.00~fff1d8~2.6~0~1"       # a bulb in a silvered bowl, lit with the headlights
+const TRUCK_PARK_SURFACE := "headlens~ff9a1a~0.00~0.20~0.00~0.00~ffac3b~5.0~0~1"   # amber glass, lit with them
 
 
 ## The lorry's hardware for one of its surfaces (arrays, built once; [] for a surface that gets none). In "dark": the housings
-## of its rear lamp clusters, a bracket behind the number plate, and the cab's mirrors on their arms, each head with a rim
-## standing proud round its glass. In "chrome": the reversing lamps. In "headlens" (amber lenses): the rear indicators.
-## "mirror" is the mirrors' glass, set into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far",
-## for the light body, is the same glass darkened in its vertex colour, laid in with the chrome). ~230 triangles.
+## of its rear lamp clusters and of its front lamps, a bracket behind the number plate, and the cab's mirrors on their
+## arms, each head with a rim standing proud round its glass. In "chrome": the reversing lamps. In "headlens" (amber
+## lenses): the rear indicators. "front_head" is the headlamps (the "head" surface's, in place of the mesh's own) and
+## "front_amber" the amber lamps on the cab's corners (a surface of their own, near). "mirror" is the mirrors' glass, set
+## into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far", for the light body, is the same
+## glass darkened in its vertex colour, laid in with the chrome). ~300 triangles.
 static var _truck_parts := {}
 
 
 static func _truck_hardware(sname: String) -> Array:
-	if not sname in ["dark", "chrome", "headlens", "mirror", "mirror_far"]:
+	if not sname in ["dark", "chrome", "headlens", "mirror", "mirror_far", "front_head", "front_amber"]:
 		return []
 	if _truck_parts.has(sname):
 		return _truck_parts[sname]
@@ -2687,9 +2709,15 @@ static func _truck_hardware(sname: String) -> Array:
 	var ly0: float = TRUCK_LAMP_Y[0]
 	var ly1: float = TRUCK_LAMP_Y[1]
 	for s in [-1.0, 1.0]:
+		# the cab's front lamps: a headlamp on the flat of its face, an amber lamp on its corner, which turns back (along
+		# `corner`, its face at TRUCK_CORNER), each in a dark housing over the ragged patches the mesh has there
+		var corner := Basis(Vector3(1.0, 0.0, s * TRUCK_CORNER_TURN).normalized(), Vector3.UP, Vector3(-s * TRUCK_CORNER_TURN, 0.0, 1.0).normalized())
+		var cf := Vector3(s * TRUCK_CORNER.x, TRUCK_CORNER.y, TRUCK_CORNER.z)
 		match sname:
 			"dark":
 				_box(st, Vector3(s * (lx0 + lx1) / 2.0, (ly0 + ly1) / 2.0, 0.01), Vector3(lx1 - lx0, ly1 - ly0, 0.03))
+				_box(st, Vector3(s * TRUCK_HEAD_X, TRUCK_CORNER.y, TRUCK_HEAD_Z + 0.015), Vector3(0.28, 0.15, 0.03))
+				_box(st, cf + corner.z * 0.005, Vector3(0.29, 0.17, 0.03), corner)   # (1 cm proud of the corner: it curves)
 				for y in [1.98, 2.32]:   # the mirror's two arms, out from the cab's side
 					_box(st, Vector3(s * 1.27, y, -10.4), Vector3(0.24, 0.026, 0.026))
 				_box(st, Vector3(s * 1.47, 2.15, -10.42), Vector3(0.22, 0.42, 0.06))   # (its head: a tall lorry mirror)
@@ -2697,6 +2725,10 @@ static func _truck_hardware(sname: String) -> Array:
 					_box(st, Vector3(s * 1.47, y, -10.387), Vector3(0.22, 0.015, 0.006))
 				for x in [1.3675, 1.5725]:
 					_box(st, Vector3(s * x, 2.15, -10.387), Vector3(0.015, 0.39, 0.006))
+			"front_head":   # (3 mm proud of its housing)
+				_box(st, Vector3(s * TRUCK_HEAD_X, TRUCK_CORNER.y, TRUCK_HEAD_Z), Vector3(0.25, 0.115, 0.006))
+			"front_amber":
+				_box(st, cf - corner.z * 0.0095 + corner.x * (s * 0.02), Vector3(0.21, 0.085, 0.006), corner)
 			"mirror", "mirror_far":   # (the glass, inside the rim, 5 mm behind its edge)
 				var gz := -10.389
 				_quad(st, Vector3(s * 1.375, 1.955, gz), Vector3(s * 1.565, 1.955, gz), Vector3(s * 1.565, 2.345, gz), Vector3(s * 1.375, 2.345, gz), back)

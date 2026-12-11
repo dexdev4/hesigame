@@ -884,6 +884,19 @@ static func _box(st: SurfaceTool, center: Vector3, size: Vector3, basis := Basis
 
 
 ## Cylinder along X (wheels) or Z (exhaust tips), with end caps.
+## A flat ring from radius r0 to r1 round `center`, facing `n`.
+static func _annulus(st: SurfaceTool, center: Vector3, r0: float, r1: float, n: Vector3, segs := 14) -> void:
+	var a := n.normalized()
+	var u := Vector3.UP if absf(a.y) < 0.9 else Vector3.FORWARD
+	var v := a.cross(u).normalized()
+	u = v.cross(a).normalized()
+	for i in segs:
+		var d0 := u * cos(TAU * i / segs) + v * sin(TAU * i / segs)
+		var d1 := u * cos(TAU * (i + 1) / segs) + v * sin(TAU * (i + 1) / segs)
+		_tri(st, center + d0 * r0, center + d1 * r0, center + d1 * r1, a, a, a)
+		_tri(st, center + d0 * r0, center + d1 * r1, center + d0 * r1, a, a, a)
+
+
 static func _cyl(st: SurfaceTool, center: Vector3, r: float, length: float, axis: Vector3, segs := 14, caps := true) -> void:
 	var a := axis.normalized()
 	var u := Vector3.UP if absf(a.y) < 0.9 else Vector3.FORWARD
@@ -2809,6 +2822,8 @@ const TRUCK_LENS_Z := 0.0255
 ## ...and its front lamps (its cab's face is flat to x 0.76, then turns back round the corner): the headlamps' middle (x)
 ## and the front of their housings (z), where the corner's face is (its middle, on the right) and how it turns (dz/dx).
 const TRUCK_HEAD_X := 0.64
+const TRUCK_HEAD_U := 0.063   # (each headlamp is two round units, this far either side of its middle...)
+const TRUCK_HEAD_R := 0.05    # (...and this big)
 const TRUCK_HEAD_Z := -10.957
 const TRUCK_CORNER := Vector3(0.8975, 0.81, -10.9245)
 const TRUCK_CORNER_TURN := 0.145
@@ -2817,12 +2832,13 @@ const TRUCK_PARK_SURFACE := "headlens~ff9a1a~0.00~0.20~0.00~0.00~ffac3b~5.0~0~1"
 
 
 ## The lorry's hardware for one of its surfaces (arrays, built once; [] for a surface that gets none). In "dark": the housings
-## of its rear lamp clusters and of its front lamps, a bracket behind the number plate, and the cab's mirrors on their
-## arms, each head with a rim standing proud round its glass. In "chrome": the reversing lamps. In "headlens" (amber
-## lenses): the rear indicators. "front_head" is the headlamps (the "head" surface's, in place of the mesh's own) and
-## "front_amber" the amber lamps on the cab's corners (a surface of their own, near). "mirror" is the mirrors' glass, set
-## into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far", for the light body, is the same
-## glass darkened in its vertex colour, laid in with the chrome). ~300 triangles.
+## of its rear lamp clusters and of its front lamps (with the ring round each headlamp's bulb and the bar that splits each
+## amber lamp in two), a bracket behind the number plate, and the cab's mirrors on their arms, each head with a rim standing
+## proud round its glass. In "chrome": the reversing lamps and the bright rim of each headlamp's bowl. In "headlens" (amber
+## lenses): the rear indicators. "front_head" is the headlamps, two round units each (the "head" surface's, in place of the
+## mesh's own) and "front_amber" the amber lamps on the cab's corners (a surface of their own, near). "mirror" is the mirrors'
+## glass, set into the rims (a surface of its own near, in the cars' mirror glass; "mirror_far", for the light body, is the
+## same glass darkened in its vertex colour, laid in with the chrome). ~800 triangles.
 static var _truck_parts := {}
 
 
@@ -2849,6 +2865,10 @@ static func _truck_hardware(sname: String) -> Array:
 				_box(st, Vector3(s * (lx0 + lx1) / 2.0, (ly0 + ly1) / 2.0, 0.01), Vector3(lx1 - lx0, ly1 - ly0, 0.03))
 				_box(st, Vector3(s * TRUCK_HEAD_X, TRUCK_CORNER.y, TRUCK_HEAD_Z + 0.015), Vector3(0.28, 0.15, 0.03))
 				_box(st, cf + corner.z * 0.005, Vector3(0.29, 0.17, 0.03), corner)   # (1 cm proud of the corner: it curves)
+				# (the amber lamp's divider, 3 mm proud of its glass: a side lamp and an indicator in one)
+				_box(st, cf - corner.z * 0.014 + corner.x * (s * 0.045), Vector3(0.01, 0.085, 0.004), corner)
+				for u in [-1.0, 1.0]:   # (and the dark ring round each headlamp's bulb, 2 mm proud of its bowl)
+					_annulus(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z - 0.005), 0.012, 0.024, Vector3.FORWARD, 16)
 				for y in [1.98, 2.32]:   # the mirror's two arms, out from the cab's side
 					_box(st, Vector3(s * 1.27, y, -10.4), Vector3(0.24, 0.026, 0.026))
 				_box(st, Vector3(s * 1.47, 2.15, -10.42), Vector3(0.22, 0.42, 0.06))   # (its head: a tall lorry mirror)
@@ -2856,14 +2876,18 @@ static func _truck_hardware(sname: String) -> Array:
 					_box(st, Vector3(s * 1.47, y, -10.387), Vector3(0.22, 0.015, 0.006))
 				for x in [1.3675, 1.5725]:
 					_box(st, Vector3(s * x, 2.15, -10.387), Vector3(0.015, 0.39, 0.006))
-			"front_head":   # (3 mm proud of its housing)
-				_box(st, Vector3(s * TRUCK_HEAD_X, TRUCK_CORNER.y, TRUCK_HEAD_Z), Vector3(0.25, 0.115, 0.006))
+			"front_head":   # (two round units, 3 mm proud of their housing: a bulb in a silvered bowl)
+				for u in [-1.0, 1.0]:
+					_cyl(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z), TRUCK_HEAD_R, 0.006, Vector3.BACK, 16)
 			"front_amber":
 				_box(st, cf - corner.z * 0.0095 + corner.x * (s * 0.02), Vector3(0.21, 0.085, 0.006), corner)
 			"mirror", "mirror_far":   # (the glass, inside the rim, 5 mm behind its edge)
 				var gz := -10.389
 				_quad(st, Vector3(s * 1.375, 1.955, gz), Vector3(s * 1.565, 1.955, gz), Vector3(s * 1.565, 2.345, gz), Vector3(s * 1.375, 2.345, gz), back)
 			"chrome":
+				for u in [-1.0, 1.0]:   # (the bright rim of each headlamp's bowl, which catches the sky)
+					_annulus(st, Vector3(s * TRUCK_HEAD_X + u * TRUCK_HEAD_U, TRUCK_CORNER.y, TRUCK_HEAD_Z - 0.0045), TRUCK_HEAD_R - 0.007,
+						TRUCK_HEAD_R + 0.004, Vector3.FORWARD, 16)
 				_quad(st, Vector3(s * (lx0 + 0.01), 0.6, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.1), 0.6, TRUCK_LENS_Z),
 					Vector3(s * (lx0 + 0.1), 0.67, TRUCK_LENS_Z), Vector3(s * (lx0 + 0.01), 0.67, TRUCK_LENS_Z), back)
 			"headlens":

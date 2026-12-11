@@ -13,7 +13,9 @@ render_mode unshaded, cull_back, skip_vertex_transform, shadows_disabled;
 uniform vec3 lamp_color = vec3(1.0, 0.0, 0.015);
 uniform float level_tail = 0.4;    // how bright the tail lamps are (CarModel.set_night: day .. night)
 uniform float level_brake = 1.6;   // ...and braking
-uniform float min_px = 1.6;        // the least a lamp is across on screen, pixels
+// the least a lamp is across on screen, pixels: half pixels, as the 2x anti-aliasing samples them, so that a lamp at its
+// least covers as much at every position (1.6 grew a thin bar 150 m off to two or three rows, a smear; 1.0 left it faint)
+uniform float min_px = 1.5;
 instance uniform float lit = 0.0;          // 0 the tail lamps, 1 braking, -1 smashed (CarModel.set_brake, break_lamps)
 instance uniform float near = 22.0;        // from here it grows in, over 6 m (where the car's detailed lamps hand over)
 
@@ -22,7 +24,9 @@ varying float v_level;
 void vertex() {
 	vec3 c = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float d = max(-c.z, 0.01);
-	float px = 2.0 * d / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);   // a pixel, in metres at that distance
+	// (a pixel, in metres at that distance: the renderer flips the projection's y, so its [1][1] is less than 0 here, which
+	// made this less than 0 and the least size below did nothing; car_lamp_halo does the same)
+	float px = 2.0 * d / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 	vec3 right = mat3(MODELVIEW_MATRIX) * normalize(vec3(NORMAL.z, 0.0, -NORMAL.x));
 	vec3 up = mat3(MODELVIEW_MATRIX) * vec3(0.0, 1.0, 0.0);
 	float s = length(right);   // (the car is drawn smaller as it fades into the haze: so is this)

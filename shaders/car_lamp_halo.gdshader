@@ -59,7 +59,7 @@ void vertex() {
 	float pxm = px / s;   // (a pixel in the car's own metres: it is drawn smaller as it fades into the haze)
 	bool brake_only = COLOR.a > 0.5;
 	bool braking = lit > 0.5 && COLOR.g > 0.5;
-	v_half = max(UV2, vec2(0.8 * pxm));   // (the far lamps are never less than a pixel and a half: car_lamp_far)
+	v_half = max(UV2, vec2(0.75 * pxm));   // (the far lamps are never less than a pixel and a half, min_px: car_lamp_far)
 	float r0 = brake_only ? reach_chmsl : (braking ? reach_brake : reach_tail);
 	float r = max(r0, reach_px * pxm);   // (inwards)
 	float far_b = 0.0;   // (how far the braking glow is pinned at its least size: 0 up close, 1 far off)

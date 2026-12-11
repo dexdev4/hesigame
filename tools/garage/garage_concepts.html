@@ -505,6 +505,11 @@ function buildWheel(S,front){
 }
 
 // ---------- decals projected onto the body ----------
+// the lamps' lenses laid so far on a car (by the way they were projected): their outlines as drawn and as pulled back
+const __LENS0=new Set(['hl','hlChrome','tl','tlDim','amberLens']),__lensRegs=new WeakMap();
+function __lensReg(api){if(!__lensRegs.has(api))__lensRegs.set(api,new Map());return __lensRegs.get(api);}
+function __inPoly(u,v,poly){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];
+  if((a[1]>v)!==(b[1]>v)&&u<(b[0]-a[0])*(v-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;}
 function makeDecal(api,shape0,mat,frame,layer=0){
   // densify the outline so long edges follow curved panels instead of cutting through them
   const shape=[];for(let i=0;i<shape0.length;i++){const a=shape0[i],b=shape0[(i+1)%shape0.length],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.014));
@@ -518,15 +523,22 @@ function makeDecal(api,shape0,mat,frame,layer=0){
   // grazes a corner may land or not by the step it starts from)
   const land=(u,v,g=-1)=>{const o=frame.o(u,v),h=api.ray(o,frame.d,frame.maxT,g),t=h?Math.hypot(h[0]-o[0],h[1]-o[1],h[2]-o[2]):1e9;return t<frame.maxT-.012?{t,h}:null;};
   const c0=land(cu,cv),sl=frame.slope||0;
+  // what lies on a lamp's lens (a glow strip, a bulb, its bezel: a layer over it) ends where the lens was pulled back to,
+  // and is left out if its middle lies on the part of the lens that was cut away (a corner hook on bare paint)
+  const fk=[...frame.d,...frame.o(0,0),...frame.o(1,1)].map(x=>x.toFixed(4)).join(),reg=__lensReg(api),
+    on=layer>0?(reg.get(fk)||[]).find(r=>__inPoly(cu,cv,r.orig)):null,par=on&&on.clip;
+  if(par&&!__inPoly(cu,cv,par))return null;
+  const orig=__LENS0.has(mat)&&layer===0?shape.map(s=>[s[0],s[1]]):null;
   if(c0)for(const s of shape){const du=s[0]-cu,dv=s[1]-cv,len=Math.hypot(du,dv),n=Math.max(1,Math.ceil(len/.015));
     // (march out from the middle; then halve the step between the last good place and the first bad one. A light whose
     // middle already lies on a steep panel is left to cover it: the slope counts only once the panel has faced the rays.)
-    let a=0,ha=c0,b=-1,lim=sl;const bad=(m,q)=>!q||(lim&&Math.abs(q.t-ha.t)>lim*(m-a)*len+.001);
+    let a=0,ha=c0,b=-1,lim=sl;const bad=(m,q)=>!q||(lim&&Math.abs(q.t-ha.t)>lim*(m-a)*len+.001)||(par&&!__inPoly(cu+du*m,cv+dv*m,par));
     for(let k=1;k<=n;k++){const m=k/n,q=land(cu+du*m,cv+dv*m,ha.t);
       if(k===1&&q&&Math.abs(q.t-ha.t)>sl*m*len+.001)lim=0;
       if(bad(m,q)){b=m;break;}a=m;ha=q;}
     if(b>=0)for(let k=0;k<8;k++){const m=(a+b)/2,q=land(cu+du*m,cv+dv*m,ha.t);if(bad(m,q))b=m;else{a=m;ha=q;}}
     s[0]=cu+du*a;s[1]=cv+dv*a;s[2]=ha.h;}
+  if(orig&&c0){if(!reg.has(fk))reg.set(fk,[]);reg.get(fk).push({orig,clip:shape.map(s=>[s[0],s[1]])});}
   const pts=[[cu,cv]];for(let k=1;k<=K;k++)for(const s of shape)pts.push(k===K?s:[cu+(s[0]-cu)*k/K,cv+(s[1]-cv)*k/K]);
   const p=new Part(mat),off=.0022+layer*.0026;let miss=0,tg=-1;
   for(const [u,v,hs] of pts){const o=frame.o(u,v),h=hs||api.ray(o,frame.d,frame.maxT,tg);

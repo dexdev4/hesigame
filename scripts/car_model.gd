@@ -2559,8 +2559,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			var hw := _truck_hardware(sname)
 			if not hw.is_empty():
 				_append_arrays(arr, hw)
-			if (sname == "dark" or sname == "gloss") and not lq:
-				_append_arrays(arr, _truck_gaskets(surfs)[sname])
+			if sname == "dark" or sname == "gloss":
+				_append_arrays(arr, _truck_gaskets(surfs, lq)[sname])
 			if sname == "chrome" and lq:
 				_append_arrays(arr, _truck_hardware("mirror_far"))
 			P = arr[Mesh.ARRAY_VERTEX]
@@ -3070,6 +3070,7 @@ const TRUCK_SIDE_WINDOW := [Vector2(-10.4, 1.905), Vector2(-10.3, 1.94), Vector2
 const TRUCK_GASKET := [0.03, 0.015]   # half the surround's width: round the windscreen (a black border too), a side window
 const TRUCK_GRILLE := Vector4(1.025, 1.215, 0.81, 0.5)   # the panel under the windscreen: from y, to y, half wide, at its foot
 const SKIN_CELL := 0.05               # (the cab's skin, bucketed for _skin_depth)
+const SKIN_CELL_FAR := 0.12           # (...the light body's, whose triangles are about 11 cm across)
 
 
 ## The lorry's near mesh has slivers of paint combed into the black band under its windscreen and into the glass's lower
@@ -3122,9 +3123,16 @@ static func _truck_slivers(surfs: Array) -> void:
 ## The surround over the edges of the lorry cab's windows (`surfs`: the near mesh's surfaces), for its "dark" surface (no
 ## draw of its own): a band round each outline (rounded off), standing 4 mm proud of the cab and following its curve; and
 ## for its "gloss" (the black trim), a panel over the band under the windscreen, whose ends were ragged with paint.
-static func _truck_gaskets(surfs: Array) -> Dictionary:
-	if _truck_parts.has("gaskets"):
-		return _truck_parts["gaskets"]
+## The light body (`lq`, laid on its own surfaces) has the same surround, as cheaply as it still lies on its skin: the
+## same outlines thinned to the points they need (_thin_outline: within TRUCK_GASKET_THIN, the skin's depth counted), one
+## quad across each band (round the windscreen 6 mm proud and over the skin's creases under it, _gasket's `cover`: on the
+## corners where the cab turns, the coarse skin hid it in pieces) and the panel in 2 x 4 quads. From 18 m its windows'
+## edges were a sawtooth between the red and the glass, as the near one's are up close. ~190 triangles, ~2,600 near.
+const TRUCK_GASKET_THIN := 0.003
+static func _truck_gaskets(surfs: Array, lq := false) -> Dictionary:
+	var key := "gaskets_lq" if lq else "gaskets"
+	if _truck_parts.has(key):
+		return _truck_parts[key]
 	var front := PackedVector3Array()   # (the cab's skin round the windows: its paint, glass and black trim)
 	var side := PackedVector3Array()
 	for sf in surfs:
@@ -3149,19 +3157,31 @@ static func _truck_gaskets(surfs: Array) -> Dictionary:
 	var loop: Array = TRUCK_SCREEN.duplicate()
 	for i in range(TRUCK_SCREEN.size() - 2, 0, -1):
 		loop.append(Vector2(-TRUCK_SCREEN[i].x, TRUCK_SCREEN[i].y))
-	var fgrid := _skin_grid(front, 0, 1)
-	_gasket(st, _chaikin(_densify(loop, 0.1), 1), TRUCK_GASKET[0], 4, front, fgrid, 0, 1, 2, -1.0, 10.95)
+	var fgrid := _skin_grid(front, 0, 1, SKIN_CELL_FAR if lq else SKIN_CELL)
+	var screen := _chaikin(_densify(loop, 0.1), 1)
+	if lq:
+		screen = _thin_outline(screen, front, fgrid, 0, 1, 2, -1.0, 10.95)
+	_gasket(st, screen, TRUCK_GASKET[0], 1 if lq else 4, front, fgrid, 0, 1, 2, -1.0, 10.95, 0.006 if lq else 0.004, lq)
 	# each side window, seen from its side (depth: x outward, the outermost of both sides' skin there)
-	var grid := _skin_grid(side, 2, 1)
+	var grid := _skin_grid(side, 2, 1, SKIN_CELL_FAR if lq else SKIN_CELL)
 	for s in [-1.0, 1.0]:
-		_gasket(st, _chaikin(_densify(TRUCK_SIDE_WINDOW, 0.06), 1), TRUCK_GASKET[1], 2, side, grid, 2, 1, 0, s, 1.14)
+		var win := _chaikin(_densify(TRUCK_SIDE_WINDOW, 0.06), 1)
+		if lq:
+			win = _thin_outline(win, side, grid, 2, 1, 0, s, 1.14)
+		_gasket(st, win, TRUCK_GASKET[1], 1 if lq else 2, side, grid, 2, 1, 0, s, 1.14)
 	# the panel under the windscreen, 3 mm proud of the band (under the surround's foot): narrower at its own foot
 	var gl := _new_st()
 	var rows := 6
-	var cols := 16
+	var cols := 4 if lq else 16
+	var ys: Array = []
+	for r in rows + 1:
+		ys.append(lerpf(TRUCK_GRILLE.x, TRUCK_GRILLE.y, float(r) / rows))
+	if lq:   # (the narrow foot, then the rest: the near one's outline, as it widens over its first 5 cm)
+		ys = [TRUCK_GRILLE.x, TRUCK_GRILLE.x + 0.05, TRUCK_GRILLE.y]
+		rows = 2
 	var grid_pts: Array = []
 	for r in rows + 1:
-		var y := lerpf(TRUCK_GRILLE.x, TRUCK_GRILLE.y, float(r) / rows)
+		var y: float = ys[r]
 		var hw := lerpf(TRUCK_GRILLE.w, TRUCK_GRILLE.z, clampf((y - TRUCK_GRILLE.x) / 0.05, 0.0, 1.0))
 		var row: Array = []
 		for k in cols + 1:
@@ -3172,7 +3192,39 @@ static func _truck_gaskets(surfs: Array) -> Dictionary:
 		for k in cols:
 			_quad(gl, grid_pts[r][k], grid_pts[r][k + 1], grid_pts[r + 1][k + 1], grid_pts[r + 1][k], Vector3.FORWARD)
 	var out := {"dark": st.commit_to_arrays(), "gloss": gl.commit_to_arrays()}
-	_truck_parts["gaskets"] = out
+	_truck_parts[key] = out
+	return out
+
+
+## A closed outline (2D, in the iu/iv axes) with only the points it needs: each one left out lies within
+## TRUCK_GASKET_THIN of the line between the kept ones either side of it, with the depth of the skin there (tris, g:
+## _skin_grid, as _gasket takes them) counted too, so that a band laid along it still follows the skin's curve.
+static func _thin_outline(loop: Array, tris: PackedVector3Array, g: Dictionary, iu: int, iv: int, id: int, sgn: float,
+		depth: float) -> Array:
+	var n := loop.size()
+	var p3: Array = []
+	for q: Vector2 in loop:
+		p3.append(Vector3(q.x, q.y, _skin_depth(tris, g, iu, iv, id, sgn, q, depth)))
+	var out: Array = [loop[0]]
+	var i := 0
+	while true:
+		var j := i + 1   # (the furthest point the line from i can reach with every point between within the tolerance)
+		while j < n:
+			var a: Vector3 = p3[i]
+			var ab: Vector3 = p3[(j + 1) % n] - a
+			var ok := true
+			for k in range(i + 1, j + 1):
+				var t := clampf((p3[k] - a).dot(ab) / maxf(ab.length_squared(), 1e-12), 0.0, 1.0)
+				if (p3[k] - (a + ab * t)).length() > TRUCK_GASKET_THIN:
+					ok = false
+					break
+			if not ok:
+				break
+			j += 1
+		if j >= n:
+			break
+		out.append(loop[j])
+		i = j
 	return out
 
 
@@ -3203,9 +3255,9 @@ static func _chaikin(loop: Array, passes: int) -> Array:
 
 
 ## The skin's triangles (flat, three points each) bucketed by where they fall seen along an axis (iu, iv: the two axes
-## across it), for _skin_depth.
-static func _skin_grid(tris: PackedVector3Array, iu: int, iv: int) -> Dictionary:
-	var g := {}
+## across it), for _skin_depth; in cells `cell` across (a coarse skin's big triangles in bigger ones: each fell in a dozen).
+static func _skin_grid(tris: PackedVector3Array, iu: int, iv: int, cell := SKIN_CELL) -> Dictionary:
+	var g := {"cell": cell}
 	for t in range(0, tris.size(), 3):
 		var lo := Vector2(INF, INF)
 		var hi := Vector2(-INF, -INF)
@@ -3213,8 +3265,8 @@ static func _skin_grid(tris: PackedVector3Array, iu: int, iv: int) -> Dictionary
 			var q := Vector2(tris[t + k][iu], tris[t + k][iv])
 			lo = lo.min(q)
 			hi = hi.max(q)
-		for cu in range(floori(lo.x / SKIN_CELL), floori(hi.x / SKIN_CELL) + 1):
-			for cv in range(floori(lo.y / SKIN_CELL), floori(hi.y / SKIN_CELL) + 1):
+		for cu in range(floori(lo.x / cell), floori(hi.x / cell) + 1):
+			for cv in range(floori(lo.y / cell), floori(hi.y / cell) + 1):
 				var key := Vector2i(cu, cv)
 				if not g.has(key):
 					g[key] = []
@@ -3226,7 +3278,8 @@ static func _skin_grid(tris: PackedVector3Array, iu: int, iv: int) -> Dictionary
 ## nothing is.
 static func _skin_depth(tris: PackedVector3Array, g: Dictionary, iu: int, iv: int, id: int, sgn: float, uv: Vector2, fallback: float) -> float:
 	var best := -INF
-	for t: int in g.get(Vector2i(floori(uv.x / SKIN_CELL), floori(uv.y / SKIN_CELL)), []):
+	var cell: float = g.cell
+	for t: int in g.get(Vector2i(floori(uv.x / cell), floori(uv.y / cell)), []):
 		var a := tris[t]
 		var b := tris[t + 1]
 		var c := tris[t + 2]
@@ -3246,9 +3299,10 @@ static func _skin_depth(tris: PackedVector3Array, g: Dictionary, iu: int, iv: in
 
 
 ## A band `half_w` either side of a closed outline (2D, in the iu/iv axes), `rows` quads across, each point on the skin
-## (tris, g: _skin_grid) 4 mm out along axis `id` (`sgn` the outward way, `depth` where the skin is if none is found).
+## (tris, g: _skin_grid) `lift` out along axis `id` (`sgn` the outward way, `depth` where the skin is if none is found);
+## with `cover`, out from the skin halfway to the points either side of it across the band too, where that stands further.
 static func _gasket(st: SurfaceTool, loop: Array, half_w: float, rows: int, tris: PackedVector3Array, g: Dictionary, iu: int,
-		iv: int, id: int, sgn: float, depth: float) -> void:
+		iv: int, id: int, sgn: float, depth: float, lift := 0.004, cover := false) -> void:
 	var n := loop.size()
 	var mid := Vector2.ZERO
 	for p: Vector2 in loop:
@@ -3269,7 +3323,12 @@ static func _gasket(st: SurfaceTool, loop: Array, half_w: float, rows: int, tris
 			var v := Vector3.ZERO
 			v[iu] = q.x
 			v[iv] = q.y
-			v[id] = (_skin_depth(tris, g, iu, iv, id, sgn, q, depth) + 0.004) * sgn
+			var d := _skin_depth(tris, g, iu, iv, id, sgn, q, depth)
+			if cover:   # (and over the skin halfway to the points either side across it: a crease between them stays under it)
+				for h in [-0.5, 0.5]:
+					if k + h >= 0.0 and k + h <= rows:
+						d = maxf(d, _skin_depth(tris, g, iu, iv, id, sgn, p + nn * half_w * (2.0 * (k + h) / rows - 1.0), -INF))
+			v[id] = (d + lift) * sgn
 			row.append(v)
 		pts.append(row)
 	for i in n:

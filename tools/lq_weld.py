@@ -34,7 +34,8 @@ edge each moved their side of it to a point of their own (gaps along every windo
     python3 tools/lq_weld.py NEAR.mesh OUT_lq.mesh [grid=0.11]
 
 rebuilds a light version from a near CPE2 mesh (the lorry's, which is not a designer car); tools/convert_garage.py uses
-weld() for the designer cars'.
+weld() for the designer cars'. That command also mends the seams the merge leaves open round the lorry cab's windows
+(close_seams, in CAB only: the designer cars never go through it).
 """
 import struct
 import sys
@@ -47,6 +48,7 @@ THIN = 2.0   # (a piece less than THIN cells across both ways is thin)
 TIP = 4.0   # (an exhaust is merged on a grid TIP times finer: open, its ring whole)
 TAIL = 0.5   # (an exhaust's pieces: those of its marked corners this near the tail, metres, under THIN cells every way)
 LAYER = 0.3   # (points of a cell this many cells apart along the way they face are two layers)
+CAB = ((-1.5, 0.9, -11.2), (1.5, 2.9, -9.0))   # (the lorry's cab round its windows, lo and hi: where the command closes seams)
 
 
 def _axis_class(n):
@@ -354,11 +356,257 @@ def write_cpe2(path, surfs):
                     + vn.astype(np.float32).tobytes() + struct.pack("<I", len(idx)) + idx.astype(np.uint32).tobytes())
 
 
+def _ears(poly):
+    """A simple polygon's triangles (ear clipping): poly, its corners (n, 2) anticlockwise; gives (i, j, k) anticlockwise."""
+    def turn(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    idx = list(range(len(poly)))
+    out = []
+    while len(idx) > 3:
+        n = len(idx)
+        ear = None
+        for m in range(n):
+            a, b, c = poly[idx[m - 1]], poly[idx[m]], poly[idx[(m + 1) % n]]
+            if turn(a, b, c) <= 1e-12:
+                continue
+            if not any(turn(a, b, poly[q]) > 1e-12 and turn(b, c, poly[q]) > 1e-12 and turn(c, a, poly[q]) > 1e-12
+                       for q in idx if q not in (idx[m - 1], idx[m], idx[(m + 1) % n])):
+                ear = m
+                break
+        if ear is None:   # (none convex and empty, a flat run: the most convex corner goes)
+            ear = max(range(n), key=lambda m: turn(poly[idx[m - 1]], poly[idx[m]], poly[idx[(m + 1) % n]]))
+        out.append((idx[ear - 1], idx[ear], idx[(ear + 1) % n]))
+        idx.pop(ear)
+    out.append(tuple(idx))
+    return out
+
+
+def close_seams(surfs, lo, hi, kinds=("paint", "glass", "gloss"), tol=0.003, max_area=0.03, flat=0.01, span=0.5, back=0.002):
+    """The see-through gaps the merge leaves in a box (lo, hi) mended, on the surfaces `kinds`: surfs [(name, P, N, idx)] as
+    weld() gives them; gives them so, with triangles added. The lorry's cab is made of strips that meet without sharing
+    points, and merged its seams opened round the windows: a triangle 15 cm across above each side window's front, slits
+    between the windscreen and the paint. So, in three steps:
+
+    - a point of an open side that lies on another open side (within tol, a T where two strips meet) splits the triangle
+      of that side in two there, so both sides of the seam have the same points;
+    - a loop of open sides that is a hole (round it, the faces turn the right way) is filled, ear by ear, in the plane of
+      the faces round it, each new triangle of the surface across its longest side on the hole;
+    - what is still open (where two layers of the strips overlap, with gaps between them, open sides cross) gets a patch
+      `back` metres behind it: each run of joined open sides, in parts no longer than `span` that lie within `flat` of a
+      plane, the hull of its points, of the surface most of its sides are. Seen through a gap it is that surface; where
+      the skin is whole it is hidden behind it.
+
+    Every new corner faces the way its triangle does: one taken from a layer turned the other way lit the triangle
+    inside out (a white speck by day at the foot of the windscreen).
+
+    Lorry: 4418 -> 4578 triangles. Over 61 views, where the near model is solid the light one was see-through on
+    16,200 cm2, 14,700 of them round the cab above 1 m; now on 2,500 and 1,200, the rest under and behind the cab, none
+    left over 1 cm wide by the glass."""
+    from collections import defaultdict
+    from scipy.spatial import ConvexHull
+    lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
+    names = [k for k, _, _, _ in surfs]
+    work = [k.split("~")[0] in kinds for k in names]
+    P = [np.asarray(p, np.float64) for _, p, _, _ in surfs]
+    N = [list(np.asarray(nr, np.float64)) for _, _, nr, _ in surfs]
+    V = [list(p) for p in P]
+    key = {}   # (the points: positions to 0.01 mm, whichever surface has them)
+    pts = []
+    pid = []
+    for p in P:
+        ids = []
+        for q in p:
+            k = tuple(np.round(q * 1e5).astype(np.int64))
+            if k not in key:
+                key[k] = len(pts)
+                pts.append(q)
+            ids.append(key[k])
+        pid.append(ids)
+    pts = np.array(pts)
+    inbox = np.all((pts >= lo) & (pts <= hi), 1)
+    at = [defaultdict(list) for _ in surfs]   # (each surface's vertices at a point)
+    for si, ids in enumerate(pid):
+        for v, q in enumerate(ids):
+            at[si][q].append(v)
+    tri = []   # [surface, points, vertices] of the surfaces worked on; the others' only count for which sides are open
+    rest = []
+    for si, (_, _, _, idx) in enumerate(surfs):
+        for t in np.asarray(idx, np.int64).reshape(-1, 3):
+            (tri if work[si] else rest).append([si, [pid[si][v] for v in t], [int(v) for v in t]])
+
+    def vertex(si, q, nrm):
+        """A vertex of surface si at point q: its own there that faces most like nrm, or, if none faces nrm's way (where a
+        layer of the strips is turned the other way), a new one facing so."""
+        best = max(at[si][q], key=lambda v: float(np.dot(N[si][v], nrm)), default=None)
+        if best is not None and float(np.dot(N[si][best], nrm)) > 0:
+            return best
+        V[si].append(pts[q])
+        N[si].append(nrm / max(np.linalg.norm(nrm), 1e-18))
+        at[si][q].append(len(V[si]) - 1)
+        return len(V[si]) - 1
+
+    def open_sides():
+        uses = defaultdict(int)
+        side = {}
+        for t in rest + tri:
+            q = t[1]
+            if len(set(q)) < 3:
+                continue
+            for j in range(3):
+                uses[(min(q[j], q[j - 2]), max(q[j], q[j - 2]))] += 1
+        for ti, (_, q, _) in enumerate(tri):
+            if len(set(q)) == 3:
+                for j in range(3):
+                    side[(q[j], q[(j + 1) % 3])] = (ti, j)
+        return [(a, b) for (a, b) in side if uses[(min(a, b), max(a, b))] == 1 and inbox[a] and inbox[b]], side
+
+    # 1. the Ts
+    for _ in range(20):
+        sides, side = open_sides()
+        ends = np.array(sorted({q for e in sides for q in e}), np.int64)
+        if len(ends) == 0:
+            break
+        E = pts[ends]
+        done = set()
+        for a, b in sides:
+            ti, j = side[(a, b)]
+            ab = pts[b] - pts[a]
+            ln = float(np.linalg.norm(ab))
+            if ti in done or ln < 1e-5:
+                continue
+            t = (E - pts[a]) @ ab / (ln * ln)
+            off = np.linalg.norm(E - (pts[a] + t[:, None] * ab), axis=1)
+            on = (t * ln > 0.004) & ((1 - t) * ln > 0.004) & (off < min(tol, 0.1 * ln))
+            if not on.any():
+                continue
+            k = int(np.argmin(np.where(on, t, np.inf)))
+            si, q, vv = tri[ti]
+            c = q[(j + 2) % 3]
+            m = vertex(si, int(ends[k]), (1 - t[k]) * np.asarray(N[si][vv[j]]) + t[k] * np.asarray(N[si][vv[(j + 1) % 3]]))
+            tri[ti] = [si, [q[j], int(ends[k]), c], [vv[j], m, vv[(j + 2) % 3]]]
+            tri.append([si, [int(ends[k]), q[(j + 1) % 3], c], [m, vv[(j + 1) % 3], vv[(j + 2) % 3]]])
+            done.update((ti, len(tri) - 1))
+        if not done:
+            break
+
+    def faces():
+        fn = [np.cross(pts[q[1]] - pts[q[0]], pts[q[2]] - pts[q[0]]) for _, q, _ in tri]
+        pn = np.zeros_like(pts)
+        for f, (_, q, _) in zip(fn, tri):
+            for p in q:
+                pn[p] += f
+        return fn, pn
+
+    # 2. the holes: loops of open sides, followed with the hole on the right (the sharpest right turn where two meet)
+    sides, side = open_sides()
+    fn, pn = faces()
+    nxt = defaultdict(list)
+    for a, b in sides:
+        nxt[a].append(b)
+    used = set()
+    for a0, b0 in sides:
+        if (a0, b0) in used:
+            continue
+        loop, e = [a0], (a0, b0)
+        while len(loop) <= 80:
+            used.add(e)
+            loop.append(e[1])
+            if e[1] == a0:
+                break
+            v, din = e[1], pts[e[1]] - pts[e[0]]
+            cand = [w for w in nxt[v] if (v, w) not in used]
+            if not cand:
+                break
+            e = (v, min(cand, key=lambda w: np.arctan2(np.dot(np.cross(din, pts[w] - pts[v]), pn[v]), np.dot(din, pts[w] - pts[v]))))
+        if loop[-1] != a0 or len(loop) < 4:
+            continue
+        loop = loop[-2::-1]   # (the hole's sides run round it as its faces' do: the filling runs the other way)
+        n = sum(fn[side[(loop[(i + 1) % len(loop)], loop[i])][0]] / max(np.linalg.norm(fn[side[(loop[(i + 1) % len(loop)], loop[i])][0]]), 1e-18)
+                for i in range(len(loop)))
+        n /= max(np.linalg.norm(n), 1e-18)
+        e1 = np.cross(n, (0.0, 1.0, 0.0) if abs(n[1]) < 0.9 else (1.0, 0.0, 0.0))
+        e1 /= np.linalg.norm(e1)
+        e2 = np.cross(n, e1)
+        poly = [(float(pts[q] @ e1), float(pts[q] @ e2)) for q in loop]
+        area = sum(poly[i - 1][0] * poly[i][1] - poly[i][0] * poly[i - 1][1] for i in range(len(poly))) / 2
+        if not 1e-7 < area <= max_area:
+            continue
+        for i, j, k in _ears(poly):
+            a, b, c = loop[i], loop[j], loop[k]
+            f = np.cross(pts[b] - pts[a], pts[c] - pts[a])
+            if np.linalg.norm(f) < 2e-6 or f @ n <= 0:
+                continue
+            ls = [(float(np.linalg.norm(pts[y] - pts[x])), side[(y, x)][0]) for x, y in ((a, b), (b, c), (c, a)) if (y, x) in side]
+            si = tri[max(ls)[1]][0] if ls else tri[side[(loop[1], loop[0])][0]][0]
+            tri.append([si, [a, b, c], [vertex(si, q, f) for q in (a, b, c)]])
+
+    # 3. patches behind what is still open
+    sides, side = open_sides()
+    fn, pn = faces()
+    root = {}
+
+    def find(x):
+        while root.get(x, x) != x:
+            x = root[x]
+        return x
+    for a, b in sides:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            root[ra] = rb
+    runs = defaultdict(list)
+    for a, b in sides:
+        runs[find(a)].append((a, b))
+    patches = []
+
+    def patch(es, depth=0):
+        qs = sorted({q for e in es for q in e})
+        if len(qs) < 3:
+            return
+        X = pts[qs]
+        c = X.mean(0)
+        way = np.zeros(3)
+        by = defaultdict(float)
+        for a, b in es:
+            ln = float(np.linalg.norm(pts[b] - pts[a]))
+            ti = side[(a, b)][0]
+            way += fn[ti] / max(np.linalg.norm(fn[ti]), 1e-18) * ln
+            by[tri[ti][0]] += ln
+        _, _, ax = np.linalg.svd(X - c)
+        n = ax[2] if ax[2] @ way >= 0 else -ax[2]
+        if np.abs((X - c) @ n).max() > flat or np.ptp((X - c) @ ax[0]) > span:
+            if depth < 6 and len(es) > 1:   # (in two along its length, each a little over the middle)
+                mid = np.array([(pts[a] + pts[b]) @ ax[0] / 2 for a, b in es])
+                m = float(np.median(mid))
+                patch([e for e, x in zip(es, mid) if x <= m + 0.03], depth + 1)
+                patch([e for e, x in zip(es, mid) if x > m - 0.03], depth + 1)
+            return
+        try:
+            h = ConvexHull(np.stack([(X - c) @ ax[0], (X - c) @ np.cross(n, ax[0])], 1)).vertices   # (anticlockwise)
+        except Exception:
+            return
+        patches.append((max(by, key=by.get), [qs[k] for k in h], n))
+    for es in runs.values():
+        patch(es)
+    for si, ring, n in patches:
+        base = len(V[si])
+        for q in ring:
+            V[si].append(pts[q] - n * back)
+            N[si].append(pn[q] / max(np.linalg.norm(pn[q]), 1e-18) if pn[q] @ n > 0 else n)
+        for k in range(1, len(ring) - 1):
+            tri.append([si, None, [base, base + k, base + k + 1]])
+    out = []
+    for si, (k, _, _, idx) in enumerate(surfs):
+        if work[si]:
+            idx = np.array([v for s, _, vv in tri if s == si for v in vv], np.int64)
+        out.append((k, np.array(V[si], np.float32), np.array(N[si], np.float32), np.asarray(idx).astype(np.uint32)))
+    return out
+
+
 if __name__ == "__main__":
     src, dst = sys.argv[1:3]
     g = next((float(a[5:]) for a in sys.argv[3:] if a.startswith("grid=")), 0.11)
     near = read_cpe2(src)
     res = {name: (p[i], nr[i]) for name, p, nr, i in near}
-    surfs = weld([s[0] for s in near], res, g)
+    surfs = close_seams(weld([s[0] for s in near], res, g), *CAB)   # (the lorry's: see close_seams)
     write_cpe2(dst, surfs)
     print("wrote", dst, {k: len(i) // 3 for k, _, _, i in surfs})

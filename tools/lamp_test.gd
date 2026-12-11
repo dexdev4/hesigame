@@ -170,6 +170,8 @@ const HO_PITCH := 5.0
 const HO_FOV := 62.0
 const HO_H := 720.0
 const HO_SS := 3.0
+const HO_TILE := 8      # (samples a side of the tiles that say where anything lit is: what is drawn elsewhere hides nothing lit)
+const HO_CELL := 0.2    # (metres a side of the cubes what is not lit is kept in, by where each triangle's middle is)
 const HO_LOSE := 0.65   # what is lit outside, against inside: no less than this...
 const HO_GAIN := 1.5    # ...and no more
 const HO_OCC := 0       # (what a sample is of)
@@ -191,8 +193,10 @@ static func _ho_see_through(mat: Material) -> bool:
 	return false
 
 
-## The car's instances and their triangles (car space), each surface's with what it is of: [instance, kinds, triangles].
-## (Only what stands behind the most forward lit point can hide a lamp from behind: the rest is left out.)
+## The car's instances and their triangles (car space), each surface's with what it is of, and what is not lit in cubes of
+## HO_CELL with the corners of each one's box (a view draws only those whose box may fall on something lit):
+## [instance, kinds, triangles, [corners, [triangles of each cube]]]. (Only what stands behind the most forward lit point
+## can hide a lamp from behind: the rest is left out.)
 static func _ho_parts(m: CarModel) -> Array:
 	var out: Array = []
 	var zmin := INF
@@ -243,15 +247,29 @@ static func _ho_parts(m: CarModel) -> Array:
 		for v in V:
 			zmin = minf(zmin, v.z - 0.3)
 	for e in out:
+		var cells := {}
 		for s in (e[2] as Array).size():
 			if e[1][s] != HO_OCC:
 				continue
 			var T: PackedVector3Array = e[2][s]
-			var K := PackedVector3Array()
 			for t in range(0, T.size(), 3):
 				if maxf(T[t].z, maxf(T[t + 1].z, T[t + 2].z)) >= zmin - 0.05:
+					var key := Vector3i(((T[t] + T[t + 1] + T[t + 2]) / (3.0 * HO_CELL)).floor())
+					var K: PackedVector3Array = cells.get(key, PackedVector3Array())
 					K.append_array([T[t], T[t + 1], T[t + 2]])
-			e[2][s] = K
+					cells[key] = K
+			e[2][s] = PackedVector3Array()
+		var corners := PackedVector3Array()
+		var cubes: Array = []
+		for key: Vector3i in cells:
+			var K: PackedVector3Array = cells[key]
+			var b := AABB(K[0], Vector3.ZERO)
+			for p in K:
+				b = b.expand(p)
+			for i in 8:
+				corners.append(b.get_endpoint(i))
+			cubes.append(K)
+		e.append([corners, cubes])
 	return out
 
 
@@ -298,34 +316,113 @@ static func _ho_quads(m: CarModel, view: Transform3D, eye: Vector3, braking: boo
 	return [tris, kinds]
 
 
+## Points in the eye's space (`view`: car space to the eye's) on the screen, in samples (the depth: 1 / z).
+static func _ho_project(view: Transform3D, P: PackedVector3Array, f: float) -> PackedVector3Array:
+	var vp: PackedVector3Array = view * P
+	for k in vp.size():
+		var z := maxf(-vp[k].z, 0.05)
+		vp[k] = Vector3(vp[k].x / z * f, -vp[k].y / z * f, 1.0 / z)
+	return vp
+
+
+## Draws triangles on the screen (sp: _ho_project'ed, the window's corner at o) into the depth buffer zb and what each sample
+## is of, kb (kind, or each triangle's own kinds: the far quads). What is lit is drawn first, marking the tiles of HO_TILE
+## samples a side it falls in (lm); what is not lit then (lit false) only where it may hide something lit: in a tile with
+## anything lit in it (lt: lm summed, so that whether a box of them holds any is four looks), on a sample that is lit.
+static func _ho_fill(sp: PackedVector3Array, kind0: int, each: PackedByteArray, o: Vector2, w: int, h: int, zb: PackedFloat32Array,
+		kb: PackedByteArray, lm: PackedByteArray, lt: PackedInt32Array, tw: int, lit: bool) -> void:
+	for t in range(0, sp.size(), 3):
+		var a := sp[t]
+		var b := sp[t + 1]
+		var c := sp[t + 2]
+		var ax := a.x - o.x
+		var ay := a.y - o.y
+		var bx := b.x - o.x
+		var by := b.y - o.y
+		var cx := c.x - o.x
+		var cy := c.y - o.y
+		var ix0 := maxi(int(floorf(minf(ax, minf(bx, cx)) - 0.5)), 0)
+		var ix1 := mini(int(ceilf(maxf(ax, maxf(bx, cx)) - 0.5)), w - 1)
+		var iy0 := maxi(int(floorf(minf(ay, minf(by, cy)) - 0.5)), 0)
+		var iy1 := mini(int(ceilf(maxf(ay, maxf(by, cy)) - 0.5)), h - 1)
+		var area := (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+		if ix0 > ix1 or iy0 > iy1 or absf(area) < 1e-9:
+			continue
+		if not lit:
+			var t0 := iy0 / HO_TILE * (tw + 1) + ix0 / HO_TILE
+			var t1 := (iy1 / HO_TILE + 1) * (tw + 1) + ix1 / HO_TILE + 1
+			var n := ix1 / HO_TILE + 1 - ix0 / HO_TILE
+			if lt[t1] - lt[t1 - n] - lt[t0 + n] + lt[t0] == 0:
+				continue
+		var kind: int = kind0 if kind0 >= 0 else each[t / 3]
+		var inv := 1.0 / area
+		var k0 := -(cy - by) * inv   # (each weight, along a row, is c + k * px)
+		var k1 := -(ay - cy) * inv
+		var k2 := -k0 - k1
+		for iy in range(iy0, iy1 + 1):
+			var py := iy + 0.5
+			# (only where along the row no weight is below 0, give or take a sample: a long thin triangle's box is mostly
+			# empty)
+			var c0 := ((cx - bx) * (py - by) + (cy - by) * bx) * inv
+			var c1 := ((ax - cx) * (py - cy) + (ay - cy) * cx) * inv
+			var c2 := 1.0 - c0 - c1
+			var xl := ix0 + 0.5
+			var xr := ix1 + 0.5
+			if k0 > 0.0:
+				xl = maxf(xl, -c0 / k0)
+			elif k0 < 0.0:
+				xr = minf(xr, -c0 / k0)
+			if k1 > 0.0:
+				xl = maxf(xl, -c1 / k1)
+			elif k1 < 0.0:
+				xr = minf(xr, -c1 / k1)
+			if k2 > 0.0:
+				xl = maxf(xl, -c2 / k2)
+			elif k2 < 0.0:
+				xr = minf(xr, -c2 / k2)
+			var row := iy * w
+			var trow := iy / HO_TILE * tw
+			for ix in range(maxi(ix0, int(ceilf(xl - 0.5)) - 1), mini(ix1, int(floorf(xr - 0.5)) + 1) + 1):
+				var pi := row + ix
+				if not lit and kb[pi] == HO_OCC:
+					continue   # (nothing lit here to hide)
+				var px := ix + 0.5
+				var w0 := ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv
+				var w1 := ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv
+				if w0 < 0.0 or w1 < 0.0 or w0 + w1 > 1.0:
+					continue
+				var iz := w0 * a.z + w1 * b.z + (1.0 - w0 - w1) * c.z
+				if iz > zb[pi]:
+					zb[pi] = iz
+					kb[pi] = kind
+					if lit:
+						lm[trow + ix / HO_TILE] = 1
+
+
 ## The lit samples of each kind (in pixels) seen from `eye` looking at `at`, of what is drawn at `vis` from the car.
 static func _ho_view(m: CarModel, parts: Array, eye: Vector3, at: Vector3, vis: Vector3) -> PackedFloat32Array:
 	var view := Transform3D(Basis(), eye).looking_at(at, Vector3.UP).affine_inverse()
 	var f := (HO_H / 2.0) / tan(deg_to_rad(HO_FOV) / 2.0) * HO_SS
-	var lists: Array = []   # [triangles, kind, kinds of each (the far quads)]
+	var lists: Array = []   # what is lit: [triangles on the screen, kind, kinds of each (the far quads)]
+	var occl: Array = []    # what is not, in cubes ([corners, triangles of each])
+	var lo := Vector2(INF, INF)
+	var hi := -lo
 	for e in parts:
 		var gi: MeshInstance3D = e[0]
 		if not _ho_drawn(gi, vis):
 			continue
+		var add: Array = []
 		if gi == m._lamp_far:
 			var q := _ho_quads(m, view, eye, true)
-			lists.append([q[0], -1, q[1]])
-			continue
-		for s in (e[2] as Array).size():
-			if not (e[2][s] as PackedVector3Array).is_empty():
-				lists.append([e[2][s], e[1][s], null])
-	var proj: Array = []
-	var lo := Vector2(INF, INF)
-	var hi := -lo
-	for L in lists:
-		var vp: PackedVector3Array = view * (L[0] as PackedVector3Array)
-		var sp := PackedVector3Array()
-		sp.resize(vp.size())
-		for k in vp.size():
-			var z := maxf(-vp[k].z, 0.05)
-			sp[k] = Vector3(vp[k].x / z * f, -vp[k].y / z * f, 1.0 / z)
-		proj.append(sp)
-		if L[1] != HO_OCC:
+			add.append([q[0], -1, q[1]])
+		else:
+			occl.append(e[3])
+			for s in (e[2] as Array).size():
+				if not (e[2][s] as PackedVector3Array).is_empty():
+					add.append([e[2][s], e[1][s], PackedByteArray()])
+		for L in add:
+			var sp := _ho_project(view, L[0], f)
+			lists.append([sp, L[1], L[2]])
 			for p in sp:
 				lo = lo.min(Vector2(p.x, p.y))
 				hi = hi.max(Vector2(p.x, p.y))
@@ -340,41 +437,36 @@ static func _ho_view(m: CarModel, parts: Array, eye: Vector3, at: Vector3, vis: 
 	zb.resize(w * h)
 	var kb := PackedByteArray()
 	kb.resize(w * h)
-	for li in lists.size():
-		var sp: PackedVector3Array = proj[li]
-		var each: PackedByteArray = lists[li][2] if lists[li][2] != null else PackedByteArray()
-		for t in range(0, sp.size(), 3):
-			var a := sp[t]
-			var b := sp[t + 1]
-			var c := sp[t + 2]
-			var ax := a.x - o.x
-			var ay := a.y - o.y
-			var bx := b.x - o.x
-			var by := b.y - o.y
-			var cx := c.x - o.x
-			var cy := c.y - o.y
-			var ix0 := maxi(int(floorf(minf(ax, minf(bx, cx)) - 0.5)), 0)
-			var ix1 := mini(int(ceilf(maxf(ax, maxf(bx, cx)) - 0.5)), w - 1)
-			var iy0 := maxi(int(floorf(minf(ay, minf(by, cy)) - 0.5)), 0)
-			var iy1 := mini(int(ceilf(maxf(ay, maxf(by, cy)) - 0.5)), h - 1)
-			var area := (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-			if ix0 > ix1 or iy0 > iy1 or absf(area) < 1e-9:
+	var tw := (w - 1) / HO_TILE + 1
+	var lm := PackedByteArray()
+	lm.resize(tw * ((h - 1) / HO_TILE + 1))
+	var lt := PackedInt32Array()
+	for L in lists:
+		_ho_fill(L[0], L[1], L[2], o, w, h, zb, kb, lm, lt, tw, true)
+	lt.resize((tw + 1) * ((h - 1) / HO_TILE + 2))
+	for i in lm.size():
+		var q := (i / tw + 1) * (tw + 1) + i % tw + 1
+		lt[q] = lm[i] + lt[q - 1] + lt[q - tw - 1] - lt[q - tw - 2]
+	for cubes: Array in occl:
+		var cp := _ho_project(view, cubes[0], f)
+		for g in (cubes[1] as Array).size():
+			var bl := Vector2(INF, INF)
+			var bh := -bl
+			for i in range(g * 8, g * 8 + 8):
+				bl = bl.min(Vector2(cp[i].x, cp[i].y))
+				bh = bh.max(Vector2(cp[i].x, cp[i].y))
+			var ix0 := maxi(int(floorf(bl.x - o.x - 0.5)), 0)
+			var ix1 := mini(int(ceilf(bh.x - o.x - 0.5)), w - 1)
+			var iy0 := maxi(int(floorf(bl.y - o.y - 0.5)), 0)
+			var iy1 := mini(int(ceilf(bh.y - o.y - 0.5)), h - 1)
+			if ix0 > ix1 or iy0 > iy1:
 				continue
-			var inv := 1.0 / area
-			var kind: int = lists[li][1] if lists[li][1] >= 0 else each[t / 3]
-			for iy in range(iy0, iy1 + 1):
-				var py := iy + 0.5
-				for ix in range(ix0, ix1 + 1):
-					var px := ix + 0.5
-					var w0 := ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv
-					var w1 := ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv
-					if w0 < 0.0 or w1 < 0.0 or w0 + w1 > 1.0:
-						continue
-					var iz := w0 * a.z + w1 * b.z + (1.0 - w0 - w1) * c.z
-					var pi := iy * w + ix
-					if iz > zb[pi]:
-						zb[pi] = iz
-						kb[pi] = kind
+			var t0 := iy0 / HO_TILE * (tw + 1) + ix0 / HO_TILE
+			var t1 := (iy1 / HO_TILE + 1) * (tw + 1) + ix1 / HO_TILE + 1
+			var n := ix1 / HO_TILE + 1 - ix0 / HO_TILE
+			if lt[t1] - lt[t1 - n] - lt[t0 + n] + lt[t0] == 0:
+				continue   # (nothing lit where this cube may fall)
+			_ho_fill(_ho_project(view, cubes[1][g], f), HO_OCC, PackedByteArray(), o, w, h, zb, kb, lm, lt, tw, false)
 	for k in kb:
 		counts[k] += 1.0 / (HO_SS * HO_SS)
 	return counts

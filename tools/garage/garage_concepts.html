@@ -151,6 +151,9 @@ class Part{
     for(let i=from*3;i<P.length;i+=3){const x=P[i],y=P[i+1],z=P[i+2];
       P[i]=m[0]*x+m[1]*y+m[2]*z+t[0];P[i+1]=m[3]*x+m[4]*y+m[5]*z+t[1];P[i+2]=m[6]*x+m[7]*y+m[8]*z+t[2];
       const a=N[i],b=N[i+1],c=N[i+2];N[i]=m[0]*a+m[1]*b+m[2]*c;N[i+1]=m[3]*a+m[4]*b+m[5]*c;N[i+2]=m[6]*a+m[7]*b+m[8]*c;}
+    // a mirroring transform turns the faces inside out: reverse their corners, so that they still face the way their normals do
+    if(m[0]*(m[4]*m[8]-m[5]*m[7])-m[1]*(m[3]*m[8]-m[5]*m[6])+m[2]*(m[3]*m[7]-m[4]*m[6])<0){const I=this.I;
+      for(let i=0;i<I.length;i+=3)if(I[i]>=from&&I[i+1]>=from&&I[i+2]>=from){const s=I[i+1];I[i+1]=I[i+2];I[i+2]=s;}}
     return this;}
   append(o){const base=this.count;for(const [a,b] of [[this.P,o.P],[this.N,o.N],[this.M,o.M],[this.T,o.T]])for(let i=0;i<b.length;i++)a.push(b[i]);for(let i=0;i<o.I.length;i++)this.I.push(o.I[i]+base);return this;}
   clone(){const p=new Part(this.mat);p.P=this.P.slice();p.N=this.N.slice();p.M=this.M.slice();p.T=this.T.slice();p.I=this.I.slice();return p;}
@@ -172,7 +175,7 @@ function rbox(mat,hx,hy,hz,e=.3,nu=10,nv=20){
 const p=new Part(mat);
   grid(p,nu+1,nv,(i,j)=>{const ph=-Math.PI/2+Math.PI*i/nu,th=-Math.PI+2*Math.PI*j/nv;
     const cp=Math.cos(ph);return [hx*sp(cp,e)*sp(Math.cos(th),e),hy*sp(Math.sin(ph),e),hz*sp(cp,e)*sp(Math.sin(th),e)];},true);
-  return p.normals();}
+  return p.normals().flip();}   // (the grid winds it inside out: turned to face out)
 // cylinder between two points (with caps)
 function cyl(mat,p0,p1,r0,r1=r0,segs=20,caps=true){
   const d=vsub(p1,p0),L=Math.hypot(...d),w=vnorm(d);
@@ -360,9 +363,12 @@ function buildBody(S){
     let a0=0;while(a0>-Math.PI/2&&ok(a0-.005))a0-=.005;let a1=Math.PI;while(a1<1.5*Math.PI&&ok(a1+.005))a1+=.005;
     const N=110,C=5,arc=[];
     for(let i=0;i<=N;i++){const t=a0+(a1-a0)*i/N,x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);let ze=hwAt(x,y);if(!(ze>a.zWell+.01))ze=a.zWell+.01;arc.push([x,y,ze+.007]);}
+    const t0=liner.I.length;
     grid(liner,N+1,C,(i,j)=>{const q=arc[i];return [q[0],q[1],sg*lerp(a.zWell,q[2],j/(C-1))];});
     const c=liner.v(a.x,a.cy,sg*a.zWell),s0=liner.count;for(const q of arc)liner.v(q[0],q[1],sg*a.zWell);
-    for(let i=0;i<N;i++)liner.t(c,s0+i,s0+i+1);liner.t(c,s0+N,s0);}
+    for(let i=0;i<N;i++)liner.t(c,s0+i,s0+i+1);liner.t(c,s0+N,s0);
+    // (the right-hand tub is the left one mirrored: its corners reversed, so that it too faces the wheel)
+    if(sg<0)for(let i=t0;i<liner.I.length;i+=3){const s=liner.I[i+1];liner.I[i+1]=liner.I[i+2];liner.I[i+2]=s;}}
   liner.normals();
   return {body,api,liner};
 }
@@ -572,8 +578,8 @@ function makeKit(api,S,parts){
     // exhaust tip pointing rearward
     exhaust:(z,y,r,len=.12,mat='chrome',shape='round')=>{const x=L-.02;
       const tip=lathe(mat,[[r*.82,0],[r,0],[r,len],[r*1.04,len+.004],[r*.86,len+.006],[r*.82,len*.4]],28);
-      tip.xf(M3.basis([0,0,1],[0,1,0],[1,0,0]),[x-len*.55,y,z]);
-      const inner=lathe('void',[[0,len*.35],[r*.83,len*.35]],20);inner.xf(M3.basis([0,0,1],[0,1,0],[1,0,0]),[x-len*.55,y,z]);
+      tip.xf(M3.basis([0,0,-1],[0,1,0],[1,0,0]),[x-len*.55,y,z]);
+      const inner=lathe('void',[[r*.83,len*.35],[0,len*.35]],20);inner.xf(M3.basis([0,0,-1],[0,1,0],[1,0,0]),[x-len*.55,y,z]);
       add(tip);add(inner);add(cyl('rimInner',[L-.32,y+.005,z*.95],[x-len*.5,y,z],r*.75,r*.75,12));},
     // airfoil wing spanning z, chord along x
     wing:(mat,xLead,y,span,chord,thick,aoa=.12)=>{const pf=[];const n=16;

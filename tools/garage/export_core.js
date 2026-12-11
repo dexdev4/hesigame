@@ -195,7 +195,7 @@ function exportCar(S0) {
     rims[nm] = front ? W.rimF : W.rimR;
     for (const q of __buildWheel(S, front)) {
       const c = q.clone();
-      if (sg < 0) { c.xf(M3.sc(1, 1, -1)); for (let i = 0; i < c.I.length; i += 3) { const t = c.I[i + 1]; c.I[i + 1] = c.I[i + 2]; c.I[i + 2] = t; } }
+      if (sg < 0) c.xf(M3.sc(1, 1, -1));   // (a mirror: xf reverses the faces' corners too)
       const node = (c.mat === 'caliper' ? 'Caliper_' : 'Wheel_') + nm;
       for (let i = 0; i < c.I.length; i += 3) out.tri(node, c.mat, vert(c, c.I[i]), vert(c, c.I[i + 1]), vert(c, c.I[i + 2]));
     }

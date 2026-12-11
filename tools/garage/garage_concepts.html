@@ -366,13 +366,18 @@ function buildBody(S){
   for(const a of arches)for(const sg of [1,-1]){
     // (the tub ends where the body's underside is at the tub's inner wall, not at the floor in the middle: below that it would
     // hang under the car like a mud flap)
-    const ok=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return y>sec(x).bot+.002&&inside(x,y-.006,sg*(a.zWell-.003));};
-    let a0=0;while(a0>-Math.PI/2&&ok(a0-.005))a0-=.005;let a1=Math.PI;while(a1<1.5*Math.PI&&ok(a1+.005))a1+=.005;
+    // (the inner wall still reaches down to the floor: it is inboard, behind the wheel, and closes the well, so the cabin floor
+    // can't be seen through the arch from the side)
+    const fl=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return y>sec(x).bot+.002;};
+    const ok=t=>{const x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);return fl(t)&&inside(x,y-.006,sg*(a.zWell-.003));};
+    const sweep=f=>{let a0=0;while(a0>-Math.PI/2&&f(a0-.005))a0-=.005;let a1=Math.PI;while(a1<1.5*Math.PI&&f(a1+.005))a1+=.005;return [a0,a1];};
+    const [a0,a1]=sweep(ok),[b0,b1]=sweep(fl);
     const N=110,C=5,arc=[];
     for(let i=0;i<=N;i++){const t=a0+(a1-a0)*i/N,x=a.x+a.Ra*Math.cos(t),y=a.cy+a.Ra*Math.sin(t);let ze=hwAt(x,y);if(!(ze>a.zWell+.01))ze=a.zWell+.01;arc.push([x,y,ze+.007]);}
     const t0=liner.I.length;
     grid(liner,N+1,C,(i,j)=>{const q=arc[i];return [q[0],q[1],sg*lerp(a.zWell,q[2],j/(C-1))];});
-    const c=liner.v(a.x,a.cy,sg*a.zWell),s0=liner.count;for(const q of arc)liner.v(q[0],q[1],sg*a.zWell);
+    const c=liner.v(a.x,a.cy,sg*a.zWell),s0=liner.count;
+    for(let i=0;i<=N;i++){const t=b0+(b1-b0)*i/N;liner.v(a.x+a.Ra*Math.cos(t),a.cy+a.Ra*Math.sin(t),sg*a.zWell);}
     for(let i=0;i<N;i++)liner.t(c,s0+i,s0+i+1);liner.t(c,s0+N,s0);
     // (the right-hand tub is the left one mirrored: its corners reversed, so that it too faces the wheel)
     if(sg<0)for(let i=t0;i<liner.I.length;i+=3){const s=liner.I[i+1];liner.I[i+1]=liner.I[i+2];liner.I[i+2]=s;}}

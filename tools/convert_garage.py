@@ -402,10 +402,11 @@ def measure():
     tyre = float(np.mean([w[2] for w in wheels]))
     axles = sorted(set(round(REAR - w[1][2], 2) for w in wheels))
     plate = None
-    plates = [res[k][0] for k in res if k.split("~")[0] == "plate"]
-    if plates:  # (the model's own number plate at the back: the game letters that one)
-        pp = np.concatenate(plates)
-        pp = pp[pp[:, 2] > -0.6]
+    plates = [res[k] for k in res if k.split("~")[0] == "plate"]
+    if plates:  # (the model's own number plate at the back: the game letters that one; its face, the points facing back)
+        pp = np.concatenate([q[0] for q in plates])
+        pn = np.concatenate([q[1] for q in plates])
+        pp = pp[(pp[:, 2] > -0.6) & (np.abs(pn[:, 2]) > 0.8)]
         if len(pp):
             plate = [round(float((pp[:, 1].min() + pp[:, 1].max()) / 2), 3), round(float(pp[:, 2].max()), 3)]
     pm = next((m for m in j["materials"] if m.get("name") in ("Paint", "paint:paint")), None)

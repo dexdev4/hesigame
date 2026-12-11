@@ -563,8 +563,9 @@ func _ready() -> void:
 			player.v = _steer_test_v
 	if showroom != "":
 		_build_showroom()
-		if _hour_lock >= 0.0:
-			_apply_time(_hour)   # (--hour holds the clock in a showroom or --inspect too: test aid)
+		# the sky, sun and haze of the hour a run starts at (14:00, or --start-hour), or the one --hour holds, never the
+		# sky shader's own defaults: a showroom or --inspect still shows the car as the game lights it (test aid)
+		_apply_time(_hour)
 	if idcolor:
 		scenery.visible = false
 		player.model.visible = false

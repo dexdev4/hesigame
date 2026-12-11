@@ -5600,6 +5600,14 @@ func _enter_garage(view_id := "") -> void:
 	sound.set_enabled(false)  # no engine drone in the garage
 
 
+## The sound setting, on or off: the SFX (never in the garage: no engine drone there), the chase songs and the theme (off:
+## silence at once).
+func _apply_sound() -> void:
+	sound.set_enabled(Save.data.sound and not garage.active)
+	music.enabled = Save.data.sound
+	theme.enabled = Save.data.sound
+
+
 func _leave_garage() -> void:
 	if garage.active:
 		garage.set_active(false)
@@ -5873,9 +5881,7 @@ func _on_act(action: String, arg: String) -> void:
 			match arg:
 				"sound":
 					Save.data.sound = not Save.data.sound
-					sound.set_enabled(Save.data.sound and not garage.active)  # (no engine drone in the garage)
-					music.enabled = Save.data.sound  # (off: silence at once)
-					theme.enabled = Save.data.sound
+					_apply_sound()
 				"assist":
 					Save.data.assist = not Save.data.assist
 				"steer_feel":
@@ -5960,7 +5966,7 @@ func _on_act(action: String, arg: String) -> void:
 		"sound":
 			Save.data.sound = not Save.data.sound
 			Save.persist()
-			sound.set_enabled(Save.data.sound)
+			_apply_sound()
 			hud.render_menu()
 		"assist":
 			Save.data.assist = not Save.data.assist

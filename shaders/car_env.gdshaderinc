@@ -40,15 +40,16 @@ vec3 studio_environment(vec3 r, float aa) {
 	return col;
 }
 
-// r: reflection direction in world space (y up). aa: blur of the horizon edge.
-vec3 car_environment(vec3 r, float aa) {
+// r: reflection direction in world space (y up). aa: blur of the horizon edge. haze: how much of the bright haze right
+// on the horizon there is (chrome leaves it out: on a flat trim facing the horizon it was all it showed).
+vec3 car_environment_h(vec3 r, float aa, float haze) {
 	if (env_studio > 0.5) {
 		return studio_environment(r, aa);
 	}
 	float y = r.y;
 	float up = clamp(y, 0.0, 1.0);
 	vec3 sky = mix(env_horizon, env_zenith, pow(smoothstep(0.0, 0.95, up), 0.5));
-	sky += env_horizon * 0.45 * exp(-up * 26.0);              // bright haze right on the horizon
+	sky += env_horizon * 0.45 * exp(-up * 26.0) * haze;       // bright haze right on the horizon
 	float toward_sun = max(dot(normalize(vec3(r.x, max(r.y, 0.0), r.z)), env_sun_dir), 0.0);
 	sky += vec3(1.0, 0.93, 0.8) * pow(toward_sun, 6.0) * 0.35;  // glow round the sun
 	// soft clouds: broad bands that keep large panels from looking plain
@@ -58,6 +59,10 @@ vec3 car_environment(vec3 r, float aa) {
 	vec3 ground = mix(env_treeline, env_road, smoothstep(0.015, 0.2, down));
 	ground *= 1.0 - 0.45 * smoothstep(0.35, 1.0, down);       // the shade under the car itself
 	return mix(ground, sky, smoothstep(-aa, aa, y));
+}
+
+vec3 car_environment(vec3 r, float aa) {
+	return car_environment_h(r, aa, 1.0);
 }
 
 // Schlick's Fresnel: how much a surface reflects at this viewing angle.

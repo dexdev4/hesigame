@@ -24,6 +24,12 @@ uniform vec4 pearl_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);  // pearlesc
 uniform float pearl : hint_range(0.0, 1.0) = 0.0;
 uniform float candy : hint_range(0.0, 1.0) = 0.0;        // candy: a deep tinted lacquer over bright metal
 uniform float sheen : hint_range(0.0, 1.0) = 0.0;        // matte and satin: a soft glow at glancing angles instead of reflections
+// Chrome and bright metal (CarModel sets it): the surroundings they mirror are taken as near, a sphere 4 m round a
+// point 0.6 m over the road (the roads are flat, at y 0), rather than at infinity. A flat trim then shows the horizon
+// crossing it (the lower part of a bumper the dark trees and road, the upper the sky) instead of one flat tone, and the
+// bright haze right on the horizon gives way to the trees and hills that stand on it, so a side trim shows a dark band
+// and brightwork reads as chrome rather than as cream paint.
+uniform float env_near : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 lamp_glow = vec3(0.0);                      // a lamp's own light behind its glass (linear, may pass 1): tail lenses, headlamps (CarModel)
 // The inside of a model's body and greenhouse, seen through the glass: a material drawn from both sides (render_mode
 // cull_disabled, see CarModel._car_shader_mat) shows its back faces in this colour when its alpha is set.
@@ -46,6 +52,7 @@ const float GAP_LIP = 0.0045;    // and the panel's edge rolls into it over 4.5 
 
 varying vec3 obj_p;
 varying vec3 obj_n;
+varying float world_y;
 
 float hash13(vec3 p) {
 	p = fract(p * 0.1031);
@@ -56,6 +63,7 @@ float hash13(vec3 p) {
 void vertex() {
 	obj_p = VERTEX;
 	obj_n = NORMAL;
+	world_y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
 }
 
 
@@ -249,7 +257,14 @@ void fragment() {
 	float ndv = dot(NORMAL, VIEW);
 	float f = car_fresnel(reflect_f0, ndv);
 	float aa = clamp(fwidth(r_w.y) * 1.2, 0.002, 0.08) + roughness * roughness * 0.25;
-	vec3 env = car_environment(r_w, aa);
+	vec3 env;
+	if (env_near > 0.0) {
+		vec3 r_near = normalize(mix(r_w, normalize(r_w * 4.0 + vec3(0.0, clamp(world_y - 0.6, -0.6, 1.4), 0.0)), env_near));
+		r_near.y -= 0.1 * env_near;   // the trees, hills and traffic that stand on the horizon
+		env = car_environment_h(r_near, aa, 1.0 - env_near);
+	} else {
+		env = car_environment(r_w, aa);
+	}
 	vec3 tint = mix(vec3(1.0), albedo, metal_tint);
 	// less of the surroundings reaches surfaces deep in the arches and low down
 	EMISSION = env * tint * f * reflect_amount * mix(1.0, occ, 0.85) * (1.0 - pat_dark);

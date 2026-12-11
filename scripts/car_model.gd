@@ -780,7 +780,7 @@ const FINISH_LOOKS := {
 	"pearl": {"metallic": 0.3, "roughness": 0.32, "coat": 1.0, "coat_roughness": 0.04, "reflect_amount": 1.0, "reflect_f0": 0.05,
 		"flake": 0.45, "flake_scale": 170.0, "flake_far": 6.0, "flake_tint": 0.5, "pearl": 1.0},
 	"candy": {"metallic": 0.85, "roughness": 0.2, "coat": 1.0, "coat_roughness": 0.03, "reflect_amount": 1.2, "reflect_f0": 0.12, "metal_tint": 0.95, "flake": 0.5, "flake_tint": 0.92, "candy": 1.0},
-	"chrome": {"metallic": 1.0, "roughness": 0.05, "coat": 0.0, "coat_roughness": 0.05, "reflect_amount": 1.15, "reflect_f0": 0.78, "metal_tint": 0.8, "flake": 0.0},
+	"chrome": {"metallic": 1.0, "roughness": 0.05, "coat": 0.0, "coat_roughness": 0.05, "reflect_amount": 1.15, "reflect_f0": 0.78, "metal_tint": 0.8, "flake": 0.0, "env_near": 1.0},
 }
 
 
@@ -817,7 +817,7 @@ static func paint(c: Color, finish := "gloss", under := Color(0, 0, 0, 0), back 
 ## Polished chrome: a mirror of the surroundings.
 static func _chrome() -> Material:
 	return _car_shader_mat("chrome", {"base_color": Color("#d9dde1"), "metallic": 1.0, "roughness": 0.12, "coat": 0.0,
-		"reflect_amount": 1.0, "reflect_f0": 0.72, "metal_tint": 1.0})
+		"reflect_amount": 1.0, "reflect_f0": 0.72, "metal_tint": 1.0, "env_near": 1.0})
 
 
 ## Alloy wheel finish in the rim colour: bright metal, or painted and lacquered.
@@ -825,10 +825,11 @@ static func _alloy(c: Color, two_sided := false) -> Material:
 	var k2 := "|2s" if two_sided else ""
 	if c.to_html(false) == Data.RIM_CHROME.trim_prefix("#"):  # polished chrome: a mirror
 		return _car_shader_mat("alloy|chrome" + k2, {"base_color": c, "metallic": 1.0, "roughness": 0.06, "coat": 0.0, "reflect_amount": 1.15,
-			"reflect_f0": 0.8, "metal_tint": 0.3}, two_sided)
+			"reflect_f0": 0.8, "metal_tint": 0.3, "env_near": 1.0}, two_sided)
 	var dark := c.get_luminance() < 0.3
 	return _car_shader_mat("alloy|%s%s" % [c.to_html(), k2], {"base_color": c, "metallic": 0.55 if dark else 0.85, "roughness": 0.3 if dark else 0.24,
-		"coat": 0.5 if dark else 0.0, "reflect_amount": 0.9, "reflect_f0": 0.06 if dark else 0.55, "metal_tint": 0.0 if dark else 1.0, "flake": 0.0}, two_sided)
+		"coat": 0.5 if dark else 0.0, "reflect_amount": 0.9, "reflect_f0": 0.06 if dark else 0.55, "metal_tint": 0.0 if dark else 1.0, "flake": 0.0,
+		"env_near": 0.0 if dark else 1.0}, two_sided)
 
 
 static func box_mesh(size: Vector3) -> BoxMesh:
@@ -1269,7 +1270,7 @@ static func _dress_kit(mi: MeshInstance3D, col: Color) -> void:
 					"reflect_amount": 0.5, "reflect_f0": 0.4, "metal_tint": 1.0}, true)
 			_:
 				m = _car_shader_mat("kit|chrome", {"base_color": Color("#e8ebee"), "metallic": 1.0, "roughness": 0.06, "coat": 0.0,
-					"reflect_amount": 1.1, "reflect_f0": 0.78, "metal_tint": 0.3}, true)
+					"reflect_amount": 1.1, "reflect_f0": 0.78, "metal_tint": 0.3, "env_near": 1.0}, true)
 		mi.set_surface_override_material(i, m)
 
 
@@ -1796,7 +1797,8 @@ static func material_of(full: String, back := Color(0, 0, 0, 0)) -> Material:
 	# everything else in the car paint shader, drawn from both sides as the model's materials are, with its clear coat
 	return _car_shader_mat(mkey, {"base_color": col, "metallic": metal, "roughness": rough, "coat": coat, "coat_roughness": coat_r, "pattern": pat,
 		"reflect_amount": lerpf(maxf(clampf((0.6 - rough) * 1.5, 0.04, 0.9), coat * 0.8), 1.0, metal),
-		"reflect_f0": lerpf(0.04, 0.75, metal) * (1.0 - rough * 0.5), "metal_tint": clampf(metal * 2.0, 0.0, 1.0)}, true, back)   # (a metal's reflections take its colour: dark metal stays dark)
+		"reflect_f0": lerpf(0.04, 0.75, metal) * (1.0 - rough * 0.5), "metal_tint": clampf(metal * 2.0, 0.0, 1.0),   # (a metal's reflections take its colour: dark metal stays dark)
+		"env_near": 1.0 if metal >= 0.9 else 0.0}, true, back)
 
 
 ## A model's lamps that are lit with the headlights ([material, its full glow, linear]): set_night turns them up at dusk.

@@ -2426,6 +2426,8 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 		_keep_arrays(body, Mesh.PRIMITIVE_TRIANGLES, plate_arrays)
 		names.append("plate")
 		mat_names.append(PLATE_SURFACE)
+		if not kit.has("plate_lamp"):
+			kit["plate_lamp"] = body.get_surface_count() - 1   # (it is the rear plate: lit at night by its lamp, as any car's)
 	var tyre: Array = pr.tyre
 	var wheels: Array = []
 	var axle_ds: Array = [pr.wheel[1], pr.wheel[2]]

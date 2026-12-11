@@ -1223,7 +1223,7 @@ const WHEEL_FAR_DISH := Vector2(cos(deg_to_rad(30.0)), sin(deg_to_rad(30.0)))   
 ## A model's own wheel passes its rim's design (parts.json, from the garage designer), so that the wheel does not change at
 ## the switch: `n` spokes (n gaps, as open as the near wheel's: wider than the five's above), or on a solid disc ("steel",
 ## "holes") n dark holes, or ("disc") none; no dark centre, as its hub is the rim's colour, and `cap` "chrome" puts its big
-## bright cap there (a fourth surface).
+## bright cap there (a fourth surface). (The workshop's designs have far wheels of their own: _wheel_mesh_design_far.)
 ## `dark_rim`: for a dark rim (_rim_far_dark), whose face is set back further (WHEEL_FAR_SET_DARK). Seen from behind at the
 ## chase camera's height, the near wheel's dark spokes and the black between them are mostly black, with a few bright
 ## glints (rim face luminance, mean 23-28, median 12-16), where the far face's lit half still read mid grey (median 28,
@@ -1300,23 +1300,230 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float,
 	return m
 
 
-## What the far wheel of each of the workshop's designs shows (_wheel_mesh_lq): its spokes (the gaps between them) or its
-## holes, how many, and its cap, as the designer builds them (tools/garage/wheels_core.js DESIGNS: laced and forked spokes
-## as split ones, a vented disc as a ring of holes). The models' own wheels say so themselves (parts.json).
+## The far wheel of each of the workshop's designs is drawn from the designer's own numbers for it
+## (tools/garage/wheels_core.js DESIGNS, in the designs' units: metres at the size of wheels.json), so that it is the same
+## wheel as the near one, only plainer (_wheel_mesh_design_far): its spokes (how many, how wide at the hub and at the rim,
+## and their twist), split pairs (sepH and sepR: half the angle between the two at the hub and at the rim), laced spokes
+## (tw: their twist each way), forked ones, the holes of a disc (hole: their radius; holeR: how far out), how concave its
+## face is (conc), how deep its dish (dish) and its cap. tools/kit_test.gd checks each against its near wheel.
 const WHEEL_FAR := {
-	"steel": {"style": "steel", "n": 6, "cap": ""}, "5spoke": {"style": "spoke", "n": 5, "cap": ""},
-	"multi": {"style": "spoke", "n": 10, "cap": ""}, "mesh": {"style": "split", "n": 10, "cap": ""},
-	"turbine": {"style": "spoke", "n": 14, "cap": ""}, "double": {"style": "split", "n": 5, "cap": ""},
-	"split": {"style": "split", "n": 5, "cap": ""}, "blade": {"style": "spoke", "n": 7, "cap": ""},
-	"aero": {"style": "disc", "n": 10, "cap": ""}, "wire": {"style": "split", "n": 16, "cap": "chrome"},
-	"tri": {"style": "spoke", "n": 3, "cap": ""}, "star": {"style": "spoke", "n": 8, "cap": ""},
-	"vent": {"style": "holes", "n": 10, "cap": ""}, "deep": {"style": "classic", "n": 6, "cap": ""},
-	"y5": {"style": "split", "n": 5, "cap": ""}, "twist10": {"style": "spoke", "n": 10, "cap": ""},
-	"classic": {"style": "classic", "n": 5, "cap": ""}, "pepper": {"style": "holes", "n": 6, "cap": ""},
-	"forged": {"style": "split", "n": 6, "cap": ""}, "rally": {"style": "spoke", "n": 6, "cap": ""},
-	"hubcap": {"style": "steel", "n": 8, "cap": "chrome"}, "mono12": {"style": "spoke", "n": 12, "cap": ""},
-	"directional": {"style": "spoke", "n": 5, "cap": ""}, "track7": {"style": "spoke", "n": 7, "cap": ""},
+	"steel": {"style": "steel", "n": 6, "conc": 0.02, "hole": 0.026, "holeR": 0.6},
+	"5spoke": {"style": "spoke", "n": 5, "w0": 0.045, "w1": 0.05, "conc": 0.035},
+	"multi": {"style": "spoke", "n": 10, "w0": 0.02, "w1": 0.026, "conc": 0.035},
+	"mesh": {"style": "mesh", "n": 10, "tw": 0.32, "w0": 0.016, "w1": 0.019, "conc": 0.03},
+	"turbine": {"style": "spoke", "n": 14, "w0": 0.012, "w1": 0.02, "twist": 0.5, "conc": 0.045},
+	"double": {"style": "split", "n": 5, "w0": 0.022, "w1": 0.026, "sepH": 0.022, "sepR": 0.024, "conc": 0.04},
+	"split": {"style": "split", "n": 5, "w0": 0.026, "w1": 0.03, "sepH": 0.035, "sepR": 0.13, "conc": 0.04},
+	"blade": {"style": "spoke", "n": 7, "w0": 0.026, "w1": 0.075, "twist": 0.75, "conc": 0.03},
+	"aero": {"style": "disc", "n": 10, "conc": 0.02},
+	"wire": {"style": "mesh", "n": 16, "tw": 0.55, "w0": 0.007, "w1": 0.008, "conc": 0.025, "cap": "chrome"},
+	"tri": {"style": "spoke", "n": 3, "w0": 0.1, "w1": 0.17, "conc": 0.03},
+	"star": {"style": "spoke", "n": 8, "w0": 0.026, "w1": 0.07, "conc": 0.035},
+	"vent": {"style": "vent", "conc": 0.02},
+	"deep": {"style": "classic", "n": 6, "w0": 0.05, "w1": 0.065, "conc": 0.02, "dish": 0.065},
+	"y5": {"style": "y", "n": 5, "conc": 0.04},
+	"twist10": {"style": "spoke", "n": 10, "w0": 0.018, "w1": 0.024, "twist": 0.32, "conc": 0.04},
+	"classic": {"style": "classic", "n": 5, "w0": 0.055, "w1": 0.07, "conc": 0.02, "dish": 0.035},
+	"pepper": {"style": "holes", "n": 6, "conc": 0.012, "hole": 0.028, "holeR": 0.6},
+	"forged": {"style": "split", "n": 6, "w0": 0.024, "w1": 0.03, "sepH": 0.025, "sepR": 0.09, "twist": 0.28, "conc": 0.05},
+	"rally": {"style": "spoke", "n": 6, "w0": 0.05, "w1": 0.055, "conc": 0.006},
+	"hubcap": {"style": "steel", "n": 8, "conc": 0.03, "hole": 0.022, "holeR": 0.66, "cap": "chrome"},
+	"mono12": {"style": "spoke", "n": 12, "w0": 0.012, "w1": 0.016, "conc": 0.05},
+	"directional": {"style": "spoke", "n": 5, "w0": 0.03, "w1": 0.06, "twist": 0.5, "conc": 0.04},
+	"track7": {"style": "spoke", "n": 7, "w0": 0.03, "w1": 0.04, "conc": 0.065},
 }
+
+
+## A design's spokes, as the designer lays them (wheels_core.js, and its buildWheel): [angle at the inner end, twist to the
+## outer end, width at each end, inner and outer radius], in its units, the angle from its +x towards its +y.
+static func _design_strokes(d: Dictionary, r0: float, r1: float) -> Array:
+	var out: Array = []
+	var n := int(d.get("n", 5))
+	var tw := float(d.get("twist", 0.0))
+	var w0 := float(d.get("w0", 0.045))
+	var w1 := float(d.get("w1", 0.05))
+	for k in n:
+		var a := TAU * k / n
+		match String(d.style):
+			"spoke", "classic":
+				out.append([a, tw, w0, w1, r0 - 0.005, r1])
+			"split":
+				var sh := float(d.sepH)
+				var sr := float(d.sepR)
+				out.append([a - sh, -(sr - sh) + tw, w0, w1, r0 - 0.005, r1])
+				out.append([a + sh, (sr - sh) + tw, w0, w1, r0 - 0.005, r1])
+			"mesh":
+				out.append([a, float(d.tw), w0, w1, r0 - 0.005, r1])
+				out.append([a, -float(d.tw), w0, w1, r0 - 0.005, r1])
+			"y":
+				var rm := lerpf(r0, r1, 0.46)
+				out.append([a, 0.0, 0.052, 0.042, r0 - 0.005, rm + 0.012])
+				out.append([a - 0.03, -0.26, 0.03, 0.026, rm, r1])
+				out.append([a + 0.03, 0.26, 0.03, 0.026, rm, r1])
+	return out
+
+
+## The far wheel of one of the workshop's designs (WHEEL_FAR): the same wheel as the near one (the design's own mesh, see
+## wheel_kit), plainer, from the designer's own numbers. Its outer face only (a right-hand wheel is mirrored, as its near
+## wheel is: a dark disc closes its back), in a tyre as _wheel_mesh_lq's. A wheel with spokes has them as the design lays
+## them, each a straight bar (a twisted one in two or three), its top concave across the face as the design's and its two
+## sides as deep (WHEEL_FAR_SPOKE), over the dark that shows between them (the brake disc, the barrel and the black behind:
+## on the whole about as dark, square on). Seen from behind at a glancing angle the spokes' sides fill the openings, as the
+## near wheel's do, and it is no darker than the near one; it also takes the near one's shade of depth (_cpe2_mesh), the
+## hub and the deep parts of the face darker than the lip. A disc is the design's disc with its holes laid on it (squares as
+## big). Then the hub, the lip of the rim and its dish, and a chrome cap where the design has one. 250-510 triangles (the
+## wire wheel's 32 laced spokes, 700), where the far wheel of a plain style (_wheel_mesh_lq) has about 420.
+const WHEEL_FAR_SPOKE := 0.022
+const WHEEL_FAR_FLOOR := 0.05   # (how far behind the hub the disc is, as the design's)
+const WHEEL_FAR_DISC := 0.6    # (the shade of the brake disc between the spokes: the design's, as deep as it is)
+const WHEEL_FAR_VOID := 0.12   # (...and of the black round it, and the dark barrel)
+static func _wheel_mesh_design_far(id: String, r: float, width: float, rim_frac: float) -> ArrayMesh:
+	var key := "wheelfar_%s_%s_%s_%s" % [id, r, width, rim_frac]
+	if _meshes.has(key):
+		return _meshes[key]
+	var t0 := PerfProbe.t()
+	var d: Dictionary = WHEEL_FAR[id]
+	var style := String(d.style)
+	var sz := wheel_kit_size()
+	var rim0 := float(sz.rim)
+	var h := float(sz.width) / 2.0
+	var hw := width / 2.0
+	var rr := r * rim_frac
+	var s := rr / rim0                  # (the design's radii to this wheel's...)
+	var ax := width / float(sz.width)   # (...and its depth)
+	var conc := float(d.get("conc", 0.035))
+	var dish := float(d.get("dish", 0.0))
+	var fz := h * 0.8
+	var r0 := 0.075
+	var r1 := rim0 - 0.009 - dish
+	var fzs := fz - dish * 0.6
+	var zf := func(rad: float) -> float: return fzs - 0.004 - conc * pow(1.0 - clampf((rad - r0) / (r1 - r0), 0.0, 1.0), 1.4)
+	var zh: float = zf.call(r0)
+	var spoked := ["spoke", "classic", "split", "mesh", "y"].has(style)
+	var dep := WHEEL_FAR_SPOKE if spoked else 0.0
+	# a point of the face, from the design's polar coordinates (its angle from its +x towards +y, here from +z towards +y)
+	# and its depth (towards the eye)
+	var at := func(a: float, rad: float, z: float) -> Vector3: return Vector3(-z * ax, sin(a) * rad * s, cos(a) * rad * s)
+	# the way the face leans at a radius (its normals: in towards the hub, as the concave face rises to the lip)
+	var lean := func(a: float, rad: float) -> Vector3:
+		var t := clampf((rad - r0) / (r1 - r0), 0.0, 1.0)
+		var l := atan(conc * 1.4 * pow(1.0 - t, 0.4) / (r1 - r0) * ax / s)
+		return Vector3(-cos(l), -sin(a) * sin(l), -cos(a) * sin(l))
+	var tire := _new_st()
+	_lathe(tire, [Vector2(rr, -hw + 0.02), Vector2(lerpf(rr, r, 0.55), -hw - 0.01), Vector2(r, -hw + 0.03), Vector2(r, hw - 0.03),
+		Vector2(lerpf(rr, r, 0.55), hw + 0.01), Vector2(rr, hw - 0.02)], 14)
+	var rim := _new_st()
+	var dark := _new_st()
+	var shine := _new_st()
+	if spoked:
+		# what shows between the spokes: the brake disc, in the shade of its depth (as _cpe2_mesh shades the design's), and
+		# round it the black (the disc's own material, darkened by its vertex colours); then the hub over them
+		var disc_r := rim0 * 0.8
+		for i in 14:
+			var a0 := TAU * i / 14.0
+			var a1 := TAU * (i + 1) / 14.0
+			dark.set_color(Color(WHEEL_FAR_DISC, WHEEL_FAR_DISC, WHEEL_FAR_DISC))
+			_tri(dark, at.call(0.0, 0.0, zh - WHEEL_FAR_FLOOR), at.call(a0, disc_r, zh - WHEEL_FAR_FLOOR), at.call(a1, disc_r, zh - WHEEL_FAR_FLOOR),
+				Vector3.LEFT, Vector3.LEFT, Vector3.LEFT)
+			dark.set_color(Color(WHEEL_FAR_VOID, WHEEL_FAR_VOID, WHEEL_FAR_VOID))
+			_quad(dark, at.call(a0, disc_r, zh - WHEEL_FAR_FLOOR), at.call(a1, disc_r, zh - WHEEL_FAR_FLOOR),
+				at.call(a1, r1, float(zf.call(r1)) - dep), at.call(a0, r1, float(zf.call(r1)) - dep), Vector3.LEFT)
+			_tri(rim, at.call(0.0, 0.0, zh + 0.016), at.call(a0, 0.082, zh - dep), at.call(a1, 0.082, zh - dep), Vector3.LEFT,
+				lean.call(a0, r0), lean.call(a1, r0))
+		# the spokes: [angle at the inner end, twist, widths, radii] (as _design_strokes lays them)
+		for sk in _design_strokes(d, r0, r1):
+			var tw := float(sk[1])
+			var bands := 1 if absf(tw) < 0.15 else (2 if absf(tw) < 0.6 else 3)
+			var rows: Array = []   # [left top, right top, left bottom, right bottom, the way out from its left side, the face's normal]
+			for j in bands + 1:
+				var f := float(j) / bands
+				var rad := lerpf(float(sk[4]), float(sk[5]), f)
+				var a := float(sk[0]) + tw * f
+				var hwa := asin(clampf(lerpf(float(sk[2]), float(sk[3]), f) / (2.0 * rad), 0.0, 0.99))
+				var z: float = zf.call(rad)
+				rows.append([at.call(a - hwa, rad, z), at.call(a + hwa, rad, z), at.call(a - hwa, rad, z - dep), at.call(a + hwa, rad, z - dep),
+					Vector3(0, -cos(a), sin(a)), lean.call(a, rad)])
+			for j in bands:
+				var p: Array = rows[j]
+				var q: Array = rows[j + 1]
+				_tri(rim, p[0], p[1], q[1], p[5], p[5], q[5])
+				_tri(rim, p[0], q[1], q[0], p[5], q[5], q[5])
+				_quad(rim, p[0], q[0], q[2], p[2], p[4])
+				_quad(rim, p[1], q[1], q[3], p[3], -(p[4] as Vector3))
+	else:
+		# a disc: concave as the design's (a steel wheel's bulging between the hub and the rim), its holes on it
+		var prof: Array = [0.0, r0, r1]
+		if style == "steel":
+			prof = [0.0, r0, lerpf(r0, r1, 0.5), r1]
+		for k in prof.size() - 1:
+			var ra: float = prof[k]
+			var rb: float = prof[k + 1]
+			var za: float = zh + 0.008 if k == 0 else float(zf.call(ra)) + (0.012 if style == "steel" and k == 2 else 0.0)
+			var zb: float = float(zf.call(rb)) + (0.012 if style == "steel" and k == 1 else 0.0)
+			for i in 14:
+				var a0 := TAU * i / 14.0
+				var a1 := TAU * (i + 1) / 14.0
+				if k == 0:   # (the hub)
+					_tri(rim, at.call(0.0, 0.0, za), at.call(a0, rb, zb), at.call(a1, rb, zb), Vector3.LEFT, lean.call(a0, rb), lean.call(a1, rb))
+					continue
+				_tri(rim, at.call(a0, ra, za), at.call(a1, ra, za), at.call(a1, rb, zb), lean.call(a0, ra), lean.call(a1, ra), lean.call(a1, rb))
+				_tri(rim, at.call(a0, ra, za), at.call(a1, rb, zb), at.call(a0, rb, zb), lean.call(a0, ra), lean.call(a1, rb), lean.call(a0, rb))
+		var holes: Array = []   # [how many, how far out (0 the hub .. 1 the rim), their radius, the angle of the first]
+		match style:
+			"steel", "holes":
+				holes = [[int(d.n), float(d.holeR), float(d.hole), 0.3]]
+			"vent":
+				holes = [[12, 0.74, 0.02, 0.0], [6, 0.4, 0.017, 0.26]]
+		dark.set_color(Color.BLACK)
+		for ring in holes:
+			var rad := lerpf(r0, r1, float(ring[1]))
+			var hr := float(ring[2]) * 0.886
+			var ha := hr / rad
+			var z := float(zf.call(rad)) + (0.012 if style == "steel" else 0.0) + 0.002 / ax   # (a hair in front of the face)
+			for k in int(ring[0]):
+				var a := TAU * k / float(ring[0]) + float(ring[3])
+				_quad(dark, at.call(a - ha, rad - hr, z), at.call(a + ha, rad - hr, z), at.call(a + ha, rad + hr, z), at.call(a - ha, rad + hr, z),
+					Vector3.LEFT)
+	# the lip of the rim (and the dish inside it), from the dark behind the spokes or the edge of the disc
+	var lip: Array = [Vector2(r1 * s, -(float(zf.call(r1)) - dep) * ax)]
+	if dish > 0.01:
+		lip.append(Vector2((rim0 - 0.01 - dish * 0.3) * s, -(fz - 0.004 - dish * 0.5) * ax))
+	lip.append_array([Vector2((rim0 - 0.002) * s, -(fz + 0.006) * ax), Vector2((rim0 + 0.013) * s, -(fz - 0.012) * ax)])
+	_lathe(rim, lip, 14)
+	if String(d.get("cap", "")) == "chrome":
+		# (its edge just proud of the face, which the design's cap overhangs between the spokes; a steel wheel's bulges over it)
+		var edge: float = zh - 0.01 if style == "steel" else float(zf.call(0.118)) + 0.003
+		_lathe(shine, [Vector2(0.0, -(zh + 0.05) * ax), Vector2(0.075 * s, -(zh + 0.036) * ax), Vector2(0.118 * s, -edge * ax)], 12)
+	dark.set_color(Color.BLACK)
+	for i in 14:   # (the back of the rim: the design's is dark)
+		var a0 := TAU * i / 14.0
+		var a1 := TAU * (i + 1) / 14.0
+		_tri(dark, Vector3(h * 0.55 * ax, 0, 0), Vector3(h * 0.55 * ax, sin(a0) * rr, cos(a0) * rr), Vector3(h * 0.55 * ax, sin(a1) * rr, cos(a1) * rr),
+			Vector3.RIGHT, Vector3.RIGHT, Vector3.RIGHT)
+	# the near wheel's shade of depth (_cpe2_mesh): from the back of its spokes (or of its lip) to the front of its lip
+	var lo := minf(fz - 0.03, zh - dep)
+	var hi := maxf(fz + 0.006, zh + 0.016)
+	var rim_a := rim.commit_to_arrays()
+	var pv: PackedVector3Array = rim_a[Mesh.ARRAY_VERTEX]
+	var shade := PackedColorArray()
+	shade.resize(pv.size())
+	for i in pv.size():
+		var k := lerpf(0.55, 1.0, smoothstep(0.0, 1.0, (-pv[i].x / ax - lo) / (hi - lo)))
+		shade[i] = Color(k, k, k)
+	rim_a[Mesh.ARRAY_COLOR] = shade
+	var m := ArrayMesh.new()
+	tire.commit(m)
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, rim_a)
+	dark.commit(m)
+	m.surface_set_material(0, _tyre_mat())
+	m.surface_set_material(1, _alloy(Color("#c3c8ce")))  # (each car puts its own on: see build())
+	m.surface_set_material(2, _disc_mat())
+	if String(d.get("cap", "")) == "chrome":
+		shine.commit(m)
+		m.surface_set_material(3, _alloy(Color(Data.RIM_CHROME)))
+	_meshes[key] = m
+	PerfProbe.note("wheel mesh (far design) " + id, t0)
+	return m
 
 
 ## The workshop's wheel designs, built with the garage designer's own wheel (tools/garage/export_wheels.js) at one size
@@ -1424,8 +1631,8 @@ const RIM_FAR_TONE := 0.32
 
 
 ## The material of a wheel's rim (surface 1 of its mesh): the alloy in the rim's colour, or plain steel. The distant wheel
-## (`lq`) is a plain disc in the same colour (steel is a grey alloy there; one of the workshop's designs, style "design",
-## is in its own colour, as it is up close, whatever it is).
+## (`lq`) is a plain disc in the same colour (steel is a grey alloy there). (One of the workshop's designs has its near
+## wheel's own finish far off too: see build() and _wheel_mesh_design_far.)
 ## Whether a rim reads as a dark one far off (its own far material, _rim_mat, and its far wheel set deeper, _wheel_mesh_lq).
 static func _rim_far_dark(style: String, col: Color) -> bool:
 	return style != "steel" and col.get_luminance() < 0.3
@@ -3999,16 +4206,22 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			mi.set_surface_override_material(1, _rim_mat(rim_style, rim_col))
 			sp.add_child(mi)
 		var mf := MeshInstance3D.new()   # (the far wheel: this one's size, in its colour)
-		if far_rim.is_empty() and not wkit.is_empty():
-			far_rim = WHEEL_FAR.get(rim_style, {})   # (one of the workshop's designs: its spokes or holes, and its cap)
-		var far_dark := _rim_far_dark(rim_style if wkit.is_empty() else "design", rim_col)
-		if far_rim.is_empty():
-			mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true, far_dark)
-		else:   # (a model's own wheel: its design's spokes or holes, and its chrome cap)
-			var fr := [snappedf(wr, 0.005), snappedf(ww, 0.005), snappedf(w_frac, 0.01), String(far_rim.style), int(far_rim.n), String(far_rim.cap)]
-			mf.mesh = _wheel_mesh_lq("wheel%s_%s_%s_%s_true_%s_%s%s" % [fr[0], fr[1], fr[3], fr[2], fr[4], fr[5], "_dark" if far_dark else ""],
-				fr[0], fr[1], fr[2], fr[3], fr[4], fr[5], far_dark)
-		mf.set_surface_override_material(1, _rim_mat(rim_style if wkit.is_empty() else "design", rim_col, true))
+		if not wkit.is_empty() and WHEEL_FAR.has(rim_style):
+			# one of the workshop's designs: the same wheel, plainer (its outer face only: mirrored on the right, as its near
+			# one is), in its near wheel's own finish: as deep and shaded the same, it reads alike in it from every side, a dark
+			# lacquer too (the plain styles' and the models' own far wheels have _rim_mat's far finishes)
+			mf.mesh = _wheel_mesh_design_far(rim_style, snappedf(wr, 0.005), snappedf(ww, 0.005), snappedf(w_frac, 0.01))
+			mf.scale = Vector3(mirror, 1.0, 1.0)
+			mf.set_surface_override_material(1, _alloy(rim_col, true))
+		else:
+			var far_dark := _rim_far_dark(rim_style, rim_col)
+			if far_rim.is_empty():
+				mf.mesh = _wheel_mesh(snappedf(wr, 0.005), snappedf(ww, 0.005), rim_style, snappedf(w_frac, 0.01), true, far_dark)
+			else:   # (a model's own wheel: its design's spokes or holes, and its chrome cap)
+				var fr := [snappedf(wr, 0.005), snappedf(ww, 0.005), snappedf(w_frac, 0.01), String(far_rim.style), int(far_rim.n), String(far_rim.cap)]
+				mf.mesh = _wheel_mesh_lq("wheel%s_%s_%s_%s_true_%s_%s%s" % [fr[0], fr[1], fr[3], fr[2], fr[4], fr[5], "_dark" if far_dark else ""],
+					fr[0], fr[1], fr[2], fr[3], fr[4], fr[5], far_dark)
+			mf.set_surface_override_material(1, _rim_mat(rim_style, rim_col, true))
 		sp.add_child(mf)
 		_lod(mi, 0.0, wnear)
 		_lod(mf, wnear, DRAW_DISTANCE)
@@ -4307,17 +4520,20 @@ static func warm_wheels(shape: String, rim: String, style := {}) -> void:
 	var kit := _kit(shape, style)
 	if rim == "factory":
 		rim = "5spoke"   # (a body with wheels of its own: they came with its kit; this is the stand-in if it has none)
-	var designed := not wheel_kit(rim).is_empty()   # (a workshop design: loaded now, its tyre made for this car)
+	var designed := not wheel_kit(rim).is_empty() and WHEEL_FAR.has(rim)   # (a workshop design: loaded now, its tyre made for this car)
 	var seen := {}
 	for p in kit.get("wheels", []):
 		var ww: float = p[2] if p.size() > 2 else float(kit.ww)
+		var frac := float(kit.get("rim_frac", 0.66))
 		if not seen.has(ww):
 			seen[ww] = true
+			# (the far wheel as build() asks for it: its sizes rounded so that cars of about one size share one)
 			if designed:
-				_designer_tyre(float(kit.r), float(kit.r) * float(kit.get("rim_frac", 0.66)), ww)
+				_designer_tyre(float(kit.r), float(kit.r) * frac, ww)
+				_wheel_mesh_design_far(rim, snappedf(float(kit.r), 0.005), snappedf(ww, 0.005), snappedf(frac, 0.01))
 			else:
-				_wheel_mesh(float(kit.r), ww, rim, float(kit.get("rim_frac", 0.66)))
-			_wheel_mesh(float(kit.r), ww, rim, float(kit.get("rim_frac", 0.66)), true)
+				_wheel_mesh(float(kit.r), ww, rim, frac)
+				_wheel_mesh(snappedf(float(kit.r), 0.005), snappedf(ww, 0.005), rim, snappedf(frac, 0.01), true)
 
 
 ## The look of one traffic vehicle: its wheels, number plate and badge (and

@@ -1350,6 +1350,25 @@ static func _factory_tyre(m: ArrayMesh) -> Array:
 	return out
 
 
+## The colours of a model's own wheel that are not its rim: the tyre, the barrel, the brake disc, the nuts and cap, the void.
+const WHEEL_PARTS := ["141519", "26282b", "6d7075", "eef1f4", "010101"]
+
+
+## A model's own wheel: its rim's surface and the colour the model gives it, [surface, Color], or [] if it has none.
+static func _factory_rim(m: ArrayMesh) -> Array:
+	if m.has_meta("rim"):
+		return m.get_meta("rim")
+	var out: Array = []
+	var names: Array = m.get_meta("names", [])
+	for i in names.size():
+		var p := String(names[i]).split("~")
+		if p.size() > 2 and p[0] == "part" and not WHEEL_PARTS.has(p[1]):
+			out = [i, Color("#" + p[1])]
+			break
+	m.set_meta("rim", out)
+	return out
+
+
 ## Brake caliper: a block curving round the top of the disc, fixed to the car.
 static func _caliper_mesh(r_disc: float, thick: float) -> ArrayMesh:
 	var key := "caliper%s_%s" % [r_disc, thick]
@@ -2893,6 +2912,10 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	var factory := rim_style == "factory" and not own_wheels.is_empty()   # the model's own wheels and brake callipers
 	if rim_style == "factory" and not factory:
 		rim_style = "5spoke"
+	if factory and not style.has("rim_color"):   # (the model's own wheels in the colour it gives them, near and far)
+		var own_rim := _factory_rim(own_wheels[0][0])
+		if not own_rim.is_empty():
+			rim_col = own_rim[1]
 	var wkit: Array = [] if factory or kit.get("truck", false) else wheel_kit(rim_style)   # (one of the workshop's designs; the lorry keeps its own)
 	# the model's own wheels and the workshop's designs are as detailed as the body: past where it hands over, a plain wheel
 	var wnear: float = float(kit.get("lod_near", LOD_NEAR)) if factory or not wkit.is_empty() else LOD_NEAR
@@ -2909,6 +2932,11 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			var ft := _factory_tyre(mi.mesh as ArrayMesh)
 			if not ft.is_empty():
 				mi.set_surface_override_material(ft[0], _tyre_mat(ft[1]))
+			# the rim in the car's wheel finish, as the workshop's designs are: a lacquered alloy (a dark one keeps its
+			# sheen and the horizon in it rather than going black) or polished chrome
+			var fr := _factory_rim(mi.mesh as ArrayMesh)
+			if not fr.is_empty():
+				mi.set_surface_override_material(fr[0], _alloy(rim_col, true))
 			wn.add_child(mi)
 		elif not wkit.is_empty():
 			# one of the workshop's designs, fitted to this car's own rims and tyre width, in a tyre made for it

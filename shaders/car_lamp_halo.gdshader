@@ -46,8 +46,9 @@ void vertex() {
 }
 
 void fragment() {
-	// how far outside the lamp's rectangle, in reaches: full on the lamp, falling away round it
+	// how far outside the lamp's rectangle, in reaches: falling away round it, and less on the lamp itself, which is bright
+	// enough (more there and tone mapping turns its red orange)
 	float k = length(max(abs(v_p) - v_half, vec2(0.0))) / v_reach;
 	float g = 1.0 - clamp(k, 0.0, 1.0);
-	ALBEDO = lamp_color * v_level * g * g * (0.6 + 0.4 * g);
+	ALBEDO = lamp_color * v_level * g * g * (0.6 + 0.4 * g) * mix(0.4, 1.0, smoothstep(0.0, 0.3, k));
 }

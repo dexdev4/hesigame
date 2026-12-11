@@ -4079,7 +4079,7 @@ static func _lamp_far_mat() -> ShaderMaterial:
 
 ## The glow round lit tail lamps after dark (shaders/car_lamp_halo.gdshader), shared: none by day, and braking brings
 ## more of it rather than a brighter (and, tone mapped, oranger) lamp.
-const HALO_GLOW := [0.25, 0.7]   # at night: round the tail lamps, braking
+const HALO_GLOW := [0.25, 0.9]   # at night: round the tail lamps, braking
 
 
 static func _lamp_halo_mat() -> ShaderMaterial:

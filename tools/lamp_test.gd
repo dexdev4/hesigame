@@ -6,7 +6,8 @@ extends Node
 ## - the tail lamps are red (no green in their light, which tone mapping turns orange and peach), brighter while braking,
 ##   their red lens lights with them, and a crash's smashed lamps stay dark when the car brakes after it;
 ## - every car with tail lamps has their far-away stand-ins (_lamp_far), standing where the lamps are, and the detailed
-##   lamps hand over to them;
+##   lamps hand over to them, the detailed lamps, the light body's and the far quads all at one distance (no band where
+##   none is drawn: each is measured from the centre of its box, and the boxes must be one);
 ## - the third brake light (its surface "brake~...") is there, dark, and lights only while the car brakes, and not at all once
 ##   a crash has put the lamps out;
 ## - every tail lamp surface of the model is drawn (none is dropped when a model has more than one).
@@ -54,6 +55,7 @@ func _check_tails(id: String, m: CarModel, names: Array) -> void:
 		_fail("%s: no far-away tail lamps" % id)
 	else:
 		_check_far(id, m)
+	_check_handover(id, m)
 	m.set_brake(true)
 	var on := m._tails.get_surface_override_material(0) as StandardMaterial3D
 	if on == null or on.emission_energy_multiplier <= lit.emission_energy_multiplier:
@@ -96,6 +98,46 @@ func _check_far(id: String, m: CarModel) -> void:
 		var sd := 0 if V[i].x < 0.0 else 1
 		if V[i].y - H[i].y < float(lo[sd]) - 0.04 or V[i].y + H[i].y > float(hi[sd]) + 0.04:
 			_fail("%s: a far tail lamp spans y %.2f-%.2f, its lamps %.2f-%.2f" % [id, V[i].y - H[i].y, V[i].y + H[i].y, lo[sd], hi[sd]])
+
+
+## Where Godot measures an instance's visibility range from: the centre of its box (its own custom_aabb, else its mesh's),
+## in world space.
+static func _range_centre(gi: GeometryInstance3D) -> Vector3:
+	var m: Mesh = (gi as MeshInstance3D).mesh
+	var b: AABB = gi.custom_aabb
+	if not b.has_volume():
+		b = (m as ArrayMesh).custom_aabb if m is ArrayMesh and (m as ArrayMesh).custom_aabb.has_volume() else m.get_aabb()
+	return gi.global_transform * b.get_center()
+
+
+## The detailed tail lamps, the light body's and the far quads hand over at one distance from one centre: no band where
+## none of them is drawn (the detailed lamps' box once reached up to the third brake light, half a metre forward of the far
+## ones', and every car's lamps went dim for a moment at 23-25 m), and none culled early by a box that does not hold it.
+func _check_handover(id: String, m: CarModel) -> void:
+	var near_lod := m._tails.visibility_range_end > 0.0
+	var gis: Array[GeometryInstance3D] = []
+	var what := {m._tails: "its detailed tail lamps", m._tails_far: "its light body's tail lamps", m._lamp_far: "its far quads"}
+	if near_lod:
+		gis.append(m._tails)
+	for gi in [m._tails_far, m._lamp_far]:
+		if gi != null:
+			gis.append(gi)
+	if gis.size() < 2:
+		return
+	var c0 := _range_centre(gis[0])
+	var at: float = m._tails.visibility_range_end if near_lod else gis[0].visibility_range_begin
+	for gi in gis:
+		var c := _range_centre(gi)
+		if c.distance_to(c0) > 0.001:
+			_fail("%s: %s hand over from %s, %.2f m from the other tail lamps' centre %s" % [id, what[gi], c, c.distance_to(c0), c0])
+		var sw: float = gi.visibility_range_end if gi == m._tails and near_lod else gi.visibility_range_begin
+		if absf(sw - at) > 0.001 or gi.visibility_range_begin_margin != 0.0 or gi.visibility_range_end_margin != 0.0:
+			_fail("%s: %s switch at %.2f m (margins %.2f/%.2f), the other tail lamps at %.2f m" % [id, what[gi], sw,
+				gi.visibility_range_begin_margin, gi.visibility_range_end_margin, at])
+		var mesh: Mesh = (gi as MeshInstance3D).mesh
+		var own: AABB = (mesh as ArrayMesh).custom_aabb if mesh is ArrayMesh and (mesh as ArrayMesh).custom_aabb.has_volume() else mesh.get_aabb()
+		if gi.custom_aabb.has_volume() and not gi.custom_aabb.grow(0.001).encloses(own):
+			_fail("%s: the box of %s %s does not hold their mesh %s (culled early)" % [id, what[gi], gi.custom_aabb, own])
 
 
 func _ready() -> void:
@@ -161,6 +203,14 @@ func _ready() -> void:
 		print("%-16s beam lamps %d, tail surfaces %d, third brake light %s" % [job[0], n_beam, n_tail, "yes" if has_brake else "no"])
 		beams += n_beam
 		m.queue_free()
+	# the lorry's lamps are its own (_truck_lamps): they hand over as any car's
+	var lorry := CarModel.new()
+	add_child(lorry)
+	lorry.build("truck", Color("#2f5d8c"), Color("#b5322a"), CarModel.traffic_style("truck"))
+	if lorry._lamp_far == null:
+		_fail("traffic truck: no far-away tail lamps")
+	_check_handover("traffic truck", lorry)
+	lorry.queue_free()
 	# by day a glint, at dusk the lamp's full glow
 	CarModel.set_night(0.0, Vector3(0, 1, 0))
 	for bl in CarModel._beam_lamps:

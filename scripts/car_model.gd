@@ -3405,6 +3405,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		_lamp_halo.extra_cull_margin = 1.0   # (a far lamp's glow reaches a few pixels round it)
 		_lamp_halo.visible = night > 0.01
 		_lamp_halo.add_to_group("car_halos")
+	_share_lamp_box()
 	_sig_l = _light(kit.sig_l, _signal_mat())
 	_sig_r = _light(kit.sig_r, _signal_mat())
 	_sig_l.visible = false
@@ -3820,6 +3821,27 @@ static func traffic_style(shape: String) -> Dictionary:
 			st.caliper = ["#55595e", "#55595e", "#2a2c30", "#9b1c1c"].pick_random()
 			st.badge = MAKES.pick_random()
 	return st
+
+
+## The tail lamps hand over from the detailed ones (_tails) to the light body's (_tails_far) and the far quads (_lamp_far)
+## at one distance: Godot measures a visibility range from the centre of each instance's box, and the detailed lamps' box
+## (every vertex of the lens, the third brake light's hood with them) sat half a metre forward of the far ones', so
+## between the two hand-overs neither was drawn and every car's lamps blinked dim as it passed 23-25 m. One box for all
+## three (it holds each of them, so none is culled early): tools/lamp_test.gd checks they switch together.
+func _share_lamp_box() -> void:
+	var box := AABB()
+	var gis: Array[GeometryInstance3D] = []
+	for gi: GeometryInstance3D in [_tails, _tails_far, _lamp_far]:
+		if gi == null or (gi as MeshInstance3D).mesh == null:
+			continue
+		var m := (gi as MeshInstance3D).mesh
+		var b: AABB = (m as ArrayMesh).custom_aabb if m is ArrayMesh and (m as ArrayMesh).custom_aabb.has_volume() else m.get_aabb()
+		box = b if gis.is_empty() else box.merge(b)
+		gis.append(gi)
+	if gis.size() < 2:
+		return
+	for gi in gis:
+		gi.custom_aabb = box
 
 
 ## Draw gi only between `begin` and `end` metres from the camera.

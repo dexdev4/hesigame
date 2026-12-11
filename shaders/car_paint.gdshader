@@ -35,9 +35,15 @@ uniform vec3 lamp_glow = vec3(0.0);                      // a lamp's own light b
 // cull_disabled, see CarModel._car_shader_mat) shows its back faces in this colour when its alpha is set.
 uniform vec4 back_color : source_color = vec4(0.0);
 // The patterns the garage designer draws on a part, worked out here from where the part is in the car (see _pattern_uv):
-// 1 a hexagon mesh grille, 2 slats, 3 carbon weave, 5 louvred vent, 9 quilting, 10 tartan, 11 pleats, 12 wood grain. When
+// 1 a hexagon mesh grille, 2 slats, 3 carbon weave, 4 a tyre (see tyre), 5 louvred vent, 9 quilting, 10 tartan, 11 pleats,
+// 12 wood grain. When
 // they get too fine for the pixels (far away) they fade to their average, so they never shimmer.
 uniform int pattern = 0;
+// A tyre (pattern 4, CarModel._tyre_mat), in the wheel's own space (the axle along x, the tyre centred on x = 0): its half
+// width, the radius of its bead (the rim) and of its tread (metres), and whether to draw two grooves round the tread (a
+// tyre with none modelled). Its side wall gets a satin band where it bulges, a darker bead and a moulded line by the
+// shoulder; the shoulders of the tread are cut across into blocks.
+uniform vec4 tyre = vec4(0.0);
 // Shut lines (tools/body_lines.py): the panel gaps of the body, drawn here rather than as triangles, so each is a crisp
 // dark gap up close, with the panels' rolled edges either side catching the light, and fades evenly with distance
 // instead of breaking into dashes. Every body's lines are a row of the global texture car_lines (CarModel._line_atlas);
@@ -203,6 +209,32 @@ void fragment() {
 			rough_p = mix(0.95, rough_p, bar);
 			coat_p *= bar;
 			pat_dark = 1.0 - bar;
+		} else if (pattern == 4 && tyre.z > tyre.y) {   // a tyre
+			float rr = length(obj_p.yz);
+			float pr = max(length(fwidth(obj_p)), 1e-5);   // a pixel, in metres
+			float wall_h = tyre.z - tyre.y;
+			float side = smoothstep(0.45, 0.7, abs(obj_n.x));   // 1 on the side wall, 0 on the tread
+			float h = clamp((rr - tyre.y) / wall_h, 0.0, 1.0);  // up the wall: 0 at the rim, 1 at the tread
+			float hp = pr / wall_h;
+			float wall = 1.0 + 0.3 * smoothstep(0.2, 0.42, h) * (1.0 - smoothstep(0.6, 0.8, h));
+			wall *= 1.0 - 0.4 * (1.0 - smoothstep(0.05, 0.1, h));
+			wall *= 1.0 - 0.35 * (1.0 - smoothstep(0.012 + hp, 0.024 + hp, abs(h - 0.84)));
+			wall = mix(wall, 1.05, smoothstep(0.08, 0.2, hp));   // (too small to draw: about its average)
+			float t = abs(obj_p.x) / max(tyre.x, 0.01);   // across the tread: 0 on its centre line, 1 at its edge
+			float groove = 0.0;
+			if (tyre.w > 0.5) {
+				float gd = min(abs(t - 0.3), abs(t - 0.7)) * tyre.x;   // metres from a groove's centre line
+				groove = 1.0 - smoothstep(0.0045, 0.0045 + pr * 1.5, gd);
+			}
+			float sc = atan(obj_p.z, obj_p.y) * 11.459156;   // 72 blocks round the shoulders
+			float sw = pr / max(rr, 0.05) * 11.459156;
+			float cut = smoothstep(0.38 - sw, 0.38 + sw, abs(fract(sc) - 0.5)) * smoothstep(0.76, 0.8, t);
+			float tread = max(groove, cut) * smoothstep(0.004, 0.0015, pr);
+			tread *= (1.0 - side) * smoothstep(wall_h * 0.6, wall_h * 0.9, rr - tyre.y);
+			albedo *= mix(1.0, wall, side) * (1.0 - 0.7 * tread);
+			rough_p = mix(rough_p, 0.95, tread);
+			pat_dark = tread * 0.85;
+			avg = albedo;
 		} else if (pattern == 3) {   // carbon weave, 5 mm tows
 			vec2 c = floor(uv / 0.005);
 			float t1 = mod(c.x + c.y, 4.0) < 2.0 ? 1.0 : 0.0;

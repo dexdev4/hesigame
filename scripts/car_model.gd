@@ -1186,7 +1186,7 @@ static func _wheel_mesh(r: float, width: float, style := "5spoke", rim_frac := 0
 	rim.commit(m)
 	brake.commit(m)
 	dark.commit(m)
-	m.surface_set_material(0, mat(Color("#121315"), 0.0, 0.88))
+	m.surface_set_material(0, _tyre_mat(Vector4(hw, rr, r, 0.0)))   # (its grooves are modelled)
 	m.surface_set_material(1, _rim_mat(style, Color("#c3c8ce")))  # (each car puts its own on: see build())
 	m.surface_set_material(2, mat(Color("#77797c"), 0.0, 0.42, 0.85))
 	m.surface_set_material(3, mat(Color("#0d0e10"), 0.0, 0.9))
@@ -1211,7 +1211,7 @@ static func _wheel_mesh_lq(key: String, r: float, width: float, rim_frac: float)
 	tire.commit(m)
 	rim.commit(m)
 	dark.commit(m)
-	m.surface_set_material(0, mat(Color("#121315"), 0.0, 0.88))
+	m.surface_set_material(0, _tyre_mat())
 	m.surface_set_material(1, _alloy(Color("#c3c8ce")))  # (each car puts its own on: see build())
 	m.surface_set_material(2, mat(Color("#0d0e10"), 0.0, 0.9))
 	_meshes[key] = m
@@ -1303,7 +1303,7 @@ static func _designer_tyre(r: float, rim: float, width: float) -> ArrayMesh:
 	_lathe(st, prof, 48)
 	var m := ArrayMesh.new()
 	st.commit(m)
-	m.surface_set_material(0, mat(Color("#141518"), 0.0, 0.86))
+	m.surface_set_material(0, _tyre_mat(Vector4(h, rim, r, 0.0)))   # (its two grooves are modelled)
 	_meshes[key] = m
 	return m
 
@@ -1314,6 +1314,40 @@ static func _rim_mat(style: String, col: Color, lq := false) -> Material:
 	if lq:
 		return _alloy(col if style != "steel" else Color("#6f7378"))
 	return _alloy(col) if style != "steel" else mat(Color("#6f7378"), 0.0, 0.5, 0.5)
+
+
+## Rubber: one dark-grey satin material for every tyre (the models' own, the workshop designs', the plain and the far ones)
+## rather than black, so its walls catch the sky and the tyre stands out from the dark wheel arch. `dims`: the tyre's half
+## width, bead and tread radii, and 1 to draw grooves round its tread (none modelled), for the paint shader's tyre pattern
+## (4); none for a far one.
+static func _tyre_mat(dims := Vector4.ZERO) -> Material:
+	var key := "tyre" if dims == Vector4.ZERO else "tyre|%.3f|%.3f|%.3f|%d" % [dims.x, dims.y, dims.z, int(dims.w)]
+	return _car_shader_mat(key, {"base_color": Color("#2c2d30"), "metallic": 0.0, "roughness": 0.78, "coat": 0.0,
+		"reflect_amount": 0.3, "reflect_f0": 0.035, "metal_tint": 0.0, "flake": 0.0, "pattern": 0 if dims == Vector4.ZERO else 4,
+		"tyre": dims}, true)
+
+
+## A model's own wheel (its tyre the surface "part~141519~0.00~..."): the tyre's surface and its size for _tyre_mat, worked
+## out once from the mesh: [surface, Vector4(half width, bead radius, tread radius, 1)], or [] if it has none.
+static func _factory_tyre(m: ArrayMesh) -> Array:
+	if m.has_meta("tyre"):
+		return m.get_meta("tyre")
+	var out: Array = []
+	var names: Array = m.get_meta("names", [])
+	for i in names.size():
+		if String(names[i]).begins_with("part~141519~0.00"):
+			var hw := 0.0
+			var r0 := 1e9
+			var r1 := 0.0
+			for v: Vector3 in m.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+				hw = maxf(hw, absf(v.x))
+				var rv := Vector2(v.y, v.z).length()
+				r0 = minf(r0, rv)
+				r1 = maxf(r1, rv)
+			out = [i, Vector4(snappedf(hw, 0.001), snappedf(r0, 0.001), snappedf(r1, 0.001), 1.0)]
+			break
+	m.set_meta("tyre", out)
+	return out
 
 
 ## Brake caliper: a block curving round the top of the disc, fixed to the car.
@@ -1778,6 +1812,8 @@ static func material_of(full: String, back := Color(0, 0, 0, 0)) -> Material:
 	if parts[0] == "dark" and parts[1] == "d8dde2":   # the reversing lamps' lens: clear glass over a bright reflector
 		return _car_shader_mat("reverse_lens", {"base_color": Color("#9aa0a6"), "metallic": 0.6, "roughness": 0.12, "coat": 1.0,
 			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.3, "metal_tint": 0.4}, true)
+	if parts[0] == "part" and parts[1] == "141519" and metal == 0.0:   # a model's own tyre (build() gives it its size)
+		return _tyre_mat()
 	if parts[0] == "gloss" and parts[1] == "14171c":   # a headlamp's housing: a smoked chrome reflector round the lenses
 		return _car_shader_mat("lamp_housing", {"base_color": Color("#4a5058"), "metallic": 1.0, "roughness": 0.14, "coat": 0.6,
 			"coat_roughness": 0.03, "reflect_amount": 1.0, "reflect_f0": 0.42, "metal_tint": 0.3}, true)
@@ -2870,6 +2906,9 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		if factory:
 			mi.mesh = _nearest_part(own_wheels, wn.position)[0]
 			dress(mi)
+			var ft := _factory_tyre(mi.mesh as ArrayMesh)
+			if not ft.is_empty():
+				mi.set_surface_override_material(ft[0], _tyre_mat(ft[1]))
 			wn.add_child(mi)
 		elif not wkit.is_empty():
 			# one of the workshop's designs, fitted to this car's own rims and tyre width, in a tyre made for it

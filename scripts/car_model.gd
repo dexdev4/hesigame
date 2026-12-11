@@ -4537,7 +4537,9 @@ static func warm_wheels(shape: String, rim: String, style := {}) -> void:
 	var kit := _kit(shape, style)
 	if rim == "factory":
 		rim = "5spoke"   # (a body with wheels of its own: they came with its kit; this is the stand-in if it has none)
-	var designed := not wheel_kit(rim).is_empty() and WHEEL_FAR.has(rim)   # (a workshop design: loaded now, its tyre made for this car)
+	# (a workshop design: loaded now, its tyre made for this car; not on the lorry, which keeps its own steel wheels, as
+	# build() has it)
+	var designed := not bool(kit.get("truck", false)) and not wheel_kit(rim).is_empty() and WHEEL_FAR.has(rim)
 	var seen := {}
 	for p in kit.get("wheels", []):
 		var ww: float = p[2] if p.size() > 2 else float(kit.ww)

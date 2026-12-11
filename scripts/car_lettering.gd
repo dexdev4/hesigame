@@ -181,10 +181,13 @@ static func has_design(text: String) -> bool:
 
 
 ## The number plate's characters, raised a little off the plate: a mesh instance at the middle of the plate (y, and z the face of
-## the plate), in the dark blue ink of a plate. The text is fixed (a car of the garage, a boss, the police): the traffic's
-## plates change from car to car, so they are printed (Label3D) instead.
-static func plate(text: String, y: float, z: float) -> MeshInstance3D:
-	var r: Dictionary = Lettering.word(text, Fonts.file(PLATE_FONT), {"cap": 0.066, "depth": 0.0016, "tracking": 0.05, "align": 0})
+## the plate), in the dark blue ink of a plate, `cap` m high (a small plate's smaller: plate_cap). The text is fixed (a car of
+## the garage, a boss, the police): the traffic's plates change from car to car, so they are printed (Label3D) instead.
+const PLATE_CAP := 0.066   # the characters' height on a full-size plate (0.10 m high or more)
+
+
+static func plate(text: String, y: float, z: float, cap := PLATE_CAP) -> MeshInstance3D:
+	var r: Dictionary = Lettering.word(text, Fonts.file(PLATE_FONT), {"cap": cap, "depth": 0.0016, "tracking": 0.05, "align": 0})
 	var mi := MeshInstance3D.new()
 	mi.mesh = r.mesh
 	mi.set_surface_override_material(0, CarModel._car_shader_mat("lettering|plate", {"base_color": Color("#16213f"), "metallic": 0.0,
@@ -192,6 +195,12 @@ static func plate(text: String, y: float, z: float) -> MeshInstance3D:
 	mi.position = Vector3(0.0, y, z)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
+
+
+## How high the characters stand on a plate `h` m high: as on a full-size plate, or in the same proportion on a smaller one
+## (a slim front plate under a badge), so that they keep clear of its frame.
+static func plate_cap(h: float) -> float:
+	return minf(PLATE_CAP, PLATE_CAP * h / 0.1)
 
 
 ## A haulier's name for both sides of a trailer (the right one first): flat letters, standing a hand's breadth off the side, read

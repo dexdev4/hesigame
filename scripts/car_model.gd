@@ -3481,7 +3481,10 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		if style.has("plate"):
 			if CarLettering.has_design(String(style.get("badge", ""))) and not kit.get("truck", false):
 				# a car of the garage, a boss or the police has one plate for good: its characters stand off the plate
-				var pm := CarLettering.plate(String(style.plate), py, float(kit.get("plate_z", 0.02)) - 0.0055)
+				# (sized to the plate, and in the middle of the opening of its frame, which is wider at the bottom)
+				var rp: Dictionary = kit.get("rear_plate", {})
+				var pm := CarLettering.plate(String(style.plate), float(rp.y) + float(rp.h) * PLATE_RIM * 0.2 if not rp.is_empty() else py,
+					float(kit.get("plate_z", 0.02)) - 0.0055, CarLettering.plate_cap(float(rp.get("h", 0.1))))
 				_body.add_child(pm)
 				_lod(pm, 0.0, 45.0)
 				_plate_label = pm
@@ -3489,7 +3492,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 				# rectangle, the first thing you see of your car in the garage)
 				var fp: Dictionary = kit.get("front_plate", {})
 				if not fp.is_empty():
-					var fm := CarLettering.plate(String(style.plate), float(fp.y), 0.0)
+					var fm := CarLettering.plate(String(style.plate), float(fp.y) + float(fp.h) * PLATE_RIM * 0.2, 0.0, CarLettering.plate_cap(float(fp.h)))
 					fm.rotation.y = PI
 					fm.position.z = float(fp.z) - 0.0005   # (standing off the plate as the rear's do)
 					_body.add_child(fm)

@@ -461,6 +461,7 @@ def close_seams(surfs, lo, hi, kinds=("paint", "glass", "gloss"), tol=0.003, max
         return [(a, b) for (a, b) in side if uses[(min(a, b), max(a, b))] == 1 and inbox[a] and inbox[b]], side
 
     # 1. the Ts
+    was = {}   # (each piece of a split triangle: which way the triangle it came from faced)
     for _ in range(20):
         sides, side = open_sides()
         ends = np.array(sorted({q for e in sides for q in e}), np.int64)
@@ -482,9 +483,11 @@ def close_seams(surfs, lo, hi, kinds=("paint", "glass", "gloss"), tol=0.003, max
             k = int(np.argmin(np.where(on, t, np.inf)))
             si, q, vv = tri[ti]
             c = q[(j + 2) % 3]
+            was[ti] = was.get(ti, np.cross(pts[q[1]] - pts[q[0]], pts[q[2]] - pts[q[0]]))
             m = vertex(si, int(ends[k]), (1 - t[k]) * np.asarray(N[si][vv[j]]) + t[k] * np.asarray(N[si][vv[(j + 1) % 3]]))
             tri[ti] = [si, [q[j], int(ends[k]), c], [vv[j], m, vv[(j + 2) % 3]]]
             tri.append([si, [int(ends[k]), q[(j + 1) % 3], c], [m, vv[(j + 1) % 3], vv[(j + 2) % 3]]])
+            was[len(tri) - 1] = was[ti]
             done.update((ti, len(tri) - 1))
         if not done:
             break
@@ -594,6 +597,12 @@ def close_seams(surfs, lo, hi, kinds=("paint", "glass", "gloss"), tol=0.003, max
             N[si].append(pn[q] / max(np.linalg.norm(pn[q]), 1e-18) if pn[q] @ n > 0 else n)
         for k in range(1, len(ring) - 1):
             tri.append([si, None, [base, base + k, base + k + 1]])
+    # a piece of a split triangle folded over (its point off the side, on the far side of a sliver's third corner) faces
+    # against its corners, which lit it inside out: it is turned round (once all is done, which it changes nothing of)
+    for ti, f in was.items():
+        si, q, vv = tri[ti]
+        if np.cross(pts[q[1]] - pts[q[0]], pts[q[2]] - pts[q[0]]) @ f < 0:
+            tri[ti] = [si, [q[1], q[0], q[2]], [vv[1], vv[0], vv[2]]]
     out = []
     for si, (k, _, _, idx) in enumerate(surfs):
         if work[si]:

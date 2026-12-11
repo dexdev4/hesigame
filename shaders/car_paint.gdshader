@@ -443,6 +443,13 @@ void fragment() {
 		env = car_environment(r_w, aa);
 	}
 	vec3 tint = mix(vec3(1.0), albedo, metal_tint);
+	if (env_near > 0.0) {
+		// (the engine reflects its own sky in a metal too, tinted by the albedo: on top of this one, its near-white horizon
+		// all round washed out the near surroundings' dark lower half, and chrome read as white plastic. The reflection
+		// here carries the metal's colour instead; a little albedo is left for the sun's highlight, more of it on a
+		// satin metal, a painted steel wheel, which the sky lights broadly)
+		ALBEDO *= 1.0 - 0.85 * env_near * clamp(metal_p, 0.0, 1.0) * (1.0 - 0.45 * smoothstep(0.15, 0.35, rough_p));
+	}
 	// less of the surroundings reaches surfaces deep in the arches and low down
 	EMISSION = env * tint * f * reflect_amount * mix(1.0, occ, COLOR.a < 0.75 ? 1.0 : 0.85) * (1.0 - pat_dark);
 	if (candy > 0.0) {

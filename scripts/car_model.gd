@@ -827,8 +827,9 @@ static func _alloy(c: Color, two_sided := false) -> Material:
 		return _car_shader_mat("alloy|chrome" + k2, {"base_color": c, "metallic": 1.0, "roughness": 0.06, "coat": 0.0, "reflect_amount": 1.15,
 			"reflect_f0": 0.8, "metal_tint": 0.3, "env_near": 1.0}, two_sided)
 	var dark := c.get_luminance() < 0.3
-	return _car_shader_mat("alloy|%s%s" % [c.to_html(), k2], {"base_color": c, "metallic": 0.55 if dark else 0.85, "roughness": 0.3 if dark else 0.24,
-		"coat": 0.5 if dark else 0.0, "reflect_amount": 0.9, "reflect_f0": 0.06 if dark else 0.55, "metal_tint": 0.0 if dark else 1.0, "flake": 0.0,
+	# (a bright one is a near metal, env_near: its reflection is all its colour, so it is strong)
+	return _car_shader_mat("alloy|%s%s" % [c.to_html(), k2], {"base_color": c, "metallic": 0.55 if dark else 0.85, "roughness": 0.3,
+		"coat": 0.5 if dark else 0.0, "reflect_amount": 0.9 if dark else 1.1, "reflect_f0": 0.06 if dark else 0.7, "metal_tint": 0.0 if dark else 1.0, "flake": 0.0,
 		"env_near": 0.0 if dark else 1.0}, two_sided)
 
 
@@ -1902,8 +1903,10 @@ static func material_of(full: String, back := Color(0, 0, 0, 0)) -> Material:
 			_mats[mkey] = m
 		return _mats[mkey]
 	# everything else in the car paint shader, drawn from both sides as the model's materials are, with its clear coat
+	# (a bright metal shows only the near surroundings, env_near: what the engine's own sky added to it is left out, in
+	# car_paint, so its reflection is a little stronger)
 	return _car_shader_mat(mkey, {"base_color": col, "metallic": metal, "roughness": rough, "coat": coat, "coat_roughness": coat_r, "pattern": pat,
-		"reflect_amount": lerpf(maxf(clampf((0.6 - rough) * 1.5, 0.04, 0.9), coat * 0.8), 1.0, metal),
+		"reflect_amount": 1.25 if metal >= 0.9 else lerpf(maxf(clampf((0.6 - rough) * 1.5, 0.04, 0.9), coat * 0.8), 1.0, metal),
 		"reflect_f0": lerpf(0.04, 0.75, metal) * (1.0 - rough * 0.5), "metal_tint": clampf(metal * 2.0, 0.0, 1.0),   # (a metal's reflections take its colour: dark metal stays dark)
 		"env_near": 1.0 if metal >= 0.9 else 0.0}, true, back)
 

@@ -4140,13 +4140,15 @@ static func _grille_mat() -> StandardMaterial3D:
 ## The tail lamps' light: one red for every car's tail lamps, one brighter while braking (and the third brake light).
 ## Pure red, with no green in it: the tone mapping turns a red with any green in it orange, then peach, then white, the
 ## brighter it is. So a lamp is only so bright, and braking shows mostly as more of it lighting (its whole lens: _tail_lens).
-## set_night turns both up after dark, enough to glow. Even pure red slides orange past about 1.2: so braking is only a
-## little brighter, by day, and after dark hardly at all, as the glow round a braking lamp shows it (_lamp_halo_mat).
+## set_night turns both up after dark, enough to glow. Even pure red slides orange past about 1.2, and after dark the glow
+## (_lamp_halo_mat) adds to the lamp where it is brightest: so braking is only a little brighter by day, and at night
+## hardly at all, both low enough that a braking lamp, glow and all, stays red (its green under a fifth of its red).
+## Braking shows as its whole lens lighting brighter and a wider glow round it.
 const TAIL_RED := Color(1.0, 0.0, 0.015)
-const TAIL_GLOW := [0.6, 1.15]    # the tail lamps by day, at night
-const BRAKE_GLOW := [1.15, 1.3]   # ...and braking
-const LENS_GLOW := {"off": [0.0, 0.0], "lit": [0.1, 0.5], "brake": [0.85, 0.9]}   # their lens (_tail_lens)
-const FAR_GLOW := [[0.55, 1.0], [1.6, 1.4]]   # the far lamps (_lamp_far_mat): tail, braking; by day, at night (as the near ones look)
+const TAIL_GLOW := [0.6, 0.9]     # the tail lamps by day, at night
+const BRAKE_GLOW := [1.15, 0.95]   # ...and braking
+const LENS_GLOW := {"off": [0.0, 0.0], "lit": [0.1, 0.5], "brake": [0.85, 0.75]}   # their lens (_tail_lens)
+const FAR_GLOW := [[0.55, 1.0], [1.6, 1.2]]   # the far lamps (_lamp_far_mat): tail, braking; by day, at night (as the near ones look)
 
 
 static func _tail_mat(on: bool) -> StandardMaterial3D:

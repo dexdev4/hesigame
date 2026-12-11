@@ -254,6 +254,7 @@ var _hour := 14.0        # time of day in the game world (0..24); 1 real minute 
 var _hour_lock := -1.0   # --hour test aid: hold the clock here
 var _lights := 0.0       # how much the cars' lights are on (0 day .. 1 night)
 var music: BossMusic        # the boss and police chase songs
+var theme: ThemeMusic       # the game's own song: the menus and the driving between chases
 var _forced_song := -1      # --music=: always this song (test aid)
 var _head_spots: Array[SpotLight3D] = []
 var _sky: Sky
@@ -530,6 +531,17 @@ func _ready() -> void:
 	if autotest:
 		music.started.connect(func(i: int) -> void:
 			print("[autotest] chase music: %s (song %d of %d, from %.1f s)" % [BossMusic.SONGS[i].name, i + 1, BossMusic.SONGS.size(), float(BossMusic.SONGS[i].start)]))
+	theme = ThemeMusic.new()
+	theme.enabled = Save.data.sound
+	add_child(theme)   # (its file starts loading now, on a worker thread: it begins as the menu appears, see _go_menu)
+	if autotest:
+		theme.faded.connect(func(rising: bool, from: float, secs: float) -> void:
+			if not rising:
+				print("[autotest] theme music: out at %.1f s over %s s" % [from, String.num(secs, 2)])
+			elif from >= 0.0:
+				print("[autotest] theme music: in from %.1f s over %s s" % [from, String.num(secs, 2)])
+			else:
+				print("[autotest] theme music: back up over %s s" % String.num(secs, 2)))
 
 	hud = Hud.new()
 	add_child(hud)
@@ -3933,7 +3945,8 @@ func _trap_pull_out() -> void:
 
 # ---------------------------------------------------------------- boss mood
 
-## The chase music in (one of the songs, at random, fading in) or out (over `fade` seconds).
+## The chase music in (one of the songs, at random, fading in) or out (over `fade` seconds); the theme gives way to it
+## and comes back after it (ThemeMusic.chase: asked to end a chase when none is on, it just carries on).
 func _boss_music(on: bool, fade := 6.0) -> void:
 	if music == null:
 		return
@@ -3941,6 +3954,7 @@ func _boss_music(on: bool, fade := 6.0) -> void:
 		music.play()
 	else:
 		music.stop(fade)
+	theme.chase(on, fade)
 
 
 ## Afternoon (0) to dusk (1): the sun sinks and reddens, the sky darkens to a
@@ -4325,6 +4339,8 @@ func _process(delta: float) -> void:
 	if (state == S.PAUSED) != _paused_quiet:
 		_paused_quiet = state == S.PAUSED
 		AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), _paused_quiet)
+		music.set_paused(_paused_quiet)   # (and the songs stand still: here, so that every way out of the pause lets them go on,
+		theme.set_paused(_paused_quiet)   # quitting from the pause menu too, which never passes through _resume)
 	# paused, the car's hazard lights flash (the pause sign says HAZARDS ON); they go off again when it drives on
 	if state == S.PAUSED and player and player.model:
 		player.model.set_signal(2, fmod(Time.get_ticks_msec() / 1000.0 * 1.5, 1.0) < 0.5)
@@ -5555,6 +5571,7 @@ func _go_back() -> void:
 
 func _go_menu() -> void:
 	_boss_music(false, 1.0)
+	theme.begin()   # (the first time: the song starts; after that it carries on)
 	_end_crash()
 	_free_retired()
 	scenery.set_road(RoadCurve.straight())
@@ -5596,7 +5613,6 @@ func _pause() -> void:
 		return
 	sound.set_squeal(0.0, 1.0)
 	state = S.PAUSED
-	music.set_paused(true)
 	touches.clear()
 	key_gas = false
 	key_brake = false
@@ -5609,7 +5625,6 @@ func _resume() -> void:
 	if state != S.PAUSED:
 		return
 	state = S.PLAY
-	music.set_paused(false)
 	hud.show_screen("")
 	_calibrate_tilt()
 
@@ -5860,6 +5875,7 @@ func _on_act(action: String, arg: String) -> void:
 					Save.data.sound = not Save.data.sound
 					sound.set_enabled(Save.data.sound and not garage.active)  # (no engine drone in the garage)
 					music.enabled = Save.data.sound  # (off: silence at once)
+					theme.enabled = Save.data.sound
 				"assist":
 					Save.data.assist = not Save.data.assist
 				"steer_feel":

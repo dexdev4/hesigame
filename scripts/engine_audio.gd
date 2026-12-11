@@ -79,8 +79,8 @@ var _flutter := 0.0              # a slow random waver on the loudness, so the l
 var _rng := RandomNumberGenerator.new()  # the sound's own noise: how much of it is made must never change the game's random numbers
 
 
-## The two buses the player sets the loudness of (Settings › Display › Audio): "Music" (the chase songs) and "SFX"
-## (everything you hear of the driving: the engine, the tyres, the crashes, the score and the menus' ticks).
+## The two buses the player sets the loudness of (Settings › Display › Audio): "Music" (the theme and the chase songs)
+## and "SFX" (everything you hear of the driving: the engine, the tyres, the crashes, the score and the menus' ticks).
 static func ensure_buses() -> void:
 	for n in ["Music", "SFX"]:
 		if AudioServer.get_bus_index(n) < 0:

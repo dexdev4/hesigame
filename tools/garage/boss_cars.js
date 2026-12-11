@@ -452,7 +452,7 @@ CARS.push({
     k.R(rr(0,.7,1.74,.3,.03),'grille',0,false);
     for(const u of [.5,.74]){k.R(el(u,.76,.068),'tl',1);k.R(el(u,.76,.052),'tlGlow',2);}
     k.R(rr(0,.5,.46,.1,.008),'plate',0,false);
-    for(const z of [-.1,0,.1])k.exhaust(z,.4,.042,.1);
+    for(const z of [-.1,0,.1])k.exhaust(z,.38,.042,.1);   // (their bezels clear of the plate)
     k.diffuser([-.6,-.3,0,.3,.6],.6,.05,'trim');
     k.mirrorPart(1.72,.74,'paint','paint',[.07,.04,.08]);
     k.wipers(1);

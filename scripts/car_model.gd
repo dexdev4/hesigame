@@ -4129,6 +4129,7 @@ var _brake_off: MeshInstance3D          # ...and its housing while it is not lit
 var _brake_far: MeshInstance3D          # ...and past the hand-over, where it stands behind the light body's glass, it out of it
 var _lamp_far: MeshInstance3D           # the tail lamps seen from afar (_lamp_quads)
 var _lamp_halo: MeshInstance3D          # ...and their glow after dark, near and far (_lamp_halo_mat)
+var _lamp_box_c := Vector3.ZERO         # ...which grow in by the distance to this, the centre of the lamps' box (_share_lamp_box)
 var _own_cabin := false        # the cabin seen through the glass is the model's own interior (see set_inside)
 var _own_steer: MeshInstance3D  # ...and its steering wheel
 var _own_steer_base := Transform3D()
@@ -5000,6 +5001,7 @@ static func traffic_style(shape: String) -> Dictionary:
 ## (every vertex of the lens, the third brake light's hood with them) sat half a metre forward of the far ones', so
 ## between the two hand-overs neither was drawn and every car's lamps blinked dim as it passed 23-25 m. One box for all
 ## three (it holds each of them, so none is culled early): tools/lamp_test.gd checks they switch together.
+## The far quads (and their glow) grow in by the distance to that box's centre, _lamp_box_c, as the hand-over is measured.
 func _share_lamp_box() -> void:
 	var box := AABB()
 	var gis: Array[GeometryInstance3D] = []
@@ -5010,10 +5012,14 @@ func _share_lamp_box() -> void:
 		var b: AABB = (m as ArrayMesh).custom_aabb if m is ArrayMesh and (m as ArrayMesh).custom_aabb.has_volume() else m.get_aabb()
 		box = b if gis.is_empty() else box.merge(b)
 		gis.append(gi)
-	if gis.size() < 2:
-		return
-	for gi in gis:
-		gi.custom_aabb = box
+	if gis.size() >= 2:
+		for gi in gis:
+			gi.custom_aabb = box
+	if _lamp_far:   # (one of gis: alone, the box is its own)
+		_lamp_box_c = box.get_center()
+		for mi in [_lamp_far, _lamp_halo]:
+			if mi:
+				mi.set_instance_shader_parameter("box", _lamp_box_c)
 
 
 ## Draw gi only between `begin` and `end` metres from the camera.

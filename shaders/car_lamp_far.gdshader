@@ -17,7 +17,11 @@ uniform float level_brake = 1.6;   // ...and braking
 // least covers as much at every position (1.6 grew a thin bar 150 m off to two or three rows, a smear; 1.0 left it faint)
 uniform float min_px = 1.5;
 instance uniform float lit = 0.0;          // 0 the tail lamps, 1 braking, -1 smashed (CarModel.set_brake, break_lamps)
-instance uniform float near = 22.0;        // from here it grows in, over 6 m (where the car's detailed lamps hand over)
+instance uniform float near = 22.0;        // from here it grows in, over 6 m (where the car's detailed lamps hand over)...
+// ...measured as Godot measures where the lamps hand over: from the camera to the centre of the box they share
+// (CarModel._share_lamp_box), in the car's own space. By depth, a car off to the side of the view (nearer in depth than in
+// distance) still had its quads part grown where its detailed lamps went: a car two lanes over lost two thirds of its lamps.
+instance uniform vec3 box = vec3(0.0);
 
 varying float v_level;
 
@@ -32,7 +36,8 @@ void vertex() {
 	float s = length(right);   // (the car is drawn smaller as it fades into the haze: so is this)
 	vec2 h = max(UV2, vec2(min_px * 0.5 * px / max(s, 1e-4)));
 	bool marker = COLOR.g < 0.5;
-	h *= marker ? 1.0 : smoothstep(near, near + 6.0, d);
+	float dr = length((MODELVIEW_MATRIX * vec4(box, 1.0)).xyz);
+	h *= marker ? 1.0 : smoothstep(near, near + 6.0, dr);
 	// (a hair towards the eye, so it never fights the lens it lies on)
 	VERTEX = (c + right * UV.x * h.x + up * UV.y * h.y) * 0.998;
 	NORMAL = normalize(mat3(MODELVIEW_MATRIX) * NORMAL);

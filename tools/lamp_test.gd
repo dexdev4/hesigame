@@ -14,11 +14,13 @@ extends Node
 ## - the lorry's clearance markers stay lit at the tail lamps' level when it brakes, near and far;
 ## - a third brake light inside the rear window shows its unlit housing, drawn after the glass, whenever it is not lit;
 ## - the lamps read the same just either side of every hand-over (the body's, the detailed lamps', the far quads', the
-##   third brake light's), seen from behind and from the rear three-quarters, lit and braking, by day and at night: what of
+##   third brake light's), seen from behind and from the rear three-quarters, in the middle of the view and off to its side
+##   (a car in another lane), lit and braking, by day and at night: what of
 ##   them is lit on screen, drawn as the renderer draws it (_check_handover_area), neither loses more than a third nor gains
 ##   more than half (the light body's own lamps are a tenth of the detailed ones' triangles, and of most cars a few scraps:
 ##   the lamps of every car once shrank by up to 97% where they handed over, and its third brake light went behind the
-##   light body's opaque glass).
+##   light body's opaque glass; and a car off to the side of the view lost two thirds of its lamps where its detailed ones
+##   went, as the far quads grew in by depth and not by the distance Godot hands over by).
 ## Exits 1 if anything is wrong.
 
 var _bad := 0
@@ -127,8 +129,12 @@ static func _range_centre(gi: GeometryInstance3D) -> Vector3:
 ## drawn (the detailed lamps' box once reached up to the third brake light, half a metre forward of the far ones', and
 ## every car's lamps went dim for a moment at 23-25 m), and none culled early by a box that does not hold it. The far quads
 ## come in at the car's hand-over and grow in over CarModel.LAMP_GROW; the detailed lamps stay till then, and hand over to
-## the light body's own there, at one distance.
+## the light body's own there, at one distance. The quads (and their glow) grow in by the distance to that centre, as the
+## hand-over is measured: by depth, a car off to the side of the view still had them part grown where its detailed lamps went.
 func _check_handover(id: String, m: CarModel) -> void:
+	if m._lamp_far and (m._lamp_far.global_transform * m._lamp_box_c).distance_to(_range_centre(m._lamp_far)) > 0.001:
+		_fail("%s: its far quads grow in by the distance to %s, not to the centre they hand over from, %s" % [id,
+			m._lamp_far.global_transform * m._lamp_box_c, _range_centre(m._lamp_far)])
 	var near_lod := m._tails.visibility_range_end > 0.0
 	var gis: Array[GeometryInstance3D] = []
 	var what := {m._tails: "its detailed tail lamps", m._tails_far: "its light body's tail lamps", m._lamp_far: "its far quads"}
@@ -161,11 +167,15 @@ func _check_handover(id: String, m: CarModel) -> void:
 ## into a depth buffer (HO_SS samples a pixel each way, a 1280x720 view with a 62 degree field) from one eye half a metre
 ## past the hand-over, once with what is drawn half a metre inside it and once with what is drawn there (so the two differ
 ## only in what is drawn, not in how far off it is); the far quads as their shader spreads
-## them (car_lamp_far.gdshader: grown in by smoothstep(near, near + 6, d), at least min_px across, culled from behind);
+## them (car_lamp_far.gdshader: grown in by smoothstep(near, near + 6, the distance to the lamps' box), at least min_px
+## across, culled from behind);
 ## the light body's lens lit only where its vertex alpha is not CarModel.LENS_DARK; the glass, see-through, left out. Each
 ## lit sample counts as bright as it is (the lamps, the lens, the far quads, the third brake light: by day and at night,
 ## lit and braking).
-const HO_YAWS := [150.0, 165.0, 180.0, 195.0, 210.0]   # (180: straight behind; 150 and 210: a rear three-quarter)
+## The views: [where the eye is round the car (180: straight behind; 150 and 210: a rear three-quarter), how far the car is
+## from the middle of the view, degrees, to the right when more than 0]. Off to the side, as a car two or three lanes over
+## is when the road runs straight on ahead (it is seen from the side it is on): there depth and distance differ most.
+const HO_VIEWS := [[150.0, 0.0], [165.0, 0.0], [180.0, 0.0], [195.0, 0.0], [210.0, 0.0], [153.0, -27.0], [180.0, 27.0], [207.0, 27.0]]
 const HO_PITCH := 5.0
 const HO_FOV := 62.0
 const HO_H := 720.0
@@ -298,6 +308,8 @@ static func _ho_quads(m: CarModel, view: Transform3D, eye: Vector3, braking: boo
 		mp = RenderingServer.shader_get_parameter_default(lf.shader.get_rid(), "min_px")
 	var min_px: float = mp if mp != null else 1.5
 	var tanh := tan(deg_to_rad(HO_FOV) / 2.0)
+	# (grown in by the distance to the centre of the box the lamps hand over by, as the renderer measures it: CarModel._lamp_box_c)
+	var grow := smoothstep(near, near + CarModel.LAMP_GROW, eye.distance_to(m._lamp_far.global_transform * m._lamp_box_c))
 	var tris := PackedVector3Array()
 	var kinds := PackedByteArray()
 	for i in range(0, V.size(), 3):
@@ -309,7 +321,7 @@ static func _ho_quads(m: CarModel, view: Transform3D, eye: Vector3, braking: boo
 			var d := maxf(-(view * V[j]).z, 0.01)
 			var h := UV2[j].max(Vector2.ONE * (min_px * 0.5 * 2.0 * d * tanh / HO_H))
 			if not marker:
-				h *= smoothstep(near, near + CarModel.LAMP_GROW, d)
+				h *= grow
 			var r := Vector3(NN[j].z, 0.0, -NN[j].x).normalized()
 			tris.append(eye + (V[j] + r * UV[j].x * h.x + Vector3.UP * UV[j].y * h.y - eye) * 0.998)
 		kinds.append(HO_FQ_CHMSL if brake_only else (HO_MARK if marker else HO_FQ))
@@ -485,7 +497,7 @@ static func _ho_weigh(c: PackedFloat32Array, night: float, brake: bool) -> float
 	return s
 
 
-## Every hand-over of the car's lamps and body, from HO_YAWS: what is lit of the lamps neither loses more than a third nor
+## Every hand-over of the car's lamps and body, from HO_VIEWS: what is lit of the lamps neither loses more than a third nor
 ## gains more than half; and braking, its third brake light, counted from all of them together, keeps at least two thirds
 ## of itself.
 func _check_handover_area(id: String, m: CarModel) -> String:
@@ -515,11 +527,13 @@ func _check_handover_area(id: String, m: CarModel) -> String:
 	for e in events:
 		var ch := Vector2.ZERO   # (the third brake light's lit pixels from all the views, in and out: a strip a pixel or two high
 		                         # from there, its count from any one view is as much where its edge falls as how much is seen)
-		for yaw: float in HO_YAWS:
+		for v: Array in HO_VIEWS:
+			var yaw: float = v[0]
 			var dir := Vector3(sin(deg_to_rad(yaw)) * cos(deg_to_rad(HO_PITCH)), sin(deg_to_rad(HO_PITCH)), -cos(deg_to_rad(yaw)) * cos(deg_to_rad(HO_PITCH)))
 			var eye: Vector3 = e[1] + dir * (float(e[2]) + 0.5)
-			var cin := _ho_view(m, parts, eye, at, e[1] + dir * (float(e[2]) - 0.5))
-			var cout := _ho_view(m, parts, eye, at, eye)
+			var look: Vector3 = eye + (at - eye).rotated(Vector3.UP, deg_to_rad(v[1]))   # (turned left, the car is to the right)
+			var cin := _ho_view(m, parts, eye, look, e[1] + dir * (float(e[2]) - 0.5))
+			var cout := _ho_view(m, parts, eye, look, eye)
 			for night in [0.0, 1.0]:
 				for brake in [false, true]:
 					var wi := _ho_weigh(cin, night, brake)
@@ -529,15 +543,16 @@ func _check_handover_area(id: String, m: CarModel) -> String:
 					worst = minf(worst, r)
 					best = maxf(best, r)
 					if r < HO_LOSE or r > HO_GAIN:
-						_fail("%s: its tail lamps %s %.0f%% of what is lit of them where its %s hand over at %.0f m (yaw %.0f, %s%s)" % [
-							id, "lose" if r < 1.0 else "gain", absf(1.0 - r) * 100.0, e[0], e[2], yaw, "at night" if night > 0.5 else "by day",
-							", braking" if brake else ""])
+						_fail("%s: its tail lamps %s %.0f%% of what is lit of them where its %s hand over at %.0f m (yaw %.0f%s, %s%s)" % [
+							id, "lose" if r < 1.0 else "gain", absf(1.0 - r) * 100.0, e[0], e[2], yaw,
+							", %.0f degrees %s of the middle of the view" % [absf(v[1]), "right" if v[1] > 0.0 else "left"] if v[1] != 0.0 else "",
+							"at night" if night > 0.5 else "by day", ", braking" if brake else ""])
 			ch += Vector2(cin[HO_CHMSL] + cin[HO_FQ_CHMSL], cout[HO_CHMSL] + cout[HO_FQ_CHMSL])
-		if ch.x >= HO_YAWS.size():
+		if ch.x >= HO_VIEWS.size():
 			ch_worst = minf(ch_worst, ch.y / ch.x)
-		if ch.x >= HO_YAWS.size() and ch.y < HO_LOSE * ch.x:
+		if ch.x >= HO_VIEWS.size() and ch.y < HO_LOSE * ch.x:
 			_fail("%s: its third brake light goes from %.1f to %.1f lit pixels (from %d views) where its %s hand over at %.0f m" % [
-				id, ch.x, ch.y, HO_YAWS.size(), e[0], e[2]])
+				id, ch.x, ch.y, HO_VIEWS.size(), e[0], e[2]])
 	m.set_brake(false)
 	return "lit lamps across %d hand-overs %.2f-%.2f%s" % [events.size(), worst, best,
 		" (third brake light %.2f at least)" % ch_worst if ch_worst < INF else ""]
@@ -575,7 +590,18 @@ func _check_markers(m: CarModel) -> void:
 	m.set_brake(false)
 
 
+## The far quads' shader and their glow's grow in as _ho_quads has them: by the distance to the box the lamps hand over by
+## (the `box` CarModel._share_lamp_box gives them), not by depth.
+func _check_grow() -> void:
+	for path in ["res://shaders/car_lamp_far.gdshader", "res://shaders/car_lamp_halo.gdshader"]:
+		var code := (load(path) as Shader).code
+		if not code.contains("instance uniform vec3 box") or not code.contains("float dr = length((MODELVIEW_MATRIX * vec4(box, 1.0)).xyz);") \
+				or not code.contains("smoothstep(near, near + 6.0, dr)") or code.contains("smoothstep(near, near + 6.0, d)"):
+			_fail("%s: does not grow in by the distance to the lamps' box, smoothstep(near, near + 6.0, dr)" % path)
+
+
 func _ready() -> void:
+	_check_grow()
 	var jobs: Array = []
 	for c in Data.CARS:
 		jobs.append([String(c.id), String(c.shape), Color(c.color), c.style])

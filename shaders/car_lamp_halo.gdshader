@@ -37,7 +37,8 @@ uniform float reach_px_brake = 12.0;
 uniform float far_brake_boost = 0.8;
 uniform float lift = 0.02;         // how far in front of its lamp the glow stands, metres
 instance uniform float lit = 0.0;  // 0 the tail lamps, 1 braking, -1 smashed (CarModel.set_brake, break_lamps)
-instance uniform float near = 22.0;   // where the far lamps' quads start to grow in (car_lamp_far's, set with it)
+instance uniform float near = 22.0;   // where the far lamps' quads start to grow in (car_lamp_far's, set with it)...
+instance uniform vec3 box = vec3(0.0);   // ...from the centre of this box (car_lamp_far's)
 
 varying vec2 v_p;      // where in the glow, metres from the lamp's centre (x along the car's width)
 varying vec2 v_half;   // the lamp's half size, metres
@@ -64,7 +65,8 @@ void vertex() {
 	float r = max(r0, reach_px * pxm);   // (inwards)
 	float far_b = 0.0;   // (how far the braking glow is pinned at its least size: 0 up close, 1 far off)
 	if (braking && !brake_only) {
-		float quad = smoothstep(near, near + 6.0, d);   // (how far the far lamp's quad has grown in)
+		float dr = length((MODELVIEW_MATRIX * vec4(box, 1.0)).xyz);
+		float quad = smoothstep(near, near + 6.0, dr);   // (how far the far lamp's quad has grown in)
 		far_b = smoothstep(1.0, 1.6, reach_px_brake * pxm / r0) * quad;
 		r = max(r, mix(r0, reach_px_brake * pxm, quad));
 	}

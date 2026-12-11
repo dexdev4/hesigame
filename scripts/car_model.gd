@@ -2359,6 +2359,69 @@ const AMBER_LENS := "dark~6a3404"
 const SIGNAL_AMBER := Color("#ff6a00")
 
 
+## How far back (m) a third brake light (`box`: the lamp) must stand to be seen past the light body's glass (kit_lq: the light
+## body's kit), or 0 where that glass is not over it. The light body's glass is opaque (the cabin is not drawn with it) and
+## lies a few centimetres out from the detailed glass, so from the hand-over a third brake light inside the rear window was
+## gone, and with it most of what braking shows from behind; past there a copy of it stands just out of that glass (build()).
+## Baked with the shells (tools/bake_shells.gd) for the detailed mesh file, `src`, `size` bytes long (a few milliseconds).
+static func _chmsl_lift(brake: ArrayMesh, kit_lq: Dictionary, src := "", size := -1) -> float:
+	if src != "":
+		var b := _baked_entry(src + "|lift", size)
+		if not b.is_empty():
+			return b.lift
+	var lift := _chmsl_lift_now(brake, kit_lq)
+	if bake_mode and src != "":
+		baked_now[src + "|lift"] = {"size": size, "lift": lift}
+	return lift
+
+
+static func _chmsl_lift_now(brake: ArrayMesh, kit_lq: Dictionary) -> float:
+	var box := brake.get_aabb()
+	var pts := PackedVector3Array()   # (the lamp and the copy of its lens over it: two dozen of their corners at most)
+	for sa: Array in pristine(brake):
+		var V: PackedVector3Array = sa[1][Mesh.ARRAY_VERTEX]
+		for i in range(0, V.size(), maxi(1, V.size() / 12)):
+			pts.append(V[i])
+	var surfs: Array = pristine(kit_lq.body)
+	var names: Array = kit_lq.surfaces
+	var near := box.grow(0.15)
+	var tris := PackedVector3Array()   # (the glass round it, behind it)
+	for s in surfs.size():
+		if String(names[s]) != "glass":
+			continue
+		var a: Array = surfs[s][1]
+		var P: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var I: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+		for t in range(0, I.size(), 3):
+			var pa := P[I[t]]
+			var pb := P[I[t + 1]]
+			var pc := P[I[t + 2]]
+			if maxf(pa.z, maxf(pb.z, pc.z)) >= box.position.z and AABB(pa, Vector3.ZERO).expand(pb).expand(pc).intersects(near):
+				tris.append_array([pa, pb, pc])
+	if tris.is_empty():
+		return 0.0
+	# (looked at from behind as a driver sees it: straight on and from a rear three-quarter, level and from a little above;
+	# the light body's glass is rough, so it is moved back till none of it is between the lamp and the eye)
+	var dirs: Array = []
+	for yaw in [150.0, 180.0, 210.0]:
+		for pitch in [0.0, 8.0, 16.0]:
+			dirs.append(Vector3(sin(deg_to_rad(yaw)) * cos(deg_to_rad(pitch)), sin(deg_to_rad(pitch)), -cos(deg_to_rad(yaw)) * cos(deg_to_rad(pitch))))
+	var lift := 0.0
+	for _it in 6:
+		var more := 0.0
+		for p in pts:
+			var o := p + Vector3(0, 0, lift)
+			for d: Vector3 in dirs:
+				for t in range(0, tris.size(), 3):
+					var hit: Variant = Geometry3D.ray_intersects_triangle(o, d, tris[t], tris[t + 1], tris[t + 2])
+					if hit != null:
+						more = maxf(more, (hit as Vector3).z - o.z)
+		if more <= 0.0:
+			break
+		lift += more + 0.003
+	return lift
+
+
 ## Whether the third brake light (box: its lamp) stands inside the car, behind the glass: some of the glass is right behind
 ## it (as the car is seen from behind), as most cars' do; a van's stands on its roof, out in the open.
 static func _behind_glass(surfs: Array, box: AABB) -> bool:
@@ -2923,7 +2986,13 @@ static func _mesh_kit(id: String, pr: Dictionary, sh: Dictionary, style: Diction
 			kit["brake_off"] = hm
 	if not lq:   # (the far lamps are drawn with the light body: what of them wraps round a corner is kept inside it)
 		var light: ArrayMesh = _kit(id, style, true).body if pr.has("mesh_lq") else body
-		kit["tail_far"] = _lamp_quads(lamp_bins, brake_box if has_brake else AABB(), kit.get("tail_markers", []), light)
+		var chmsl_far := brake_box if has_brake else AABB()
+		if kit.has("brake") and pr.has("mesh_lq"):   # (a third brake light the light body's glass covers stands out of it there)
+			var lift := _chmsl_lift(kit.brake, _kit(id, style, true), mesh_path, mesh_size)
+			if lift > 0.0:
+				kit["brake_lift"] = lift
+				chmsl_far.position.z += lift
+		kit["tail_far"] = _lamp_quads(lamp_bins, chmsl_far, kit.get("tail_markers", []), light)
 	# number plate on the tail
 	var bbm := BodyBuilder.new(id, pr, sh, style)
 	var plate_y: float = pr.get("plate_y", bbm.floor_y + 0.29)
@@ -3804,6 +3873,7 @@ var _tails_lq: ArrayMesh                # the light body's own tail lamps (when 
 var _tails_far: MeshInstance3D          # ...drawn past where the detailed ones hand over
 var _brake_mi: MeshInstance3D           # a model's lamps lit only while braking (its third brake light)
 var _brake_off: MeshInstance3D          # ...and its housing while it is not lit, where it stands inside the rear window
+var _brake_far: MeshInstance3D          # ...and past the hand-over, where it stands behind the light body's glass, it out of it
 var _lamp_far: MeshInstance3D           # the tail lamps seen from afar (_lamp_quads)
 var _lamp_halo: MeshInstance3D          # ...and their glow after dark, near and far (_lamp_halo_mat)
 var _own_cabin := false        # the cabin seen through the glass is the model's own interior (see set_inside)
@@ -4209,6 +4279,20 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 		for i in nb:   # (the lamp, and over it the copy of its lens: all of it lights, in front of the glass)
 			_brake_mi.set_surface_override_material(i, _chmsl_mat())
 		_brake_mi.visible = false
+		var lift := float(kit.get("brake_lift", 0.0))
+		if lift > 0.0:
+			# (past the hand-over the light body's opaque glass covers it: there a copy of it stands just out of that glass,
+			# _chmsl_lift; the two hand over with the body, by its box)
+			_brake_far = _light(kit.brake, null)
+			for i in nb:
+				_brake_far.set_surface_override_material(i, _chmsl_mat())
+			_brake_far.position.z = lift
+			_brake_far.visible = false
+			var bb: AABB = body.mesh.get_aabb()
+			_brake_mi.custom_aabb = bb
+			_brake_far.custom_aabb = AABB(bb.position - Vector3(0, 0, lift), bb.size)
+			_lod(_brake_mi, 0.0, lnear)
+			_lod(_brake_far, lnear, DRAW_DISTANCE)
 	if kit.has("brake_off"):   # (its housing, unlit, where it stands inside the rear window: with the detailed body)
 		_brake_off = _light(kit.brake_off, _chmsl_off_mat())
 		_lod(_brake_off, 0.0, float(kit.get("lod_near", LOD_NEAR)))
@@ -5141,6 +5225,8 @@ func set_brake(on: bool) -> void:
 	_dress_tails(on)
 	if _brake_mi:
 		_brake_mi.visible = on
+	if _brake_far:
+		_brake_far.visible = on
 	if _brake_off:
 		_brake_off.visible = not on
 	for mi in [_lamp_far, _lamp_halo]:
@@ -5379,6 +5465,8 @@ func break_lamps() -> void:
 		_far_mi.set_surface_override_material(_far_lens_i, mat(Color("#3a1210"), 0.0, 0.5))
 	if _brake_mi:
 		_brake_mi.visible = false
+	if _brake_far:
+		_brake_far.visible = false
 	if _brake_off:
 		_brake_off.visible = true
 	for mi in [_lamp_far, _lamp_halo]:

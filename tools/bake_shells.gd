@@ -3,10 +3,11 @@ extends Node
 ## for each height how far out the walls are, which keeps the cockpit and the cabin inside the bodywork) and writes the
 ## lot to assets/models/car_shells.shells, which the game reads instead of measuring (that took 60 to 150 ms for each body,
 ## in the middle of a race for a boss's), and the far lorry's window surround with them (CarModel._truck_gaskets: 16 ms of
-## script, for the same triangles every time). Run it again whenever a car mesh (assets/models/*.mesh), a car's size or
-## the measuring (or the lorry's surround) changes (the game ignores a baked shell whose mesh file is not the size it was
-## measured for, and measures that body itself, which is the slow way; `tools/kit_test.tscn -- --verify` says whether the
-## baked ones are right):
+## script, for the same triangles every time) and how far each body's third brake light's far copy stands out of the
+## light body's glass (CarModel._chmsl_lift: a few milliseconds). Run it again whenever a car mesh (assets/models/*.mesh),
+## a car's size or the measuring (or the lorry's surround, or the brake lights' lifts) changes (the game ignores a baked
+## shell whose mesh file is not the size it was measured for, and measures that body itself, which is the slow way;
+## `tools/kit_test.tscn -- --verify` says whether the baked ones are right):
 ##   godot --headless --path . tools/bake_shells.tscn
 
 func _ready() -> void:
@@ -19,7 +20,9 @@ func _ready() -> void:
 	f.store_var({"version": CarModel.SHELLS_VERSION, "shells": CarModel.baked_now})
 	f.close()
 	var parts := CarModel.baked_now.keys().filter(func(k: String) -> bool: return k.ends_with("|gaskets")).size()
-	print("baked %d shells and %d surrounds for %d meshes into %s (%d bytes)" % [CarModel.baked_now.size() - parts, parts, n, CarModel.SHELLS_FILE, FileAccess.get_file_as_bytes(CarModel.SHELLS_FILE).size()])
+	var lifts := CarModel.baked_now.keys().filter(func(k: String) -> bool: return k.ends_with("|lift")).size()
+	print("baked %d shells, %d surrounds and %d third brake light lifts for %d meshes into %s (%d bytes)" % [
+		CarModel.baked_now.size() - parts - lifts, parts, lifts, n, CarModel.SHELLS_FILE, FileAccess.get_file_as_bytes(CarModel.SHELLS_FILE).size()])
 	get_tree().quit()
 
 

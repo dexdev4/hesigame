@@ -231,6 +231,9 @@ func _ready() -> void:
 				m.set_brake(true)
 				if not m._brake_mi.visible:
 					_fail("%s: third brake light not lit while braking" % job[0])
+				if m._brake_far and (not m._brake_far.visible or m._brake_far.visibility_range_begin != m._brake_mi.visibility_range_end
+						or _range_centre(m._brake_far).distance_to(_range_centre(m._brake_mi)) > 0.001):
+					_fail("%s: the far copy of its third brake light is not lit braking, or does not hand over with it" % job[0])
 				_check_brake_off(String(job[0]), m, true)
 				m.set_brake(false)
 				if m._brake_mi.visible:
@@ -238,7 +241,7 @@ func _ready() -> void:
 				_check_brake_off(String(job[0]), m, false)
 				m.break_lamps()
 				m.set_brake(true)
-				if m._brake_mi.visible:
+				if m._brake_mi.visible or (m._brake_far and m._brake_far.visible):
 					_fail("%s: third brake light lit with the lamps smashed" % job[0])
 				_check_brake_off(String(job[0]), m, false)
 		if n_tail > 0:   # (on a car of its own: the checks above have smashed this one's lamps)

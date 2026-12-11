@@ -3745,7 +3745,7 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 			elif i == int(kit_lq.get("plate_lamp", -1)):
 				own_lq = _plate_lamp(String(full_lq[i]))
 			if back.a > 0.0 and String(names_lq[i]) == "glass":
-				own_lq = _glass_solid()   # (a model's interior is drawn only as far as its detailed body: past that the glass is dark)
+				own_lq = _glass_far()   # (a model's interior is drawn only as far as its detailed body: past that the glass is dark)
 			far.set_surface_override_material(i, own_lq if own_lq else M[names_lq[i]])
 		var near: float = kit.get("lod_near", LOD_NEAR)  # detailed imported/forged bodies hand over sooner
 		_lod(body, 0.0, near)
@@ -4292,6 +4292,19 @@ static func _glass() -> Material:
 		m.shader = _glass_shader
 		_mats[key] = m
 	return _mats[key]
+
+
+## The light body's glass, in a car with its own interior (build): opaque, as the light body has no cabin to see into,
+## and toned as the detailed body's glass looks at the hand-over (a model's tinted glass, material_of: the dark cabin
+## through it head-on, and the sky in it, reflect_amount 0.45 in car_glass, no stronger). _glass_solid, a van's and the
+## lorry's, mirrored about twice as much of the sky at a slant and showed no cabin, so the glass darkened and turned blue as
+## a car went past the hand-over. (Its reflection: about car_glass's, min(0.1 + 1.25 f, 1) x 0.45, as the paint shader's
+## Fresnel from 0.14, x 0.5, with no clear coat: measured on the Comet's rear and side windows at 20 and 25 m. What shows
+## through the detailed glass it cannot show: where that is light, a white car's own far side through a side window, its
+## glass stays darker.)
+static func _glass_far() -> Material:
+	return _car_shader_mat("glass_far", {"base_color": Color("#1b1e23"), "metallic": 0.0, "roughness": 0.05, "coat": 0.0,
+		"reflect_amount": 0.5, "reflect_f0": 0.14})
 
 
 ## Opaque dark glass for vans and trucks, whose bodies are closed boxes.

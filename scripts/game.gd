@@ -560,6 +560,8 @@ func _ready() -> void:
 			player.v = _steer_test_v
 	if showroom != "":
 		_build_showroom()
+		if _hour_lock >= 0.0:
+			_apply_time(_hour)   # (--hour holds the clock in a showroom or --inspect too: test aid)
 	if idcolor:
 		scenery.visible = false
 		player.model.visible = false

@@ -2779,8 +2779,8 @@ static var _env_horizon: Color = DAY_ENV.env_horizon
 
 
 static func _dusk_params(m: ShaderMaterial) -> void:
-	if m.shader != _paint_shader and m.shader != _glass_shader and m.shader != _glass_cracked_shader:
-		return
+	if m.shader == null or not (m.shader in [_paint_shader, _paint_shader_2s, _glass_shader, _glass_cracked_shader]):
+		return   # (a model's materials are the two-sided paint shader: they follow the sky too)
 	m.set_shader_parameter("env_zenith", _env_zenith)
 	m.set_shader_parameter("env_horizon", _env_horizon)
 	m.set_shader_parameter("env_sun_dir", _sun_dir)

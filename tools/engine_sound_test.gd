@@ -15,24 +15,39 @@ extends SceneTree
 ##  - a turbo spools up with its lag and blows off (or flutters) when the throttle shuts on boost; its whistle has one
 ##    tone per turbo and loops cleanly, its air is a darker whoosh than the electric car's hiss and never fizzes;
 ##  - the limiter cuts at a steady rate;
-##  - the electric car has no firings.
-## Then what it costs: synth's time per second of sound and set_car's time, against the budget; and the rules: the
+##  - the bus's EQ (the exhaust's resonances) does not move with the revs or the load, only a cam's intake band steps;
+##  - a hot overrun pops at about the car's rate, each pop a bang; a car without pops never pops;
+##  - a turbo's whistle is heard on boost at its pitch, rising with the boost; a car without a turbo has none;
+##  - every loop (whistles, turbo air, wind, road) loops without a step or a kink, the noise ones seconds long, their
+##    ends blended (a loop's first sample is the one its noise would have gone on to after its last);
+##  - the electric car has no firings; its motor's whine is heard, locked to its speed, and after a switch from another
+##    car starts at its own revs.
+## Then what it costs: synth's time per second of sound, drive() and _apply() per frame, set_car's time, against the
+## budget; the cockpit view eased in and out on the EQ (no effect switched, no band stepping); and the rules: the
 ## sound's random numbers are its own (the game's are untouched), nothing is made while nobody hears it, the public
-## surface is all there. Exits non-zero if a check fails.
+## surface is all there. Last, in real time through the mix: a 150 ms stalled frame does not run the engine's queue
+## dry (the guard thread tops it up), with the sound off the guard makes nothing, and a stall past GUARD_MAX lets the
+## engine die away and come back. Exits non-zero if a check fails.
 
 const RATE := 22050.0
-const BUDGET_MS := 13.0         # synth's time per second of sound at full load near the redline, worst car (ms)
-const BUDGET_MEAN_MS := 10.0    # ...and averaged over the cars (alone on this machine: 7.5 and 8.6 the worst; the
-                                # old synth took about 21 ms per second of sound, measured by the recording harness)
+const BUDGET_MS := 11.0         # synth's time per second of sound at full load near the redline, worst car (ms)
+const BUDGET_MEAN_MS := 9.0     # ...and averaged over the cars (alone on this machine: 6.8 to 7.0, the worst 7.4 to
+                                # 8.6; the old synth took about 17 to 21 ms per second of sound, measured by the
+                                # recording harness)
 const APART := 0.3              # the nearest two cars at least this far apart (today 0.38: pulse and comet)
 const SET_CAR_P95_MS := 6.4
 const SET_CAR_MAX_MS := 10.0
 const LOUD_DB := [-30.0, -10.0]  # RMS of the pipes' sound at full load, 70 % of the redline (dBFS, before the bus;
                                  # today -27 to -19; after the bus the cars sit at -18.7 to -22.6 LUFS, see the README)
 
+const FRAME_US := 60.0          # drive() and _apply() together per frame, averaged over every car's whole drive (us;
+                                # today 17: 5 and 12)
+const HITCH_MS := 150           # a stalled frame the engine must ride through without the mix running dry
+
 var _fails := 0
 var _wav_dir := ""   # --wav=DIR: write each car's drive there (the pipes' sound, before the bus)
 var _checks := 0
+var _frame_us := [0.0, 0, 0.0, 0]   # drive()'s time (us) and calls, _apply()'s time and calls, over every car's drive
 
 
 func check(ok: bool, what: String) -> void:
@@ -55,7 +70,8 @@ func _run() -> void:
 	var e := EngineAudio.new()
 	root.add_child(e)
 	await process_frame   # (the root joins the tree after _initialize: then e's _ready builds its bus, players, tables)
-	e.set_process(false)   # (synth is driven by hand here)
+	e.set_process(false)   # (synth is driven by hand here...)
+	e._guard_stop()        # (...and nothing else makes any: the guard thread is tried on its own, in _hitch)
 	e._rng.seed = 12345
 	var feats := {}
 	var costs := []
@@ -72,7 +88,7 @@ func _run() -> void:
 		var f := _car(e, c, v)
 		feats[c.id] = f
 		costs.append(f.cost)
-	print("== the turbo's loops")
+	print("== the loops")
 	_turbo_loops(e)
 	print("== every car apart from the others")
 	_apart(feats)
@@ -85,9 +101,19 @@ func _run() -> void:
 	print("  synth at full load near the redline: %.2f ms per second of sound on average, %.2f the worst" % [mean, costs[-1]])
 	check(costs[-1] <= BUDGET_MS, "synth's worst car %.2f ms/s within %.1f" % [costs[-1], BUDGET_MS])
 	check(mean <= BUDGET_MEAN_MS, "synth's mean %.2f ms/s within %.1f" % [mean, BUDGET_MEAN_MS])
+	var dus: float = _frame_us[0] / maxf(1.0, _frame_us[1])
+	var aus: float = _frame_us[2] / maxf(1.0, _frame_us[3])
+	print("  drive() %.1f us a frame, the players' update (_apply) %.1f us, on average over every car's drive (%d frames)" % [dus, aus, _frame_us[1]])
+	check(dus + aus <= FRAME_US, "drive and _apply %.1f us a frame within %.0f" % [dus + aus, FRAME_US])
 	_set_car_time(e)
+	print("== the cockpit")
+	_cockpit(e)
 	print("== the rules")
 	_rules(e)
+	print("== a stalled frame (real time, through the mix)")
+	await _hitch(e)
+	print("== a car set before the node is in the tree")
+	await _before_ready(e)
 	e.queue_free()
 	print("%d checks, %d failed (%.1f s)" % [_checks, _fails, (Time.get_ticks_msec() - t0) / 1000.0])
 	quit(1 if _fails > 0 else 0)
@@ -149,10 +175,17 @@ func _car(e: EngineAudio, c: Dictionary, v: Dictionary) -> Dictionary:
 		check(not bad and pk < 4.0, "%s: finite, peak %.2f under the bus limiter's reach" % [id, pk])
 	# the limiter's cut at its rate
 	_limiter(e, id, red)
+	# the bus's resonances stay put too, and the overrun pops as the car should
+	_bus_fixed(e, id, v)
+	_pops(e, id, v)
 	# a whole drive: no clicks
 	_drive(e, c)
 	if v.turbo is Array:
 		_turbo(e, c, v.turbo)
+	else:
+		e._vol_s = 1.0
+		e._apply([0.0, 1.0, red * 0.8, 1.0, 40.0, 0.0, 3])
+		check(not (e._aux["whistle"] as AudioStreamPlayer).playing, "%s: no turbo, no whistle" % id)
 	# the cost: full load near the redline
 	e._rng.seed = 99
 	var t := Time.get_ticks_usec()
@@ -448,7 +481,17 @@ func _drive(e: EngineAudio, c: Dictionary) -> void:
 					v = maxf(v - top * 0.25 * dt, 2.0)
 			if p[1] == "limiter":
 				e.gear = 1
+			var t0 := Time.get_ticks_usec()
 			e.drive(v, top, gas, brake, true, dt)
+			_frame_us[0] += Time.get_ticks_usec() - t0
+			_frame_us[1] += 1
+			if _frame_us[1] % 20 == 0:
+				# (as _process does each frame, from the snapshot heard now; on every 20th frame only: each call queues the
+				# players' new volumes for the mix, and with no real frames between them here they would pile up)
+				t0 = Time.get_ticks_usec()
+				e._apply(e._snaps[-1])
+				_frame_us[2] += Time.get_ticks_usec() - t0
+				_frame_us[3] += 1
 			var fr := e.synth(per)
 			for f in fr:
 				x.append(0.5 * (f.x + f.y))
@@ -469,7 +512,8 @@ func _drive(e: EngineAudio, c: Dictionary) -> void:
 
 
 ## Clicks as the harness's analyzer finds them: a second difference 8x the RMS of the 20 ms around it, above the
-## 99.9th percentile, and 4x the most the same crank angle has a cycle before and after. Returns their times (s).
+## 99.9th percentile, and 4x the most the same crank angle has a cycle before and after; and, as the verifier's analyzer
+## has it, 4x the most anywhere else in the 60 ms either side. Returns their times (s).
 func _clicks(x: PackedFloat32Array, rpms: PackedFloat32Array) -> Array:
 	var n := x.size()
 	var a := PackedFloat32Array()
@@ -486,6 +530,8 @@ func _clicks(x: PackedFloat32Array, rpms: PackedFloat32Array) -> Array:
 		sq[i + 1] = sq[i] + a[i] * a[i]
 	var out := []
 	var last := -1.0
+	var wide := int(0.06 * RATE)
+	var gap := int(0.001 * RATE)
 	for i in n:
 		if a[i] <= thr:
 			continue
@@ -501,6 +547,14 @@ func _clicks(x: PackedFloat32Array, rpms: PackedFloat32Array) -> Array:
 				if j >= 0 and j < n:
 					nb = maxf(nb, a[j])
 		if a[i] <= 4.0 * nb:
+			continue
+		# (and 4 times anything else in the 60 ms around it, as the verifier's analyzer has it: a firing as the throttle
+		# opens, the revs climbing fast, can miss its neighbour a cycle on and pass the test above)
+		var near := 0.0
+		for j in range(maxi(0, i - wide), mini(n, i + wide)):
+			if absi(j - i) > gap:
+				near = maxf(near, a[j])
+		if a[i] <= 4.0 * near:
 			continue
 		var t := i / RATE
 		if t - last > 0.005:
@@ -534,6 +588,18 @@ func _turbo(e: EngineAudio, c: Dictionary, turbo: Array) -> void:
 	e._vol_s = vs
 	var hp := (e._aux["hiss"] as AudioStreamPlayer).pitch_scale
 	check(hp > 0.95 and hp <= 1.1 + 1e-4, "%s: the turbo's air played at most 1.1 times up on boost (%.2f)" % [c.id, hp])
+	# the whistle heard on boost, near its level, at a pitch between the car's low and high whistle, rising with the boost
+	var wp: AudioStreamPlayer = e._aux["whistle"]
+	var hz := wp.pitch_scale * 1000.0
+	check(wp.playing and wp.volume_db > linear_to_db(float(turbo[4])) - 6.0,
+		"%s: the whistle heard on boost (%.1f dB, its level %.1f)" % [c.id, wp.volume_db if wp.playing else -99.0, linear_to_db(float(turbo[4]))])
+	check(hz > float(turbo[2]) * 0.98 and hz < float(turbo[3]) * 1.02, "%s: the whistle at %.0f Hz (%s to %s)" % [c.id, hz, turbo[2], turbo[3]])
+	var s_lo: Array = e._snaps[-1].duplicate()
+	s_lo[3] = 0.3
+	e._vol_s = 1.0
+	e._apply(s_lo)
+	check(wp.pitch_scale * 1000.0 < hz - 50.0, "%s: the whistle rises with the boost (%.0f Hz at 0.3, %.0f on boost)" % [c.id, wp.pitch_scale * 1000.0, hz])
+	e._vol_s = vs
 	e._due.clear()
 	for i in 20:
 		e.drive(v, top, false, false, true, dt)
@@ -545,19 +611,30 @@ func _turbo(e: EngineAudio, c: Dictionary, turbo: Array) -> void:
 	e._due.clear()
 
 
-## The turbo's loops: one whistle per turbo (two or four beat against each other, every tone a whole number of Hz,
-## so the loop's seam is no bigger a step than any other), and the compressor's air a whoosh, darker than the electric
-## car's inverter hiss (and played at most 1.1 times up, so hardly any of it reaches above 11 kHz). Each car gets its
-## own.
+## The loops the players play: every one loops without a step or a kink at its seam (the seam's second difference no
+## bigger than any other sample's: a whistle's tones each a whole number of Hz, the noise's ends blended), the noise
+## loops a few seconds long and none the same length (so on a long straight no pattern in the noise repeats). One
+## whistle per turbo (two or four beat against each other), and the compressor's air a whoosh, darker than the
+## electric car's inverter hiss (and played at most 1.1 times up, so hardly any of it reaches above 11 kHz). Each car
+## gets its own.
 func _turbo_loops(e: EngineAudio) -> void:
 	var lp: Dictionary = EngineAudio._loops
-	for k in ["whistle2", "whistle4"]:
+	for k in ["sine", "whistle2", "whistle4", "hiss", "wind", "road", "ehiss"]:
 		var x := _pcm(lp[k])
-		var step := 0.0
-		for i in range(1, x.size()):
-			step = maxf(step, absf(x[i] - x[i - 1]))
-		var seam := absf(x[0] - x[x.size() - 1])
-		check(x.size() == int(RATE) and seam <= step * 1.01, "%s: a second that loops without a step (seam %.3f, the biggest step %.3f)" % [k, seam, step])
+		var n := x.size()
+		var d2 := 0.0
+		for i in range(2, n):
+			d2 = maxf(d2, absf(x[i] - 2.0 * x[i - 1] + x[i - 2]))
+		var seam := maxf(absf(x[0] - 2.0 * x[n - 1] + x[n - 2]), absf(x[1] - 2.0 * x[0] + x[n - 1]))
+		check(seam <= d2 * 1.01 + 2.0 / 30000.0, "%s: loops without a step or a kink (the seam's second difference %.4f, the most elsewhere %.4f)" % [k, seam, d2])
+	_noise_seams(e)
+	var lens := []
+	for k in ["hiss", "wind", "road"]:
+		var s := (lp[k] as AudioStreamWAV).get_length()
+		check(s >= 2.0 and s not in lens, "%s: a noise loop %.2f s long (2 s or more, its own length)" % [k, s])
+		lens.append(s)
+	for k in ["whistle2", "whistle4"]:
+		check(_pcm(lp[k]).size() == int(RATE), "%s: a second of tones" % k)
 	var bh := _bright(_pcm(lp["hiss"]))
 	var be := _bright(_pcm(lp["ehiss"]))
 	print("  the turbo's air %.0f Hz bright (RMS frequency), the electric car's hiss %.0f" % [bh, be])
@@ -572,6 +649,33 @@ func _turbo_loops(e: EngineAudio) -> void:
 				or (e._aux["hiss"] as AudioStreamPlayer).stream != lp["ehiss" if ev else "hiss"]:
 			wrong.append(c.id)
 	check(wrong.is_empty(), "every car's whistle has its turbos' tones and its own hiss (wrong: %s)" % [wrong])
+
+
+## A noise loop's ends are blended: its first sample is the one its noise would have gone on to after its last, so
+## the seam is as smooth as the noise anywhere (a step there would be heard in the wind's and the road's darker noise,
+## and every 2 to 4 s). A 0.3 s loop against a 0.6 s one from the same seed: past the blend they are the same noise
+## (to a scale), and the short one starts where the long one goes on at 0.3 s.
+func _noise_seams(e: EngineAudio) -> void:
+	for p in [["hiss", 0.8, 0.18, 3], ["wind", 0.35, 0.05, 2], ["road", 0.5, 0.06, 2], ["ehiss", 0.9, 0.18, 2]]:
+		var r1 := RandomNumberGenerator.new()
+		r1.seed = 5
+		var r2 := RandomNumberGenerator.new()
+		r2.seed = 5
+		var a := _pcm(e._loop_noise(r1, p[1], p[2], p[3], 0.3))
+		var b := _pcm(e._loop_noise(r2, p[1], p[2], p[3], 0.6))
+		var n := a.size()
+		var ab := 0.0
+		var bb := 0.0
+		for i in range(n / 2, n):
+			ab += a[i] * b[i]
+			bb += b[i] * b[i]
+		var g := ab / bb
+		var same := 0.0
+		for i in range(n / 2, n):
+			same = maxf(same, absf(a[i] - g * b[i]))
+		var off := maxf(absf(a[0] - g * b[n]), absf(a[1] - g * b[n + 1]))
+		check(same < 1e-3 and off < 2e-3, "%s's noise: the loop's start goes on from its end (off by %.4f; %.4f rms)"
+				% [p[0], off, sqrt(bb / (n - n / 2))])
 
 
 ## A looping sound's samples (16-bit mono, as EngineAudio makes them).
@@ -594,7 +698,225 @@ func _electric(e: EngineAudio, c: Dictionary) -> void:
 	for i in 30:
 		e.drive(float(c.top) * 0.5, float(c.top), true, false, true, 1.0 / 60.0)
 	check(e.rpm > 1000.0 and e.gear == 1, "%s: the motor turns with the road speed (%.0f rpm), one gear" % [c.id, e.rpm])
-	print("  %-11s ev   no firings, motor at %.0f rpm at half speed" % [c.id, e.rpm])
+	# the motor's whine: heard, at 16 times the shaft's speed, following it (twice the speed, twice the pitch)
+	var w1: AudioStreamPlayer = e._aux["ev1"]
+	e._vol_s = 1.0
+	e._apply(e._snaps[-1])
+	var f_half := w1.pitch_scale * 1000.0
+	var want := 16.0 * float(e._snaps[-1][2]) / 60.0
+	var db_half := w1.volume_db if w1.playing else -99.0
+	check(w1.playing and db_half > -40.0 and absf(f_half / want - 1.0) < 0.005,
+		"%s: the motor's whine heard (%.1f dB) at 16 times the shaft (%.0f Hz, want %.0f)" % [c.id, db_half, f_half, want])
+	for i in 60:
+		e.drive(float(c.top), float(c.top), true, false, true, 1.0 / 60.0)
+	e._apply(e._snaps[-1])
+	var f_full := w1.pitch_scale * 1000.0
+	check(absf(f_full / f_half - 2.0) < 0.1, "%s: the whine follows the speed (%.0f Hz at half speed, %.0f at full)" % [c.id, f_half, f_full])
+	# switched to from another car: its whine starts at its own revs, never the last car's (their snapshots are gone)
+	var other: Dictionary = Data.CARS[0]
+	e.set_car(other)
+	for i in 30:
+		e.drive(float(other.top) * 0.7, float(other.top), true, false, true, 1.0 / 60.0)
+	e.set_car(c)
+	e.drive(float(c.top) * 0.25, float(c.top), true, false, true, 1.0 / 60.0)
+	e._vol_s = 1.0
+	e._apply(e._snap_at(Time.get_ticks_usec() / 1e6 - EngineAudio.QUEUE))
+	var f_sw := w1.pitch_scale * 1000.0
+	check(absf(f_sw - 16.0 * e._rc / 60.0) < 1.0, "%s: after a switch the whine is at its own revs (%.0f Hz, want %.0f)" % [c.id, f_sw, 16.0 * e._rc / 60.0])
+	print("  %-11s ev   no firings, motor at %.0f rpm at half speed, whine %.0f Hz (%.1f dB), %.0f at full speed" % [c.id, e.rpm, f_half, db_half, f_full])
+
+
+func _eq_gains(e: EngineAudio) -> PackedFloat32Array:
+	var g := PackedFloat32Array()
+	for b in EngineAudio.EQ_HZ.size():
+		g.append(e._eq.get_band_gain_db(b))
+	return g
+
+
+## The Engine bus's EQ (the exhaust's and the body's resonances) as _apply leaves it each frame: the same at any revs and
+## load, outside; only a variable cam's intake band steps up, above its rpm, by its step (more with the load).
+func _bus_fixed(e: EngineAudio, id: String, v: Dictionary) -> void:
+	var red := float(v.redline)
+	var ref := PackedFloat32Array()
+	var moved := []
+	var cam := int(v.cam)
+	var cb: int = e._cam_band
+	for st in [[0.3, 0.0], [0.3, 1.0], [0.9, 0.0], [0.9, 1.0], [0.6, 0.5], [0.45, 1.0]]:
+		e._apply([0.0, st[1], red * st[0], 0.0, 30.0, 0.0, 3])
+		var g := _eq_gains(e)
+		if ref.is_empty():
+			ref = g
+		for b in g.size():
+			var up := 0.0
+			if b == cb and cam > 0 and red * float(st[0]) > cam:
+				up = float(v.cam_db) * (0.3 + 0.7 * float(st[1]))
+			if absf(g[b] - ref[b] - up) > 0.01:
+				moved.append("%.0f Hz at %.0f%% of the redline, load %.1f: %+.1f dB" % [EngineAudio.EQ_HZ[b], 100.0 * float(st[0]), st[1], g[b] - ref[b]])
+	check(moved.is_empty(), "%s: the bus's resonances stay put with the revs and the load (moved: %s)" % [id, str(moved.slice(0, 3))])
+	if cam > 0:
+		check(cb >= 0 and absf(EngineAudio.EQ_HZ[cb] / float(v.cam_hz) - 1.0) < 0.2, "%s: the cam's intake band at %s Hz" % [id, v.cam_hz])
+
+
+## The overrun with a hot exhaust: a car with pops pops at about its rate (pops a second, at full heat and the revs'
+## share), each one a bang well over the overrun's own pulses; a car without any never does.
+func _pops(e: EngineAudio, id: String, v: Dictionary) -> void:
+	var red := float(v.redline)
+	var pops := float(v.pops)
+	e._rng.seed = 321
+	var cold := _render(e, red * 0.6, 0.0, 1.0, 1.0, 0.0)
+	e._bark = 0.0
+	var n0: int = e._npop
+	var secs := 4.0
+	var hot := _render(e, red * 0.6, 0.0, 1.0, secs, 1.0)
+	var got: int = e._npop - n0
+	var want := pops * (0.4 + 0.6 * 0.6) * secs
+	var pk_c := 0.0
+	for s in cold:
+		pk_c = maxf(pk_c, absf(s))
+	var pk_h := 0.0
+	for s in hot:
+		pk_h = maxf(pk_h, absf(s))
+	if pops <= 0.0:
+		check(got == 0, "%s: no pops on the overrun (got %d)" % [id, got])
+	elif want >= 2.0:
+		check(got >= int(want * 0.4) and got <= int(ceil(want * 2.0)), "%s: %d pops in %.0f s of a hot overrun (about %.1f)" % [id, got, secs, want])
+		check(pk_h > 2.0 * pk_c, "%s: a pop is a bang over the overrun (peak %.3f against %.3f)" % [id, pk_h, pk_c])
+	e._heat = 0.0
+
+
+## The cockpit view: eased in over CAB_S (a few frames, no step on any band), then the cabin's gains on top of the car's,
+## the low-pass at half the muffler; and out again to the car's own. No effect on the bus is switched on or off (that
+## clicks).
+func _cockpit(e: EngineAudio) -> void:
+	var bus := AudioServer.get_bus_index("Engine")
+	var on := []
+	for i in AudioServer.get_bus_effect_count(bus):
+		on.append(AudioServer.is_bus_effect_enabled(bus, i))
+	var same := true   # every effect as it was, at every step in and out
+	for c in [Data.CARS[6], Data.CARS[0]]:
+		e.set_car(c)
+		e._audible = true
+		e.set_interior(false)
+		e._ease_cabin(1.0)
+		var out := _eq_gains(e)
+		var lp_out: float = e._lp.cutoff_hz
+		e.set_interior(true)
+		same = same and _fx_as(bus, on)
+		var frames := 0
+		var big := 0.0
+		var prev := out
+		while e._cab < 1.0 and frames < 100:
+			e._ease_cabin(1.0 / 60.0)
+			same = same and _fx_as(bus, on)
+			var g := _eq_gains(e)
+			for b in g.size():
+				big = maxf(big, absf(g[b] - prev[b]))
+			prev = g
+			frames += 1
+		var inside := _eq_gains(e)
+		var off := 0.0
+		for b in inside.size():
+			off = maxf(off, absf(inside[b] - out[b] - e._cab_eq[b]))
+		check(frames >= 6 and big <= 4.0, "%s: into the cockpit over %d frames, no band stepping more than %.1f dB a frame" % [c.id, frames, big])
+		check(off < 0.01 and e._cab_eq[0] > -2.0 and e._cab_eq[19] < -20.0, "%s: in the cockpit the cabin's gains on top of the car's (off by %.3f dB)" % [c.id, off])
+		check(absf(e._lp.cutoff_hz / lp_out - 0.5 / 1.7) < 0.01, "%s: the low-pass at half the muffler inside (%.0f Hz, outside %.0f)" % [c.id, e._lp.cutoff_hz, lp_out])
+		e.set_interior(false)
+		same = same and _fx_as(bus, on)
+		for i in 30:
+			e._ease_cabin(1.0 / 60.0)
+			same = same and _fx_as(bus, on)
+		var back := _eq_gains(e)
+		var diff := 0.0
+		for b in back.size():
+			diff = maxf(diff, absf(back[b] - out[b]))
+		check(diff < 0.01 and absf(e._lp.cutoff_hz - lp_out) < 1.0, "%s: out of the cockpit, the car's own sound again" % c.id)
+	check(same, "the cockpit switches no effect on the Engine bus on or off, at any step in or out")
+
+
+## Whether the bus has the effects `on` lists, each enabled as it says.
+func _fx_as(bus: int, on: Array) -> bool:
+	if AudioServer.get_bus_effect_count(bus) != on.size():
+		return false
+	for i in on.size():
+		if AudioServer.is_bus_effect_enabled(bus, i) != on[i]:
+			return false
+	return true
+
+
+## The game's frame stalls (a shader compiling, a load on a phone) while the engine is heard: the guard thread keeps the
+## queue topped up, so the mix never runs dry (Godot counts an underrun as a skip) and the engine does not cut out. With
+## the sound off it makes nothing. A stall past GUARD_MAX: the engine dies away, and comes back when the game does.
+func _hitch(e: EngineAudio) -> void:
+	var c: Dictionary = Data.CARS[6]
+	var top := float(c.top)
+	var fps := Engine.max_fps
+	Engine.max_fps = 60
+	EngineAudio.set_volumes(1.0, 1.0)
+	e.set_enabled(true)
+	e.set_car(c)
+	e.quiet = false
+	_drained(e)
+	e.set_process(true)
+	e._guard_start()
+	var v := top * 0.3
+	for i in 60:
+		e.drive(v, top, true, false, true, 1.0 / 60.0)
+		await process_frame
+	var sk := e._pb.get_skips()
+	var gn: int = e._guard_n
+	OS.delay_msec(HITCH_MS)
+	for i in 30:
+		e.drive(v, top, true, false, true, 1.0 / 60.0)
+		await process_frame
+	var dsk := e._pb.get_skips() - sk
+	print("  a %d ms stalled frame: the guard topped the queue up %d times; the mix ran dry %d times" % [HITCH_MS, e._guard_n - gn, dsk])
+	check(e._guard_n > gn and dsk == 0, "a %d ms stalled frame: the guard topped the queue up %d times, the mix ran dry %d times (0)" % [HITCH_MS, e._guard_n - gn, dsk])
+	# the sound off: nothing made, stalled or not
+	e.set_enabled(false)
+	await process_frame
+	var ang: float = e._ang
+	gn = e._guard_n
+	OS.delay_msec(HITCH_MS)
+	check(e._ang == ang and e._guard_n == gn, "the sound off: the guard makes nothing through a stalled frame")
+	e.set_enabled(true)
+	for i in 30:
+		e.drive(v, top, true, false, true, 1.0 / 60.0)
+		await process_frame
+	# stalled past GUARD_MAX: the engine dies away (no endless last note); the game back, it fades in again
+	OS.delay_msec(int(EngineAudio.GUARD_MAX * 1000.0) + 800)
+	var vs: float = e._vol_s
+	check(e._hold and vs < 0.01, "a long stall: the engine died away (volume %.3f)" % vs)
+	for i in 20:
+		e.drive(v, top, true, false, true, 1.0 / 60.0)
+		await process_frame
+	check(not e._hold and e._vol_s > 0.9, "the game back: the engine with it (volume %.2f)" % e._vol_s)
+	e.set_process(false)
+	e._guard_stop()
+	Engine.max_fps = fps
+
+
+## A car set before the node is in the tree (no bus and no players yet) is set again, in full, once the node is ready:
+## its exhaust on the bus's EQ, its turbos' whistle.
+func _before_ready(e: EngineAudio) -> void:
+	var c: Dictionary = {}
+	for cc in Data.CARS:
+		if String(cc.id) == "overdrive":
+			c = cc
+	e.set_car(c)
+	var want := _eq_gains(e)
+	var e2 := EngineAudio.new()
+	e2.set_car(c)
+	root.add_child(e2)
+	await process_frame
+	var diff := 0.0
+	var got := _eq_gains(e2)
+	for b in got.size():
+		diff = maxf(diff, absf(got[b] - want[b]))
+	var ws: AudioStream = (e2._aux["whistle"] as AudioStreamPlayer).stream
+	check(diff < 0.01 and ws == EngineAudio._loops["whistle2"] and e2.redline == float(c.engine.redline),
+		"set before the node was ready, the car is set in full once it is (EQ off by %.2f dB, its two whistles: %s)" % [diff, ws == EngineAudio._loops["whistle2"]])
+	e2.queue_free()
+	await process_frame
 
 
 # --- across the cars --------------------------------------------------------------------------------------------------
@@ -720,9 +1042,6 @@ func _rules(e: EngineAudio) -> void:
 		all_wav = all_wav and e._sfx[k] is AudioStreamWAV and (e._sfx[k] as AudioStreamWAV).data.size() > 0
 	check(all_wav and e._sfx.has("blowoff") and e._sfx.has("flutter"), "the one-shots are WAVs (--save-sfx saves them)")
 	check(e._squeal.stream is AudioStreamWAV and e._scrub.stream is AudioStreamWAV, "the tyre loops are WAVs")
-	e.set_interior(true)
-	check(AudioServer.is_bus_effect_enabled(AudioServer.get_bus_index("Engine"), EngineAudio.CABIN_FX), "the cockpit's filter on in the cockpit")
-	e.set_interior(false)
 	var bus := AudioServer.get_bus_index("Engine")
 	var last := AudioServer.get_bus_effect(bus, AudioServer.get_bus_effect_count(bus) - 1)
 	check(last is AudioEffectHardLimiter and (last as AudioEffectHardLimiter).ceiling_db < 0.0, "the Engine bus ends in a limiter under full scale")

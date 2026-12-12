@@ -108,7 +108,7 @@ Every car's engine is made live, sample by sample, from a model of that engine a
 
 | Car | Engine | What you hear |
 |---|---|---|
-| Pulse Hatch | turbo inline-4, 850 to 6,900 rpm | even and muffled (order 2), one turbo with a blow-off valve, a dual-clutch upshift with a small bark, a crackle or two on lift-off |
+| Pulse Hatch | turbo inline-4, 850 to 6,900 rpm | even and muffled (order 2), one turbo with a blow-off valve, a dual-clutch upshift with a small bark, light crackles on lift-off |
 | Vector GS | turbo inline-5, 800 to 7,000 | the five's warble (its half orders as strong as the firing order), a heavily muffled exhaust, a faint whistle, soft automatic shifts, no pops |
 | Hornet Compact | small turbo inline-3, 900 to 7,200 | the off-beat thrum of order 1.5, thin and buzzy, a quick little turbo |
 | Comet Coupe | inline-4 without a turbo, 820 to 7,000 | intake-heavy (peaks at 650 Hz and 1.7 kHz), sharp pulses, a hard limiter |
@@ -121,7 +121,7 @@ Every car's engine is made live, sample by sample, from a model of that engine a
 | Blue Static | electric | the motor's whine locked to its speed (16 times the shaft's, up to 2.2 kHz), with its slot harmonic and the reduction gear's mesh, brighter under power and softer when it regenerates; only a faint inverter hiss standing still, no shifts |
 | Last Exit | V12 without turbos, 1,000 to 9,200 | the cleanest and highest scream (order 6), no burble at all, ignition-cut upshifts |
 | Overdrive | 90s twin-turbo straight-six, 750 to 7,000 | a smooth six under the loudest whistle, a long lag, the compressor fluttering on every lift and every manual upshift on boost |
-| Black Ice | twin-turbo crossplane V8, 800 to 6,800 | the burble muffled by the turbos, a crackle on lift-off |
+| Black Ice | twin-turbo crossplane V8, 800 to 6,800 | the burble muffled by the turbos, light crackles on lift-off |
 | Rising Sun | twin-turbo V6, 800 to 7,100 | even firing through a pipe per bank (1.5 beside 3), a techy turbo whoosh, blow-off |
 | Kingpin | twin-turbo crossplane V8, 700 to 6,800 | the deepest boom (65 Hz) in the biggest body, valve-flap pops and barks |
 | Knightfall | twin-turbo V12, 750 to 7,000 | smooth and muffled with a deep turbo hum, automatic shifts, no pops, among the quietest |

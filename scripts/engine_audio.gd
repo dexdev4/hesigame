@@ -28,7 +28,7 @@ const NOISE_N := 16384     # the shared flow-noise tables (frames each, a power 
 const QUEUE := 0.1         # seconds of engine sound queued ahead of the mix (the delay from the pedal to the ear)
 const QUEUE_MAX := 0.2     # (raised towards this after an underrun: a long frame on a slow phone)
 const STALL := 0.035       # s the game's frame may be late before the guard thread tops the queue up (see _guard_loop)
-const GUARD_MAX := 0.45    # s of a stalled game the guard carries the engine through; then it dies away until the game is back
+const GUARD_MAX := 0.45    # s of a stall the guard rides through; past that the engine dies away until it ends
 const EQ_HZ: Array[float] = [22.0, 32.0, 44.0, 63.0, 90.0, 125.0, 175.0, 250.0, 350.0, 500.0, 700.0, 1000.0, 1400.0,
 	2000.0, 2800.0, 4000.0, 5600.0, 8000.0, 11000.0, 16000.0, 22000.0]   # AudioEffectEQ21's bands
 
@@ -50,10 +50,12 @@ var _eq: AudioEffectEQ21
 var _pipe: AudioEffectDelay
 var _dist: AudioEffectDistortion
 var _lp: AudioEffectLowPassFilter
-## The cockpit: the car's sound as it comes through the bulkhead and the floor, in dB at 31, 62, 125 ... 16000 Hz (octaves).
+## The cockpit: the car's sound as it comes through the bulkhead and the floor, dB at 31, 62, 125 ... 16000 Hz.
 ## It is added to the car's own band gains on the Engine bus's EQ, eased in and out over CAB_S (a switch never clicks).
 const CABIN_DB: Array[float] = [-1.0, 0.0, -2.0, -4.0, -7.0, -11.0, -15.0, -19.0, -23.0, -27.0]
 const CAB_S := 0.15
+const LP_OUT := 1.7   # the muffler's low-pass outside, times its Hz
+const LP_CAB := 0.5   # ...and in the cockpit
 var _cab := 0.0                          # the cockpit's share of the sound now: 0 outside .. 1 inside
 var _eq_car := PackedFloat32Array()      # the car's own band gains (its exhaust and body), dB
 var _cab_eq := PackedFloat32Array()      # the cockpit's, at the same bands
@@ -296,7 +298,7 @@ func _guard_stop() -> void:
 ## The guard: every 10 ms, if the game's frame is late (_process has not topped the queue up for STALL) while the engine
 ## is heard, it tops the queue up itself from the last drive state, so a stalled frame (a shader compiling, a loading
 ## hitch) does not cut the engine out: the queue stays at QUEUE, so the pedal's lag does not grow. Past GUARD_MAX the
-## game is stalled, not slow: the engine dies away (as a paused replay's does) until _process is back, and fades in again.
+## game is stalled, not slow: the engine dies away (as a paused replay's does) until _process is back, and fades in.
 ## It never runs while nobody hears the engine (the garage, the sound off, the pause: the same rules as _process).
 func _guard_loop() -> void:
 	while _guard_on:
@@ -700,10 +702,10 @@ func _eq_apply() -> void:
 		_eq.set_band_gain_db(b, _eq_car[b] + (_cam_up if b == _cam_band else 0.0) + _cab * _cab_eq[b])
 
 
-## The muffler's low-pass, lower in the cockpit (eased with the cabin's gains: from 1.7 to 0.5 times the muffler's Hz).
+## The muffler's low-pass, lower in the cockpit (eased with the cabin's gains: from LP_OUT to LP_CAB times its Hz).
 func _set_lp() -> void:
 	if _lp:
-		_lp.cutoff_hz = float(_v.get("muffle", 3000.0)) * 1.7 * pow(0.5 / 1.7, _cab)
+		_lp.cutoff_hz = float(_v.get("muffle", 3000.0)) * LP_OUT * pow(LP_CAB / LP_OUT, _cab)
 
 
 ## Cockpit view: the engine is heard through the bulkhead, darker and closer (eased in over CAB_S by _process).
@@ -1023,8 +1025,10 @@ func _apply(s: Array) -> void:
 	# their loops comes round again in step, even on a long straight at a steady speed)
 	_wander[0] = lerpf(_wander[0], _rng.randf_range(-1.0, 1.0), 0.02)
 	_wander[1] = lerpf(_wander[1], _rng.randf_range(-1.0, 1.0), 0.02)
-	_aux_set("wind", 0.06 * sp * sp * vol * lerpf(1.0, 1.3, cab), (0.8 + 0.4 * minf(sp, 1.5)) * dk * (1.0 + 0.3 * _wander[0]))
-	_aux_set("road", 0.05 * minf(sp, 1.4) * vol * lerpf(1.0, 1.5, cab), (0.75 + 0.5 * minf(sp, 1.5)) * dk * (1.0 + 0.3 * _wander[1]))
+	var wd := (0.8 + 0.4 * minf(sp, 1.5)) * dk * (1.0 + 0.3 * _wander[0])
+	_aux_set("wind", 0.06 * sp * sp * vol * lerpf(1.0, 1.3, cab), wd)
+	var rd := (0.75 + 0.5 * minf(sp, 1.5)) * dk * (1.0 + 0.3 * _wander[1])
+	_aux_set("road", 0.05 * minf(sp, 1.4) * vol * lerpf(1.0, 1.5, cab), rd)
 	if _ev:
 		# the motors' whine (their electrical frequency, 16 times the shaft's, and its slot harmonic, three times that)
 		# and the reduction gear's mesh (10 times the shaft's), all locked to the motor's speed; louder under torque,

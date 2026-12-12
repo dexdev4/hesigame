@@ -785,8 +785,8 @@ func _pops(e: EngineAudio, id: String, v: Dictionary) -> void:
 
 
 ## The cockpit view: eased in over CAB_S (a few frames, no step on any band), then the cabin's gains on top of the car's,
-## the low-pass at half the muffler; and out again to the car's own. No effect on the bus is switched on or off (that
-## clicks).
+## the low-pass down to LP_CAB of the muffler; and out again to the car's own. No effect on the bus is switched on or
+## off (that clicks).
 func _cockpit(e: EngineAudio) -> void:
 	var bus := AudioServer.get_bus_index("Engine")
 	var on := []
@@ -819,7 +819,8 @@ func _cockpit(e: EngineAudio) -> void:
 			off = maxf(off, absf(inside[b] - out[b] - e._cab_eq[b]))
 		check(frames >= 6 and big <= 4.0, "%s: into the cockpit over %d frames, no band stepping more than %.1f dB a frame" % [c.id, frames, big])
 		check(off < 0.01 and e._cab_eq[0] > -2.0 and e._cab_eq[19] < -20.0, "%s: in the cockpit the cabin's gains on top of the car's (off by %.3f dB)" % [c.id, off])
-		check(absf(e._lp.cutoff_hz / lp_out - 0.5 / 1.7) < 0.01, "%s: the low-pass at half the muffler inside (%.0f Hz, outside %.0f)" % [c.id, e._lp.cutoff_hz, lp_out])
+		check(absf(e._lp.cutoff_hz / lp_out - EngineAudio.LP_CAB / EngineAudio.LP_OUT) < 0.01 and EngineAudio.LP_CAB < 0.5 * EngineAudio.LP_OUT,
+				"%s: the low-pass at %.2f of the muffler inside (%.0f Hz, outside %.0f)" % [c.id, EngineAudio.LP_CAB, e._lp.cutoff_hz, lp_out])
 		e.set_interior(false)
 		same = same and _fx_as(bus, on)
 		for i in 30:

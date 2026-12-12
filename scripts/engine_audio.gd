@@ -322,6 +322,8 @@ func _guard_loop() -> void:
 			if want > 256 and not (_hold and _vol_s < 0.001):
 				_pb.push_buffer(synth(want))
 				_guard_n += 1
+			elif _hold and _vol_s < 0.001:
+				wait = 50   # (died away in a long stall, or the app is in the background: look again now and then)
 		_mx.unlock()
 
 

@@ -788,7 +788,7 @@ func _process(delta: float) -> void:
 		# (no engine sound queued, but the motors' whine follows the drive as late as an engine's would: the same feel;
 		# it fades in and out as the engine sound does)
 		var tv := 0.0 if quiet else (1.0 if _live else 0.45)
-		_vol_s += (tv - _vol_s) * (1.0 - exp(-delta / (0.06 if tv > _vol_s else 0.09)))
+		_vol_s += (tv - _vol_s) * (1.0 - exp(-delta / (0.06 if tv > _vol_s else 0.15)))
 		_apply(_snap_at(Time.get_ticks_usec() / 1e6 - QUEUE))
 		return
 	var sk := _pb.get_skips()
@@ -909,8 +909,8 @@ func synth(n: int) -> PackedVector2Array:
 		out.resize(2 * n)
 		return _to_frames(out, n)
 	var vol0 := _vol_s
-	# (in over 60 ms; out, for a paused replay, over 90 ms, so it dies away rather than stops)
-	var vol1 := vol0 + (target_vol - vol0) * (1.0 - exp(-float(n) / RATE / (0.06 if target_vol > vol0 else 0.09)))
+	# (in over 60 ms; out, for a paused replay, over 150 ms, so it dies away rather than stops)
+	var vol1 := vol0 + (target_vol - vol0) * (1.0 - exp(-float(n) / RATE / (0.06 if target_vol > vol0 else 0.15)))
 	_vol_s = vol1
 	var lvl := db_to_linear(float(_v.level)) * 2.6
 	var ld := _load
@@ -930,6 +930,7 @@ func synth(n: int) -> PackedVector2Array:
 			_kcut[j] = _koff[j] * 0.45
 	var rasp := float(_v.rasp) * 0.3
 	var nlev := rasp * ((0.15 + 0.85 * ld) * (1.0 - 0.7 * ov) * (1.0 if not _cut else 0.3) + 0.1 * ov * rr)
+	nlev *= sqrt(0.0022 / (0.0022 + 0.005 * ov))
 	var nspread := 0.8 * (1.0 - ov)   # (each burst a little different on throttle; on the overrun a steady breath)
 	var nfl := (float(_v.hiss) * (0.01 + 0.1 * ld * rr + 0.025 * ov * rr) + 0.0035 * near_idle) * lvl * vol1
 	# (the bright flow noise on the throttle; the dark one, a low breath, off it and at idle)
@@ -959,7 +960,10 @@ func synth(n: int) -> PackedVector2Array:
 	var w := r0 * 6.0 / RATE
 	var dw := (r1 - r0) * 6.0 / RATE / n
 	var skw := float(_v.skew) * 0.001 * RATE
-	var ndk := exp(-1.0 / (0.0022 * RATE))
+	# (a burst of flow noise dies in about 2 ms on the throttle; on the overrun the flow is a steadier breath, each burst
+	# longer and weaker for the same energy, so the noise never piles up into something that sounds like a pop)
+	var ntau := 0.0022 + 0.005 * ov
+	var ndk := exp(-1.0 / (ntau * RATE))
 	var natk := 0.25   # (a burst's front softened over a few samples: a hard edge on noise is a click's worth of HF)
 	var km := _kmix
 	var kc := _kcut

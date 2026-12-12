@@ -651,7 +651,7 @@ func _rules(e: EngineAudio) -> void:
 	e._process(0.05)
 	check(e._ang != ang, "sound on: the engine runs again")
 	e.quiet = true
-	for i in 60:
+	for i in 90:
 		e.synth(368)
 	ang = e._ang
 	e.synth(368)

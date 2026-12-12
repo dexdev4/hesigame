@@ -295,19 +295,24 @@ func _guard_stop() -> void:
 		_guard = null
 
 
-## The guard: every 10 ms, if the game's frame is late (_process has not topped the queue up for STALL) while the engine
+## The guard: if the game's frame is late (_process has not topped the queue up for STALL) while the engine
 ## is heard, it tops the queue up itself from the last drive state, so a stalled frame (a shader compiling, a loading
 ## hitch) does not cut the engine out: the queue stays at QUEUE, so the pedal's lag does not grow. Past GUARD_MAX the
 ## game is stalled, not slow: the engine dies away (as a paused replay's does) until _process is back, and fades in.
 ## It never runs while nobody hears the engine (the garage, the sound off, the pause: the same rules as _process).
 func _guard_loop() -> void:
+	var wait := 10
 	while _guard_on:
-		OS.delay_msec(10)
+		OS.delay_msec(wait)
+		wait = 50   # (nobody hears the engine, or no engine sound is queued: look again now and then)
 		if not _audible or _ev or _pb == null or _pump_us == 0:
 			continue
 		var late := (Time.get_ticks_usec() - _pump_us) / 1e6
 		if late < STALL:
+			# (asleep till the frame would be STALL late: about 30 wakes a second while the game runs smoothly)
+			wait = clampi(int((STALL - late) * 1000.0) + 1, 2, 40)
 			continue
+		wait = 10
 		_mx.lock()
 		if _guard_on and _audible and not _sfx_off and not AudioServer.is_bus_mute(0) \
 				and (Time.get_ticks_usec() - _pump_us) / 1e6 >= STALL:

@@ -1026,13 +1026,13 @@ func _apply(s: Array) -> void:
 	_aux_set("whine", w * (0.25 + 0.75 * ld) * minf(1.0, sp * 4.0) * vol, float(s[2]) / 60.0 * 19.0 / 1000.0)
 	# (in the cockpit the wind and the road are nearer and the engine further: louder, but darker through the glass)
 	var dk := lerpf(1.0, 0.75, cab)
-	# (the gusts and the road's surface never quite hold still: each wanders a few per cent, slowly, so no stretch of
-	# their loops comes round again in step, even on a long straight at a steady speed)
+	# (the gusts and the road's surface never quite hold still: each wanders a little, slowly, so no stretch of their
+	# loops comes round again in step, even on a long straight at a steady speed)
 	_wander[0] = lerpf(_wander[0], _rng.randf_range(-1.0, 1.0), 0.02)
 	_wander[1] = lerpf(_wander[1], _rng.randf_range(-1.0, 1.0), 0.02)
-	var wd := (0.8 + 0.4 * minf(sp, 1.5)) * dk * (1.0 + 0.3 * _wander[0])
+	var wd := (0.8 + 0.4 * minf(sp, 1.5)) * dk * (1.0 + WANDER * _wander[0])
 	_aux_set("wind", 0.06 * sp * sp * vol * lerpf(1.0, 1.3, cab), wd)
-	var rd := (0.75 + 0.5 * minf(sp, 1.5)) * dk * (1.0 + 0.3 * _wander[1])
+	var rd := (0.75 + 0.5 * minf(sp, 1.5)) * dk * (1.0 + WANDER * _wander[1])
 	_aux_set("road", 0.05 * minf(sp, 1.4) * vol * lerpf(1.0, 1.5, cab), rd)
 	if _ev:
 		# the motors' whine (their electrical frequency, 16 times the shaft's, and its slot harmonic, three times that)
@@ -1054,7 +1054,10 @@ func _apply(s: Array) -> void:
 
 
 var _cam_band := -1
-var _wander := PackedFloat32Array([0.0, 0.0])   # the wind's and the road's slow waver (about 2 % each, see _apply)
+var _wander := PackedFloat32Array([0.0, 0.0])   # the wind's and the road's slow waver (see WANDER and _apply)
+## How far the wind's and the road's pitch waver (0.3 % on average): enough that a loop never comes round again in step
+## (a few ms off after a pass is enough for noise), small enough not to be heard as a wobble or to blur the engine.
+const WANDER := 0.05
 
 
 func _aux_set(k: String, lin: float, pitch: float) -> void:

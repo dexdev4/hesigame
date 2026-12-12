@@ -1,74 +1,135 @@
 class_name EngineAudio
 extends Node
-## Synthesised car audio, no sound files.
+## Car audio made in code, no sound files.
 ##
-## The engine is a small drivetrain model (rpm, six gears, shift timing,
-## throttle load) driving a firing-order wavetable: one table holds a full
-## four-stroke cycle with one combustion pulse per cylinder, each with its own
-## timing and strength, so a V8 burbles and an I4 buzzes. The raw signal goes
-## through an "Engine" bus (EQ for exhaust body, overdrive for grit, a
-## low-pass that opens with throttle). Exhaust rasp, intake roar, lift-off
-## pops, turbo whine, road and wind noise are mixed per sample.
+## The engine is a source and a filter, as in a real car. The source is made here, live: a crank turning at the
+## engine's speed fires each cylinder at its own angle (the firing order and crank of its layout: a crossplane V8's
+## banks each fire unevenly, a flat-plane V8's evenly, a three-cylinder every 240 degrees...), and each firing sends one
+## pressure pulse down its bank's pipe (the left bank to the left channel, the right bank to the right; an inline
+## engine's one pipe to both). A pulse is a short, fixed-length shape (its sharp front, the ring of the header it
+## leaves by, an echo off the collector) that is strong and sharp on throttle and weak and hollow when the throttle is
+## shut and the cylinder only pumps air; every firing is a little different (cycle-to-cycle variation), and each
+## carries a burst of flow noise. Pops and crackles on the overrun, the bark of an ignition cut and the limiter's cut
+## are firings too. The filter is the car's exhaust, intake and body: resonances at fixed frequencies, set per car on
+## the "Engine" bus (an EQ for the pipe and muffler resonances, a pipe echo, a little overdrive for grit, the muffler's
+## low-pass, a compressor), where Godot runs them in C++. So the pitch follows the revs while the timbre stays put in
+## Hz, as it does on a real car. Turbo whistle and hiss, wind, road and gear whine are looping sounds on their own
+## players, kept in step with the engine; blow-off and compressor flutter are one-shots. The electric car has no
+## firings at all: motor and gear whine.
+##
+## What each car sounds like is data: the "engine" dict of each car in Data.CARS (layout, revs, resonances, pipe,
+## noise, roughness, pops, shift and limiter style, turbo). See _voice() for every key.
 
 const RATE := 22050.0
-const TABLE := 2048
 const RATIOS: Array[float] = [3.30, 2.15, 1.58, 1.24, 1.0, 0.84]
+const OVS := 4             # sub-sample positions a pulse can start at (1/88 ms: no audible timing steps)
+const TAIL := 1024         # frames a pulse or a pop may run past the end of a buffer (carried into the next)
+const NOISE_N := 16384     # the shared flow-noise tables (frames each, a power of two): bright, then dark
+const QUEUE := 0.1         # seconds of engine sound queued ahead of the mix (the delay from the pedal to the ear)
+const QUEUE_MAX := 0.2     # (raised towards this after an underrun: a long frame on a slow phone)
+const STALL := 0.035       # s the game's frame may be late before the guard thread tops the queue up (see _guard_loop)
+const GUARD_MAX := 0.45    # s of a stall the guard rides through; past that the engine dies away until it ends
+const EQ_HZ: Array[float] = [22.0, 32.0, 44.0, 63.0, 90.0, 125.0, 175.0, 250.0, 350.0, 500.0, 700.0, 1000.0, 1400.0,
+	2000.0, 2800.0, 4000.0, 5600.0, 8000.0, 11000.0, 16000.0, 22000.0]   # AudioEffectEQ21's bands
 
 ## Read by the HUD.
 var rpm := 900.0
 var gear := 1
 var _fresh := false   # (a car just set: its first drive() puts it in the gear for its speed at once)
 var redline := 7000.0
+var quiet := false  # replay paused: engine silent
 
 var _eng := {}
-var _table := PackedFloat32Array()
-var _env := PackedFloat32Array()
+var _v := {}           # the car's voice: the engine dict with every default filled in (see _voice)
+var _ev := false       # the electric car: no firings
 var _player: AudioStreamPlayer
 var _pb: AudioStreamGeneratorPlayback
+var _cap := 0          # frames the generator's ring holds
 var _bus := 0
+var _eq: AudioEffectEQ21
+var _pipe: AudioEffectDelay
 var _dist: AudioEffectDistortion
 var _lp: AudioEffectLowPassFilter
+## The cockpit: the car's sound as it comes through the bulkhead and the floor, dB at 31, 62, 125 ... 16000 Hz.
+## It is added to the car's own band gains on the Engine bus's EQ, eased in and out over CAB_S (a switch never clicks).
+const CABIN_DB: Array[float] = [-1.0, 0.0, -2.0, -4.0, -7.0, -11.0, -15.0, -19.0, -23.0, -27.0]
+const CAB_S := 0.15
+const LP_OUT := 1.7   # the muffler's low-pass outside, times its Hz
+const LP_CAB := 0.5   # ...and in the cockpit
+var _cab := 0.0                          # the cockpit's share of the sound now: 0 outside .. 1 inside
+var _eq_car := PackedFloat32Array()      # the car's own band gains (its exhaust and body), dB
+var _cab_eq := PackedFloat32Array()      # the cockpit's, at the same bands
+var _cam_up := 0.0                       # the cam's intake band step now, dB
 
 # drivetrain state
 var _load := 0.0
 var _shift_t := 0.0
 var _blip_t := 0.0
-var _limiter_t := 0.0
-var _boost := 0.0
+var _cut_t := 0.0      # ignition cut left (an upshift's)
+var _lim_on := false   # on the limiter: synth cuts and fires on its own clock (_lim_ph), so the cut is regular
+var _lim_ph := 0.0
+var _lm := 1.0
+var _rc := 900.0       # the revs the sound follows (rpm is that less the limiter's bounce, for the rev counter)
+var _boost := 0.0      # turbo shaft speed, 0 (still) .. 1 (full boost)
+var _decel := 0.0      # the overrun: 1 when the wheels drive the engine with the throttle shut
+var _heat := 0.0       # a hot exhaust after a pull: pops come while it lasts
+var _bark := 0.0       # a pop due at the next firing (an upshift's ignition cut ending)
+var _bark_t := 0.0     # (a manual's: due when this runs out)
+var _lift_armed := false
 var _live := false
 var _speed := 0.0
 var _interior := false
-var quiet := false  # replay paused: engine silent
+var _cut := false
 
 # synth state
-var _ph := 0.0
-var _n1 := 0.0
-var _n2 := 0.0
-var _n3 := 0.0
-var _pop := 0.0
-var _pop_lp := 0.0
-var _tph := 0.0
-var _vol_s := 0.0
-var _load_s := 0.0
+var _ang := 0.0        # crank angle, degrees (720 a cycle), counted up from _base
+var _base := 0.0
+var _nxt := 0.0        # angle of the next firing
+var _si := 0           # which firing slot is next
+var _slot_ang := PackedFloat32Array()   # each firing's angle in the cycle
+var _slot_bank := PackedInt32Array()    # 0 left pipe, 1 right pipe, 2 both (one pipe heard on both sides)
+var _slot_amp := PackedFloat32Array()   # each cylinder's own strength (its manifold runner, its injector...)
+var _kon := PackedFloat32Array()        # a firing's pulse: [bank][sub-sample][frame]
+var _koff := PackedFloat32Array()       # a cylinder pumping air, throttle shut or ignition cut
+var _kmix := PackedFloat32Array()       # the two mixed for the present load
+var _kcut := PackedFloat32Array()       # a firing the limiter cuts: pumping only
+var _kmix_on := -1.0
+var _kmix_off := -1.0
+var _klen := 64
+var _carry := PackedFloat32Array()      # pulse and pop tails that run into the next buffer
+var _zero := PackedFloat32Array()
+var _hdr := PackedByteArray()
+var _ni := 0
+var _el := 0.0         # flow-noise burst of the left and right pipes (as heard: its front softened)...
+var _er := 0.0
+var _elt := 0.0        # ...and as struck
+var _ert := 0.0
+var _cg := 1.0         # this cycle's strength (a big cam's idle: some cycles weak, some strong)
+var _pacc := 0.0       # the overrun's pops: how near the next one is (it comes when this reaches _pnext)
+var _pnext := 1.0
 var _rpm_s := 900.0
-var _speed_s := 0.0
-var _decel := 0.0
-var _table_off := PackedFloat32Array()  # overrun: same engine, softer and hollower
-var _cyl := 4
-var _fire_i := -1      # cylinder that fired last, for per-firing variation
-var _fire_g := 1.0     # this firing's strength
-var _fire_gs := 1.0
-var _comb := PackedFloat32Array()  # exhaust pipe delay line
-var _comb_i := 0
-var _comb_lp := 0.0
-var _comb_d := 140
-var _cr_c := 1.0   # crank phasor (cos, sin) and its per-sample rotation
-var _cr_s := 0.0
-var _wh_c := 1.0   # gear whine phasor
-var _wh_s := 0.0
-var _shift_bark := 0.0
-var _st_d := PackedFloat32Array()  # short delay for stereo width
-var _st_i := 0
+var _vol_s := 0.0
+var _hunt := 0.0       # idle hunting clock, s (a big cam's idle wanders)...
+var _hf := 1.0         # ...and the revs' share of it
+var _queue_s := QUEUE
+var _skips := 0
+var _audible := false
+var _car := {}         # the car last set (set before the node was ready: applied again in _ready)
+
+# the guard: a thread that keeps the engine sound queued while the game's frame is stalled (a shader compiling, a
+# loading hitch on a phone), so a long frame does not empty the queue and cut the engine out (see _guard_loop)
+var _mx := Mutex.new() # (the synth's state: drive, set_car, _process and the guard take turns with it)
+var _guard: Thread
+var _guard_on := false
+var _pump_us := 0      # when _process last topped the queue up (usec)
+var _hold := false     # the game stalled past GUARD_MAX: the engine dies away (synth's volume heads for 0)
+var _guard_n := 0      # how many times the guard has topped the queue up
+var _npop := 0         # pops, crackles and barks fired (counted for the test)
+
+# the players around the engine, steered with the engine's own delay (see _snapshot)
+var _aux := {}         # name -> AudioStreamPlayer
+var _snaps: Array = []
+var _due: Array = []   # one-shots waiting for the engine sound queued before them: [usec, name, pitch, db]
 
 var _sfx := {}
 var _players: Array[AudioStreamPlayer] = []
@@ -77,7 +138,12 @@ var _scrub: AudioStreamPlayer    # ...and the rougher roar of a tyre fully sidew
 var _squeal_k := 0.0
 var _flutter := 0.0              # a slow random waver on the loudness, so the loops never sound like loops
 var _rng := RandomNumberGenerator.new()  # the sound's own noise: how much of it is made must never change the game's random numbers
+var _srng := RandomNumberGenerator.new() # (the tyres' own: set_squeal runs outside the synth's lock)
 
+## Made once per run and shared: the flow-noise table, the pops, the loops the aux players play.
+static var _noise := PackedFloat32Array()
+static var _pops: Array = []      # [PackedFloat32Array] big pops, then small crackles
+static var _loops := {}
 
 ## The SFX volume last set (set_volumes), and whether set_enabled has switched the SFX off: either one mutes the bus.
 static var _sfx_volume := 1.0
@@ -118,45 +184,61 @@ func _ready() -> void:
 		_bus = AudioServer.bus_count
 		AudioServer.add_bus(_bus)
 		AudioServer.set_bus_name(_bus, "Engine")
-		AudioServer.set_bus_send(_bus, "SFX")
-		var eq := AudioEffectEQ6.new()
-		eq.set_band_gain_db(0, 3.0)    # 32 Hz: chest thump
-		eq.set_band_gain_db(1, 6.0)    # 100 Hz: exhaust body
-		eq.set_band_gain_db(2, 2.0)    # 320 Hz
-		eq.set_band_gain_db(3, -1.0)   # 1 kHz
-		eq.set_band_gain_db(4, -5.0)   # 3.2 kHz
-		eq.set_band_gain_db(5, -14.0)  # 10 kHz: no fizz
-		AudioServer.add_bus_effect(_bus, eq)
-		_dist = AudioEffectDistortion.new()
-		_dist.mode = AudioEffectDistortion.MODE_OVERDRIVE
-		_dist.drive = 0.25
-		_dist.pre_gain = 0.0
-		_dist.post_gain = -3.0
-		_dist.keep_hf_hz = 6000.0
-		AudioServer.add_bus_effect(_bus, _dist)
-		_lp = AudioEffectLowPassFilter.new()
-		_lp.cutoff_hz = 2400.0
-		_lp.resonance = 0.65
-		AudioServer.add_bus_effect(_bus, _lp)
-		var comp := AudioEffectCompressor.new()
-		comp.threshold = -10.0
-		comp.ratio = 4.0
-		AudioServer.add_bus_effect(_bus, comp)
-	else:
-		_dist = AudioServer.get_bus_effect(_bus, 1) as AudioEffectDistortion
-		_lp = AudioServer.get_bus_effect(_bus, 2) as AudioEffectLowPassFilter
+	while AudioServer.get_bus_effect_count(_bus) > 0:
+		AudioServer.remove_bus_effect(_bus, 0)
+	# the car's exhaust and body (set per car in set_car): resonances, the pipe's echo, grit, the muffler
+	_eq = AudioEffectEQ21.new()
+	AudioServer.add_bus_effect(_bus, _eq)
+	_pipe = AudioEffectDelay.new()
+	_pipe.dry = 1.0
+	_pipe.tap1_active = false
+	_pipe.tap2_active = false
+	_pipe.feedback_active = true
+	AudioServer.add_bus_effect(_bus, _pipe)
+	_dist = AudioEffectDistortion.new()
+	_dist.mode = AudioEffectDistortion.MODE_OVERDRIVE
+	_dist.pre_gain = 0.0
+	_dist.keep_hf_hz = 8000.0
+	AudioServer.add_bus_effect(_bus, _dist)
+	_lp = AudioEffectLowPassFilter.new()
+	AudioServer.add_bus_effect(_bus, _lp)
+	var comp := AudioEffectCompressor.new()
+	comp.threshold = -6.0
+	comp.ratio = 4.0
+	comp.attack_us = 500.0
+	comp.release_ms = 120.0
+	AudioServer.add_bus_effect(_bus, comp)
+	# the cockpit (set_interior): the boom of the low orders kept, the top of the note and the pipe's rasp taken away,
+	# quieter overall; its gains are the EQ's, eased in on top of the car's own (an effect switched on would click)
+	_cab_eq = PackedFloat32Array()
+	for f in EQ_HZ:
+		var u := clampf(log(f / 31.25) / log(2.0), 0.0, 9.0)   # (octaves above the first cabin band)
+		var k := mini(int(u), 8)
+		_cab_eq.append(lerpf(CABIN_DB[k], CABIN_DB[k + 1], u - k))
+	var lim := AudioEffectHardLimiter.new()   # (a pop's or a blip's peak held under full scale: never a clip)
+	lim.ceiling_db = -1.0
+	lim.release = 0.05
+	AudioServer.add_bus_effect(_bus, lim)
 	AudioServer.set_bus_send(_bus, "SFX")  # (the engine is part of the driving's loudness)
 
+	_shared()
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = RATE
-	gen.buffer_length = 0.1
+	gen.buffer_length = 0.25
 	_player = AudioStreamPlayer.new()
 	_player.stream = gen
 	_player.bus = "Engine"
-	_player.volume_db = -2.0
 	add_child(_player)
 	_player.play()
 	_pb = _player.get_stream_playback() as AudioStreamGeneratorPlayback
+	_cap = _pb.get_frames_available()
+	for k in ["whistle", "hiss", "wind", "road", "whine", "ev1", "ev2", "ev3"]:
+		var p := AudioStreamPlayer.new()
+		p.stream = _loops[{"whistle": "sine", "whine": "sine", "ev1": "sine", "ev2": "sine", "ev3": "sine"}.get(k, k)]
+		p.bus = "SFX"
+		p.volume_db = -80.0
+		add_child(p)
+		_aux[k] = p
 	for i in 6:
 		var p := AudioStreamPlayer.new()
 		p.bus = "SFX"
@@ -169,6 +251,7 @@ func _ready() -> void:
 	_sfx["tick"] = _make_tick()
 	_sfx["chime"] = _make_chime()
 	_sfx["blowoff"] = _make_blowoff()
+	_sfx["flutter"] = _make_flutter()
 	_sfx["siren"] = _make_siren()
 	_sfx["glass"] = _make_glass()
 	_squeal = AudioStreamPlayer.new()
@@ -181,8 +264,67 @@ func _ready() -> void:
 	_scrub.volume_db = -60.0
 	_scrub.bus = "SFX"
 	add_child(_scrub)
-	if _eng.is_empty():
-		set_car(Data.CARS[0])
+	# (a car set before the node was in the tree had no bus or players yet: it is set again now, in full)
+	set_car(Data.CARS[0] if _car.is_empty() else _car)
+
+
+func _enter_tree() -> void:
+	_guard_start()
+
+
+func _guard_start() -> void:
+	if _guard == null:
+		_guard_on = true
+		_guard = Thread.new()
+		_guard.start(_guard_loop)
+
+
+func _exit_tree() -> void:
+	_guard_stop()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_guard_stop()
+
+
+func _guard_stop() -> void:
+	if _guard != null:
+		_guard_on = false
+		_guard.wait_to_finish()
+		_guard = null
+
+
+## The guard: if the game's frame is late (_process has not topped the queue up for STALL) while the engine
+## is heard, it tops the queue up itself from the last drive state, so a stalled frame (a shader compiling, a loading
+## hitch) does not cut the engine out: the queue stays at QUEUE, so the pedal's lag does not grow. Past GUARD_MAX the
+## game is stalled, not slow: the engine dies away (as a paused replay's does) until _process is back, and fades in.
+## It never runs while nobody hears the engine (the garage, the sound off, the pause: the same rules as _process).
+func _guard_loop() -> void:
+	var wait := 10
+	while _guard_on:
+		OS.delay_msec(wait)
+		wait = 50   # (nobody hears the engine, or no engine sound is queued: look again now and then)
+		if not _audible or _ev or _pb == null or _pump_us == 0:
+			continue
+		var late := (Time.get_ticks_usec() - _pump_us) / 1e6
+		if late < STALL:
+			# (asleep till the frame would be STALL late: about 30 wakes a second while the game runs smoothly)
+			wait = clampi(int((STALL - late) * 1000.0) + 1, 2, 40)
+			continue
+		wait = 10
+		_mx.lock()
+		if _guard_on and _audible and not _sfx_off and not AudioServer.is_bus_mute(0) \
+				and (Time.get_ticks_usec() - _pump_us) / 1e6 >= STALL:
+			_hold = late > GUARD_MAX
+			var queued := _cap - _pb.get_frames_available()
+			var want := int(_queue_s * RATE) - queued
+			if want > 256 and not (_hold and _vol_s < 0.001):
+				_pb.push_buffer(synth(want))
+				_guard_n += 1
+			elif _hold and _vol_s < 0.001:
+				wait = 50   # (died away in a long stall, or the app is in the background: look again now and then)
+		_mx.unlock()
 
 
 ## Everything on the SFX bus on or off: the game's sound setting, and the garage (no engine drone there). The Music bus is
@@ -193,83 +335,399 @@ func set_enabled(on: bool) -> void:
 	_mute_sfx()
 
 
+## The tables every engine shares, made once per run: a table of flow noise (read from a random place at each firing,
+## so it never repeats audibly), the pops and crackles, and the loops of the aux players.
+func _shared() -> void:
+	if not _noise.is_empty():
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7151
+	_noise.resize(2 * NOISE_N)
+	var lp := 0.0
+	var hp := 0.0
+	var hp2 := 0.0
+	var lp2 := 0.0
+	for i in 2 * NOISE_N:
+		var z := rng.randf() * 2.0 - 1.0
+		if i < NOISE_N:
+			# the rush of gas through the pipe under load: the top octave softened, and steeply little under about 1 kHz
+			# (lower down the pulses themselves are the sound; noise there would smear the engine's orders)
+			lp += 0.6 * (z - lp)
+			hp += 0.3 * (lp - hp)
+			hp2 += 0.3 * ((lp - hp) - hp2)
+			_noise[i] = (lp - hp - hp2) * 2.6
+		else:
+			lp += 0.3 * (z - lp)    # (the second half darker: the breath of the overrun and the idle, under 1 kHz)
+			lp2 += 0.3 * (lp - lp2)
+			hp += 0.05 * (lp2 - hp)
+			_noise[i] = (lp2 - hp) * 2.6
+	# pops: the bang of fuel lighting in the pipe. A front over a fraction of a millisecond (a bang, not a click), a
+	# short roar of noise and the pipe's boom; the big ones longer, with a second kick; the crackles shorter
+	for v in 12:
+		var big := v < 6
+		var n := int(RATE * (rng.randf_range(0.025, 0.04) if big else rng.randf_range(0.01, 0.018)))
+		var p := PackedFloat32Array()
+		p.resize(mini(n, TAIL - 8))
+		var tau := (rng.randf_range(0.006, 0.011) if big else rng.randf_range(0.003, 0.005)) * RATE
+		var atk := (0.001 if big else 0.0005) * RATE
+		var kick := int(rng.randf_range(0.005, 0.01) * RATE) if big else -1
+		var boom := rng.randf_range(110.0, 220.0) / RATE
+		var nl := 0.0
+		var nl2 := 0.0
+		var pk := 0.0
+		for i in p.size():
+			var t := float(i)
+			var e := exp(-t / tau) * (1.0 - exp(-t / atk))
+			if kick > 0 and i >= kick:
+				e += 0.55 * exp(-(t - kick) / (tau * 1.3)) * (1.0 - exp(-(t - kick) / atk))
+			nl += 0.28 * (rng.randf() * 2.0 - 1.0 - nl)
+			nl2 += 0.28 * (nl - nl2)
+			p[i] = (3.0 * nl2 + (0.6 if big else 0.25) * sin(TAU * boom * t)) * e
+			pk = maxf(pk, absf(p[i]))
+		var m := int(0.004 * RATE)   # (and it dies away at its end, never stops on a step)
+		for i in p.size():
+			p[i] /= maxf(pk, 1e-6)
+			if i >= p.size() - m:
+				p[i] *= 0.5 + 0.5 * cos(PI * float(i - (p.size() - m)) / m)
+		_pops.append(p)
+	_loops["sine"] = _loop_sine(1000.0)
+	# turbo: air rushing through the compressor, a whoosh from about 700 Hz that falls away above 4 kHz (and played at
+	# most 1.1 times up, so hardly any of it reaches above 11 kHz, where it would only fizz)
+	# (each loop a few seconds long and none the same length, so on a long straight no pattern in the noise repeats
+	# that the ear could catch: the loops' lengths share no short common period)
+	_loops["hiss"] = _loop_noise(rng, 0.8, 0.18, 3, 2.3)
+	_loops["wind"] = _loop_noise(rng, 0.35, 0.05, 2, 2.9)   # wind over the body
+	_loops["road"] = _loop_noise(rng, 0.5, 0.06, 2, 3.7)    # tyres on the road: a roar from a few hundred Hz up
+	_loops["ehiss"] = _loop_noise(rng, 0.9, 0.18, 2, 1.7)   # an electric car's inverter and pumps: a brighter hiss
+	# two turbos never spin at quite the same speed, nor do four: their whistles beat (1000 Hz at pitch 1, like "sine")
+	_loops["whistle2"] = _loop_tones([1000.0, 1008.0])
+	_loops["whistle4"] = _loop_tones([1000.0, 1021.0, 982.0, 1037.0])
+
+
+func _loop_sine(hz: float) -> AudioStreamWAV:
+	var n := int(RATE / hz) * 40   # (a whole number of cycles: it loops without a click)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var f := 40.0 / n
+	for i in n:
+		buf[i] = sin(TAU * f * i) * 0.5
+	var w := _wav(buf)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
+
+
+## A second of tones, each a whole number of Hz (so it loops without a click), the first at full strength and the
+## others at half, as loud overall as the single tone of "sine".
+func _loop_tones(hz: Array) -> AudioStreamWAV:
+	var n := int(RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var e := 0.0
+	for i in n:
+		var y := 0.0
+		for j in hz.size():
+			y += sin(TAU * float(hz[j]) * i / RATE) * (1.0 if j == 0 else 0.5)
+		buf[i] = y
+		e += y * y
+	var g := 0.5 * sqrt(0.5) / sqrt(e / n)
+	for i in n:
+		buf[i] *= g
+	var w := _wav(buf)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
+
+
+## `secs` of noise between one-pole filters (poles low-passes of k_lo, then a high-pass of k_hi), its ends blended so
+## it loops.
+func _loop_noise(rng: RandomNumberGenerator, k_lo: float, k_hi: float, poles: int, secs: float) -> AudioStreamWAV:
+	var n := int(RATE * secs)
+	var m := int(RATE * 0.05)
+	var buf := PackedFloat32Array()
+	buf.resize(n + m)
+	var l1 := 0.0
+	var l2 := 0.0
+	var l3 := 0.0
+	var c := 0.0
+	var pk := 0.0
+	for i in n + m:
+		l1 += k_lo * (rng.randf() * 2.0 - 1.0 - l1)
+		l2 += k_lo * (l1 - l2)
+		var b := l2
+		if poles > 2:
+			l3 += k_lo * (l2 - l3)
+			b = l3
+		c += k_hi * (b - c)
+		buf[i] = b - c
+		pk = maxf(pk, absf(b - c))
+	for i in m:
+		var k := float(i) / m
+		buf[i] = buf[i] * k + buf[n + i] * (1.0 - k)
+	buf.resize(n)
+	for i in n:
+		buf[i] *= 0.5 / pk
+	var w := _wav(buf)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
+
+
+## The car's voice: its engine dict with every default filled in.
+##   cyl, layout      cylinders and their arrangement: i3 i4 i5 i6 v6 b6 (flat six) v8x (crossplane V8) v8f
+##                    (flat-plane V8) v10 v12 w16, or ev (electric)
+##   idle, redline    rpm
+##   body             Hz, dB: the exhaust's low resonance (muffler body, tailpipe), where a real system booms
+##   tone             [[Hz, dB], ...]: its other resonances (pipe modes, a resonator, the intake box, the body)
+##   muffle           Hz: the muffler's low-pass (a quiet road car low, an open race pipe high)
+##   slope            dB per octave the note falls away above the body (a muffled car steep, an open pipe gentle)
+##   pipe             [ms, dB]: the pipe's echo (a resonant comb at 1000/ms Hz), dB < -60 for none
+##   ring             [Hz, amount]: the header's ring in each pulse (the bright, metallic part of the note)
+##   crack            0..1: how sharp a pulse's front is on throttle (an open exhaust 1, a turbo's muffled 0.3)
+##   skew             ms: the right bank's pipe longer than the left's (V and flat engines with two pipes)
+##   rasp             flow noise with each pulse; hiss: the steady part of it
+##   rough            cycle-to-cycle variation of each firing; cylvar: fixed differences between cylinders
+##   lope             a big cam's idle: weak and strong cycles, the idle hunting
+##   cam              rpm where a variable cam opens up the intake (0: none); cam_hz, cam_db: the intake band's step
+##   pops             overrun pops and crackles per second at full heat; bark: an upshift's ignition-cut pop
+##   shift            "cut" (ignition cut, a crack), "quick" (a dual-clutch's), "soft" (smooth), "auto" (a slur)
+##   limiter          "hard" (fuel cut, bouncing) or "soft"
+##   turbo            0, or [count, lag s, whistle Hz low, high, whistle level, lift-off: "bov" | "flutter"]
+##   whine            straight-cut gear whine level
+##   level            dB: how loud the car is against the others
+func _voice(e: Dictionary) -> Dictionary:
+	var v := {"cyl": 4, "layout": "i4", "idle": 850, "redline": 7000, "body": [120.0, 6.0], "tone": [],
+		"muffle": 3000.0, "slope": -4.0, "pipe": [4.0, -70.0], "ring": [1400.0, 0.3], "crack": 0.6, "skew": 0.0, "rasp": 0.35,
+		"hiss": 0.1, "rough": 0.06, "cylvar": 0.04, "lope": 0.0, "cam": 0, "cam_hz": 1400.0, "cam_db": 6.0, "pops": 0.0, "bark": 0.0,
+		"shift": "soft", "limiter": "soft", "turbo": 0, "whine": 0.0, "level": 0.0}
+	for k in e:
+		v[k] = e[k]
+	return v
+
+
 ## Load the engine character of a car from Data.CARS.
 func set_car(car: Dictionary) -> void:
+	_mx.lock()
+	_set_car(car)
+	_mx.unlock()
+
+
+func _set_car(car: Dictionary) -> void:
+	_car = car
 	_eng = car.engine
-	redline = float(_eng.redline)
-	rpm = float(_eng.idle)
+	_v = _voice(_eng)
+	_ev = String(_v.layout) == "ev"
+	redline = float(_v.redline)
+	rpm = 0.0 if _ev else float(_v.idle)
+	_rc = rpm
 	_rpm_s = rpm
+	_lim_on = false
+	_lim_ph = 0.0
+	_hf = 1.0
+	_cg = 1.0
+	_pacc = 0.0
 	gear = 1
 	_fresh = true
-	_cyl = int(_eng.cyl)
-	_build_table(_cyl, float(_eng.res), float(_eng.decay), float(_eng.var), float(_eng.uneven), hash(car.id))
-	var on := _table.duplicate()
-	var env_on := _env.duplicate()
-	# overrun table: weaker combustion, lower resonance, so lifting off sounds hollow
-	_build_table(_cyl, float(_eng.res) * 0.72, float(_eng.decay) * 1.5, float(_eng.var) * 1.6, float(_eng.uneven), hash(car.id))
-	_table_off = _table
-	_table = on
-	_env = env_on
-	# exhaust length sets where the pipe resonates (bigger engines, longer pipes)
-	_comb_d = int(RATE * (0.0045 + 0.00035 * _cyl + float(hash(car.id) % 100) * 0.00002))
-	_comb.resize(_comb_d)
-	_comb.fill(0.0)
-	_comb_i = 0
-	_st_d.resize(17)
-	_st_d.fill(0.0)
+	_shift_t = 0.0
+	_blip_t = 0.0
+	_cut_t = 0.0
+	_cut = false
+	_bark = 0.0
+	_bark_t = 0.0
+	_boost = 0.0
+	_heat = 0.0
+	_lift_armed = false
+	_due.clear()
+	_snaps.clear()   # (the last car's drive must not steer this one's players: an electric whine at its revs)
+	_firing(String(_v.layout), int(_v.cyl), hash(car.id))
+	_kernels(hash(car.id))
+	# (the last car's pulses ring out, the new one fades in: a switch while it is heard never clicks)
+	if _carry.size() != 2 * TAIL:
+		_carry = PackedFloat32Array()
+		_carry.resize(2 * TAIL)
+	_vol_s = 0.0
+	_si = 0
+	_base = 0.0
+	_ang = 0.0
+	_nxt = _slot_ang[0] if _slot_ang.size() > 0 else 1e9
+	_el = 0.0
+	_er = 0.0
+	_elt = 0.0
+	_ert = 0.0
+	_bus_for_car()
+	if _aux.is_empty():
+		return   # (not in the tree yet: _ready sets the car again, with its bus and players)
+	for k in _aux:
+		(_aux[k] as AudioStreamPlayer).stop()
+	# (one whistle per turbo, and an electric car's hiss is its inverter's, not a compressor's)
+	var nt := int((_v.turbo as Array)[0]) if _v.turbo is Array and not (_v.turbo as Array).is_empty() else 1
+	(_aux["whistle"] as AudioStreamPlayer).stream = _loops[{2: "whistle2", 4: "whistle4"}.get(nt, "sine")]
+	(_aux["hiss"] as AudioStreamPlayer).stream = _loops["ehiss" if _ev else "hiss"]
 
 
-func _build_table(cyl: int, res: float, decay: float, variance: float, uneven: float, seed: int) -> void:
+## The cylinders' firing angles (degrees in the 720 of a four-stroke cycle) and which pipe each one's pulse leaves by.
+func _firing(layout: String, cyl: int, seed: int) -> void:
+	_slot_ang = PackedFloat32Array()
+	_slot_bank = PackedInt32Array()
+	_slot_amp = PackedFloat32Array()
+	if layout == "ev" or cyl <= 0:
+		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	_table = PackedFloat32Array()
-	_env = PackedFloat32Array()
-	_table.resize(TABLE)
-	_env.resize(TABLE)
-	_table.fill(0.0)
-	var offsets: Array[float] = []
-	var amps: Array[float] = []
-	for k in cyl:
-		var off := float(k) / cyl
-		# alternate early/late firing on "banks" for an uneven V-engine burble
-		off += uneven * (0.5 if k % 2 == 0 else -0.5) / cyl * rng.randf_range(0.6, 1.0)
-		offsets.append(off)
-		amps.append(1.0 + variance * rng.randf_range(-1.0, 1.0))
-	for j in TABLE:
-		var t := float(j) / TABLE
-		var s := 0.0
+	var cv := float(_v.cylvar)
+	if layout == "v8x":
+		# crossplane V8, firing order 1-8-4-3-6-5-7-2, odd cylinders on the left bank: each bank fires at 90, 180, 270
+		# and 180 degree gaps, which is the burble
+		var order := [1, 8, 4, 3, 6, 5, 7, 2]
+		for k in 8:
+			_slot_ang.append(90.0 * k)
+			_slot_bank.append(0 if int(order[k]) % 2 == 1 else 1)
+	else:
+		var gap := 720.0 / cyl
 		for k in cyl:
-			var tp := fposmod(t - offsets[k], 1.0) * cyl  # time since this cylinder fired, in firing intervals
-			if tp < 3.0:
-				var e := exp(-tp * decay)
-				s += amps[k] * (e * sin(TAU * res * tp + 0.4) + 0.9 * exp(-tp * decay * 2.6))
-		_table[j] = s
-	# remove DC, normalise
-	var mean := 0.0
-	for j in TABLE:
-		mean += _table[j]
-	mean /= TABLE
-	var peak := 0.0001
-	for j in TABLE:
-		_table[j] -= mean
-		peak = maxf(peak, absf(_table[j]))
-	for j in TABLE:
-		_table[j] /= peak
-	# smoothed pulse envelope, used to modulate exhaust rasp
-	var acc := 0.0
-	for _round in 2:
-		for j in TABLE:
-			acc += 0.02 * (absf(_table[j]) - acc)
-			_env[j] = acc
+			_slot_ang.append(gap * k)
+			# inline engines have one pipe (heard on both sides); the others alternate banks, each bank firing evenly
+			_slot_bank.append(2 if layout in ["i3", "i4", "i5", "i6"] else k % 2)
+	var bd := clampf(float(_v.skew) / 0.5, 0.0, 1.0)
+	for k in cyl:
+		var a := 1.0 + cv * rng.randf_range(-1.0, 1.0)
+		if layout == "v8x":
+			# a crossplane bank's uneven gaps: a pulse that follows its bank-mate by 90 degrees runs into that one's
+			# pressure and comes out weaker, one that follows by 270 has the pipe to itself. That, and the two banks'
+			# pipes not alike, is the burble (the half orders and orders 1 to 3 under the firing order)
+			var prev := k - 1
+			while _slot_bank[(prev + 8) % 8] != _slot_bank[k]:
+				prev -= 1
+			var gap := float(_slot_ang[k]) - float(_slot_ang[(prev + 8) % 8]) + (720.0 if prev < 0 else 0.0)
+			a *= 1.0 + 0.3 * (gap - 180.0) / 90.0
+			if _slot_bank[k] == 1:
+				a *= 1.0 - 0.2 * bd
+		_slot_amp.append(a)
 
 
-func _rpm_for(v: float, top: float, g: int) -> float:
-	return v / maxf(top, 1.0) * redline * 0.93 * RATIOS[g - 1] / RATIOS[RATIOS.size() - 1]
+## A firing's pulse at each sub-sample start, for each pipe, on throttle (_kon) and pumping (_koff). Fixed in time, not
+## in crank angle: so its spectrum, and the ring of the header in it, stay at the same Hz at any revs.
+func _kernels(seed: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed + 11
+	var cyl := maxi(1, int(_v.cyl))
+	_klen = 80 if cyl <= 6 else (64 if cyl <= 10 else 48)
+	var n := 2 * OVS * _klen
+	_kon = PackedFloat32Array()
+	_kon.resize(n)
+	_koff = PackedFloat32Array()
+	_koff.resize(n)
+	_kmix = PackedFloat32Array()
+	_kmix.resize(n)
+	_kcut = PackedFloat32Array()
+	_kcut.resize(n)
+	_kmix_on = -1.0
+	var ring: Array = _v.ring
+	var crack := float(_v.crack)
+	# the push of gas when the exhaust valve opens: a quick rise (quicker with crack: an open exhaust's pulse has the
+	# brighter front) and a decay; above about 2 kHz a pulse is noise, not a tone (the flow noise in synth), so the
+	# tone stops there. The pumping pulse is slower and weaker, and its echo makes it hollow.
+	var rise := (0.32 - 0.22 * crack) * 0.001 * RATE
+	var dec := (1.0 - 0.5 * crack) * 0.001 * RATE
+	var c0 := ceilf(3.0 * rise) + 1.0
+	var fade := 0.3 * _klen
+	# the right bank's pipe, the longer one (skew), has its echo later and its ring a little apart; with no skew the
+	# two banks sound alike, as a flat-plane V8's or a V12's do through their merged pipes
+	var bd := clampf(float(_v.skew) / 0.5, 0.0, 1.0)
+	var rd0 := rng.randf_range(0.0, 6.0)
+	for b in 2:
+		var fr := float(ring[0]) * (1.0 + 0.04 * bd * b) / RATE
+		var rd := (0.0008 + 0.0006 * bd * b) * RATE + rd0   # an echo off the collector
+		for q in OVS:
+			var o := (b * OVS + q) * _klen
+			for j in _klen:
+				var t := float(j) + float(q) / OVS - c0
+				var on := _pulse(t, rise, dec) - 0.35 * _pulse(t - rd, rise * 1.5, dec)
+				var off := 0.4 * (_pulse(t, rise * 2.5, dec * 1.6) - 0.85 * _pulse(t - rd * 1.6, rise * 2.5, dec * 1.6))
+				if t > 0.0:
+					var e := exp(-t / (0.0011 * RATE)) * minf(1.0, t / 3.0)
+					on += float(ring[1]) * 0.25 * e * sin(TAU * fr * t)
+					off += 0.06 * float(ring[1]) * exp(-t / (0.0007 * RATE)) * sin(TAU * fr * 0.7 * t)
+				var tail := minf(1.0, float(_klen - 1 - j) / fade)   # (the end faded, so no pulse ends on a step)
+				_kon[o + j] = on * tail
+				_koff[o + j] = off * tail
 
 
-## Cockpit view: the engine is heard through the bulkhead, darker and closer.
+## A pulse of unit area peaking at t = 0 (frames): a half-Gaussian rise of width `rise`, an exponential decay `dec`.
+static func _pulse(t: float, rise: float, dec: float) -> float:
+	var area := rise * 1.2533 + dec
+	if t < 0.0:
+		return exp(-0.5 * t * t / (rise * rise)) / area if t > -4.0 * rise else 0.0
+	return exp(-t / dec) / area
+
+
+## The car's exhaust and body on the Engine bus: its resonances (EQ), the pipe's echo, the muffler.
+func _bus_for_car() -> void:
+	if _eq == null:
+		return
+	var body: Array = _v.body
+	var lb := log(float(body[0])) / log(2.0)
+	var muffle := float(_v.muffle)
+	_cam_band = -1
+	_cam_up = 0.0
+	_eq_car.resize(EQ_HZ.size())
+	for b in EQ_HZ.size():
+		var f: float = EQ_HZ[b]
+		var lf := log(f) / log(2.0)
+		var g := float(body[1]) * exp(-0.5 * pow((lf - lb) / 0.6, 2.0))
+		for t in _v.tone:
+			g += float(t[1]) * exp(-0.5 * pow((lf - log(float(t[0])) / log(2.0)) / 0.4, 2.0))
+		if lf > lb:
+			g += float(_v.slope) * (lf - lb)           # (a pipe's sound falls away above its body...)
+		if f < float(body[0]) * 0.6:
+			g -= 12.0 * (lb - 0.737 - lf)              # (...and it carries little under it)
+		if f > muffle:
+			g -= 9.0 * log(f / muffle) / log(2.0)      # (the muffler's packing)
+		if _ev:
+			g = -60.0
+		g = clampf(g, -40.0, 18.0)
+		_eq_car[b] = g
+		if absf(log(f / float(_v.cam_hz))) < log(2.0) * 0.25:
+			_cam_band = b
+	_eq_apply()
+	var pipe: Array = _v.pipe
+	var echo := float(pipe[1]) > -60.0 and not _ev
+	AudioServer.set_bus_effect_enabled(_bus, 1, echo)
+	if echo:
+		_pipe.feedback_delay_ms = float(pipe[0])
+		_pipe.feedback_level_db = float(pipe[1])
+		_pipe.feedback_lowpass = 3200.0
+	_lp.resonance = 0.8
+	_set_lp()
+
+
+## The EQ's bands: the car's own gains, its cam's intake step, and the cockpit's share of the cabin's.
+func _eq_apply() -> void:
+	if _eq == null or _eq_car.size() != EQ_HZ.size():
+		return
+	for b in EQ_HZ.size():
+		_eq.set_band_gain_db(b, _eq_car[b] + (_cam_up if b == _cam_band else 0.0) + _cab * _cab_eq[b])
+
+
+## The muffler's low-pass, lower in the cockpit (eased with the cabin's gains: from LP_OUT to LP_CAB times its Hz).
+func _set_lp() -> void:
+	if _lp:
+		_lp.cutoff_hz = float(_v.get("muffle", 3000.0)) * LP_OUT * pow(LP_CAB / LP_OUT, _cab)
+
+
+## Cockpit view: the engine is heard through the bulkhead, darker and closer (eased in over CAB_S by _process).
 func set_interior(on: bool) -> void:
 	_interior = on
+
+
+## The cockpit's share eased towards the view's, over CAB_S (at once while nothing is heard).
+func _ease_cabin(delta: float) -> void:
+	var to := 1.0 if _interior else 0.0
+	if _cab == to:
+		return
+	_cab = move_toward(_cab, to, delta / CAB_S) if _audible else to
+	_eq_apply()
+	_set_lp()
 
 
 ## How hard the tyres are sliding, 0 (gripping) .. 1 (fully sideways, or spinning), at `v` m/s. A tyre screeches most
@@ -284,7 +742,7 @@ func set_squeal(k: float, dt: float, v := 25.0) -> void:
 			if pl.playing:
 				pl.stop()
 		return
-	_flutter = lerpf(_flutter, _rng.randf_range(-1.0, 1.0), minf(1.0, dt * 3.0))
+	_flutter = lerpf(_flutter, _srng.randf_range(-1.0, 1.0), minf(1.0, dt * 3.0))
 	var sp := clampf(v / 35.0, 0.25, 1.15)
 	var screech := smoothstep(0.03, 0.35, _squeal_k) * (1.0 - 0.35 * smoothstep(0.6, 1.0, _squeal_k)) * sp
 	var scrub := smoothstep(0.35, 1.0, _squeal_k) * sp
@@ -296,20 +754,34 @@ func set_squeal(k: float, dt: float, v := 25.0) -> void:
 				pl.stop()
 			continue
 		if not pl.playing:
-			pl.play(_rng.randf() * 1.5)   # (from somewhere in the loop: never the same start twice)
+			pl.play(_srng.randf() * 1.5)   # (from somewhere in the loop: never the same start twice)
 		pl.volume_db = linear_to_db(vol)
 	_squeal.pitch_scale = 0.9 + 0.12 * _squeal_k + 0.1 * (sp - 0.7) + 0.015 * _flutter
 	_scrub.pitch_scale = 0.75 + 0.35 * sp
+
+
+func _rpm_for(v: float, top: float, g: int) -> float:
+	return v / maxf(top, 1.0) * redline * 0.93 * RATIOS[g - 1] / RATIOS[RATIOS.size() - 1]
 
 
 ## Called every frame with the player's speed and pedals.
 func drive(v: float, top: float, gas: bool, brake: bool, live: bool, dt: float) -> void:
 	if _eng.is_empty():
 		return
+	_mx.lock()
+	_drive(v, top, gas, brake, live, dt)
+	_mx.unlock()
+
+
+func _drive(v: float, top: float, gas: bool, brake: bool, live: bool, dt: float) -> void:
 	_live = live
 	_speed = v
-	var idle := float(_eng.idle)
+	if _ev:
+		_drive_ev(v, top, gas, brake, dt)
+		return
+	var idle := float(_v.idle)
 	var n := RATIOS.size()
+	var style := String(_v.shift)
 	if _fresh:
 		# a run starts at speed: in the gear a driver would be in for it, not in first at the limiter until the gas
 		# was pressed (it showed GEAR 1 at 86 km/h with the rev bar in the red)
@@ -317,219 +789,496 @@ func drive(v: float, top: float, gas: bool, brake: bool, live: bool, dt: float) 
 		gear = 1
 		while gear < n and _rpm_for(v, top, gear) > redline * 0.8:
 			gear += 1
-		rpm = clampf(_rpm_for(v, top, gear), idle, redline)
-		_rpm_s = rpm
+		_rc = clampf(_rpm_for(v, top, gear), idle, redline)
+		_rpm_s = _rc
 	var prev_gear := gear
+	if _cut_t > 0.0:
+		_cut_t -= dt
+		if _cut_t <= 0.0 and gas:
+			_bark = float(_v.bark)   # the cut ends: the fuel it left in the pipe lights
+	if _bark_t > 0.0:
+		_bark_t -= dt
+		if _bark_t <= 0.0:
+			_bark = float(_v.bark)
 	if _shift_t > 0.0:
 		_shift_t -= dt
 	else:
 		# (up a gear near the limiter under power, or off the throttle when it would over-rev, as an automatic does)
 		if gear < n and _rpm_for(v, top, gear) > redline * 0.95 and (gas or _rpm_for(v, top, gear) > redline * 1.02):
 			gear += 1
-			_shift_t = 0.24
-			_shift_bark = float(_eng.get("pops", 0.5))  # ignition cut on the upshift
+			_shift_t = {"cut": 0.15, "quick": 0.13, "soft": 0.26, "auto": 0.42}.get(style, 0.26)
+			if gas and (style == "cut" or (style == "quick" and float(_v.bark) > 0.0)):
+				_cut_t = 0.085 if style == "cut" else 0.05   # flat out: the ignition is cut for the shift
+			elif gas and style == "soft":
+				_bark_t = 0.08   # (a manual's lift: the hot pipe pops as the throttle shuts and the clutch goes down)
 		elif gear > 1 and _rpm_for(v, top, gear) < redline * 0.42:
 			gear -= 1
-			_shift_t = 0.16
+			_shift_t = 0.16 if style != "auto" else 0.3
 			if brake or not gas:
-				_blip_t = 0.14
-	if gear > prev_gear and _eng.turbo and _boost > 0.4:
-		play("blowoff", _rng.randf_range(0.95, 1.08), -6.0)
+				_blip_t = 0.14 if style != "auto" else 0.08   # (an automatic matches the revs too, gently)
+	var turbo: Array = _v.turbo if _v.turbo is Array else []
+	if gear > prev_gear and style == "soft" and gas and not turbo.is_empty() and _boost > 0.45:
+		_lift_off(turbo)   # (a manual's shift shuts the throttle on boost; a dual-clutch or an automatic does not)
 	var target := _rpm_for(v, top, gear)
-	if gear == 1 and v < 7.0:
-		target = maxf(target, idle + (1900.0 if gas else 0.0) * (1.0 - v / 7.0))  # clutch slip
+	if gear == 1 and v < 9.0:
+		# pulling away: the clutch slips and holds the revs until the wheels catch up with them
+		var launch := idle + (1900.0 if gas else 0.0)
+		target = maxf(target, lerpf(launch, target, clampf(v / 9.0, 0.0, 1.0)))
 	target = clampf(target, idle, redline)
-	var k := 1.0 - exp(-dt * (7.0 if _shift_t > 0.0 else 16.0))
+	var rate := 16.0
+	if _shift_t > 0.0:
+		rate = {"cut": 18.0, "quick": 20.0, "soft": 9.0, "auto": 5.0}.get(style, 9.0)
 	if _blip_t > 0.0:
 		_blip_t -= dt
 		target = minf(redline, target + 900.0)
-	rpm = lerpf(rpm, target, k)
+	_rc = lerpf(_rc, target, 1.0 - exp(-dt * rate))
 	var want_load := 1.0 if gas else 0.0
-	if _shift_t > 0.1:
-		want_load = 0.0  # throttle lifted during the shift
+	if _shift_t > 0.08 and style in ["soft", "auto"]:
+		want_load = 0.2 if style == "soft" else 0.6   # (the torque eased off for the shift)
+	elif _shift_t > 0.1 and not gas:
+		want_load = 0.0
 	if _blip_t > 0.0:
 		want_load = 0.7
-	if gas and rpm > redline * 0.985:
-		_limiter_t += dt
-		if fmod(_limiter_t, 0.09) < 0.04:
-			want_load = 0.0
+	# the limiter: a hard one cuts the fuel until the revs fall, and they bounce off it; a soft one skips some
+	# firings. synth cuts on its own clock (so the cut comes at a steady rate, not at the frame rate's whim); the rev
+	# counter shows the bounce
+	_lim_on = gas and target >= redline * 0.995 and _shift_t <= 0.0
+	var bounce := 0.0
+	if _lim_on:
+		_rc = minf(_rc, redline)
+		var lim: Array = _limiter()
+		var per: float = lim[0]
+		var duty: float = lim[1]
+		var ph := fmod(_lim_ph, per) / per
+		bounce = float(lim[2]) * redline * (ph / duty if ph < duty else (1.0 - ph) / (1.0 - duty))
+	# a big cam's idle hunts slowly up and down (in the revs themselves: the rev counter shows it too)
+	var ni := clampf(1.0 - (_rc - idle) / (idle * 0.6), 0.0, 1.0) * (1.0 - _load)
+	_hunt += dt
+	_hf = 1.0 + 0.006 * float(_v.lope) * ni * (sin(TAU * 0.7 * _hunt) + 0.5 * sin(TAU * 0.43 * _hunt + 1.0))
+	rpm = _rc * _hf - bounce
+	_cut = _cut_t > 0.0
 	_load = lerpf(_load, want_load, 1.0 - exp(-dt * 14.0))
-	_decel = 1.0 if (not gas and rpm > redline * 0.42 and _shift_t <= 0.0) else 0.0
-	if _eng.turbo:
-		var bt := clampf((rpm / redline - 0.3) * 1.6, 0.0, 1.0) * _load
-		_boost = lerpf(_boost, bt, 1.0 - exp(-dt * (2.5 if bt > _boost else 6.0)))
-	# bus colour: more grit and brightness with load and revs
-	var rr := rpm / redline
+	var dc := 1.0 if (not gas and _rc > idle * 1.3 and v > 1.5 and _blip_t <= 0.0) else 0.0
+	_decel = lerpf(_decel, dc, 1.0 - exp(-dt * 12.0))
+	# a hot exhaust (a hard pull) is what pops on the overrun: it builds under load and cools off in a few seconds
+	if _load > 0.5:
+		_heat = minf(1.0, _heat + dt * _load * (0.3 + 0.7 * _rc / redline) / 1.2)
+	else:
+		_heat = maxf(0.0, _heat - dt / 3.5)
+	if not turbo.is_empty():
+		# the turbo spools with exhaust flow (load and revs) after its lag, and blows down fast when the throttle shuts
+		var bt := clampf((_rc / redline - 0.22) / 0.4, 0.0, 1.0) * smoothstep(0.25, 0.9, _load)
+		var up := (0.35 + 1.3 * _rc / redline) / maxf(float(turbo[1]), 0.05)
+		_boost = move_toward(_boost, bt, dt * (up if bt > _boost else 3.5))
+		if _load > 0.8 and _boost > 0.5:
+			_lift_armed = true
+		elif _lift_armed and _load < 0.35 and not gas:
+			_lift_off(turbo)
+	_snapshot()
+
+
+## The limiter's cycle: [period s, share of it cut, the revs' fall (a share of the redline)]. A hard limiter cuts the
+## fuel for a long while and the revs bounce; a soft one skips a firing here and there, quicker and shallower.
+func _limiter() -> Array:
+	return [0.075, 0.45, 0.035] if String(_v.limiter) == "hard" else [0.05, 0.35, 0.012]
+
+
+## The throttle shut on boost: a blow-off valve's rush of air, or (without one) the compressor surging against the shut
+## throttle, a fluttering chatter. Heard with the engine sound that is queued now.
+func _lift_off(turbo: Array) -> void:
+	_lift_armed = false
+	if not _audible or quiet:
+		return
+	var kind := String(turbo[5]) if turbo.size() > 5 else "bov"
+	var due := Time.get_ticks_usec() + int(_queued_s() * 1e6)
+	var lv := clampf(_boost, 0.4, 1.0)
+	if kind == "flutter":
+		_due.append([due, "flutter", _rng.randf_range(0.92, 1.06) * (1.1 - 0.15 * float(turbo[0]) / 2.0), linear_to_db(lv) - 4.0 + float(_v.level)])
+	else:
+		_due.append([due, "blowoff", _rng.randf_range(0.95, 1.08), linear_to_db(lv) - 7.0 + float(_v.level)])
+
+
+## The electric car: one fixed gear, the motor's speed follows the road speed, its whine follows the torque.
+func _drive_ev(v: float, top: float, gas: bool, brake: bool, dt: float) -> void:
+	gear = 1
+	var target := clampf(v / maxf(top, 1.0) * redline * 1.03, 0.0, redline)
+	rpm = lerpf(rpm, target, 1.0 - exp(-dt * 20.0))
+	_rc = rpm
+	var want := 1.0 if gas else (0.0 if v < 1.0 else 0.0)
+	_load = lerpf(_load, want, 1.0 - exp(-dt * 10.0))
+	_decel = lerpf(_decel, 1.0 if (not gas and v > 1.0) else 0.0, 1.0 - exp(-dt * 8.0))
+	_boost = 0.0
+	_cut = false
+	_snapshot()
+
+
+## What the bus and the aux players should be doing, kept for when the engine sound made now reaches the speaker.
+func _snapshot() -> void:
+	var t := Time.get_ticks_usec() / 1e6
+	_snaps.append([t, _load, _rc, _boost, _speed, _decel, gear])
+	if _snaps.size() > 40:
+		_snaps.pop_front()
+
+
+func _queued_s() -> float:
+	if _pb == null or _ev:
+		return 0.0
+	return float(_cap - _pb.get_frames_available()) / RATE
+
+
+func _process(delta: float) -> void:
+	_mx.lock()
+	_pump(delta)
+	_mx.unlock()
+
+
+func _pump(delta: float) -> void:
+	var audible := _pb != null and not _sfx_off and not AudioServer.is_bus_mute(0)
+	if not audible:
+		if _audible:
+			_audible = false   # nobody would hear it: the garage, the sound turned off in Settings, or the pause
+			for k in _aux:
+				(_aux[k] as AudioStreamPlayer).stop()
+			_due.clear()
+		_ease_cabin(delta)
+		return
+	if not _audible:
+		_audible = true
+		_skips = _pb.get_skips()
+	_ease_cabin(delta)
+	if _ev:
+		# (no engine sound queued, but the motors' whine follows the drive as late as an engine's would: the same feel;
+		# it fades in and out as the engine sound does)
+		var tv := 0.0 if quiet else (1.0 if _live else 0.45)
+		_vol_s += (tv - _vol_s) * (1.0 - exp(-delta / (0.06 if tv > _vol_s else 0.15)))
+		_apply(_snap_at(Time.get_ticks_usec() / 1e6 - QUEUE))
+		return
+	var held := _hold
+	_hold = false
+	var sk := _pb.get_skips()
+	if sk > _skips:
+		if not held:
+			_queue_s = minf(QUEUE_MAX, _queue_s + 0.03)   # (it ran dry: a slow frame; keep more queued for a while)
+		_skips = sk
+		if _cap - _pb.get_frames_available() < int(0.01 * RATE):
+			_vol_s = 0.0   # (and what comes next fades in: it does not start on a step out of the silence)
+	else:
+		_queue_s = maxf(QUEUE, _queue_s - delta * 0.01)
+	var queued := _cap - _pb.get_frames_available()
+	var want := int(_queue_s * RATE) - queued
+	if want > 16:
+		_pb.push_buffer(synth(want))
+	_pump_us = Time.get_ticks_usec()
+	# the bus and the players as they were when the sound now reaching the mix was made
+	var now := Time.get_ticks_usec()
+	_apply(_snap_at(now / 1e6 - float(queued) / RATE))
+	if quiet:
+		_due.clear()   # (a paused replay: no blow-off left to come either)
+	while not _due.is_empty() and int(_due[0][0]) <= now:
+		var d: Array = _due.pop_front()
+		play(String(d[1]), float(d[2]), float(d[3]))
+
+
+func _snap_at(t: float) -> Array:
+	var best: Array = []
+	for s in _snaps:
+		if float(s[0]) <= t:
+			best = s
+		else:
+			break
+	if best.is_empty() and not _snaps.is_empty():
+		best = _snaps[0]
+	return best
+
+
+## The bus's grit, the intake opening on the cam, and the aux players, from one snapshot of the drive.
+func _apply(s: Array) -> void:
+	if s.is_empty():
+		return
+	var ld := float(s[1])
+	var r := float(s[2]) / redline
+	var bo := float(s[3])
+	var sp := float(s[4]) / 70.0
+	var vol := _vol_s
+	var lv := db_to_linear(float(_v.level))
 	if _dist:
-		_dist.drive = 0.18 + 0.42 * _load * (0.4 + 0.6 * rr)
-	if _lp:
-		_lp.cutoff_hz = (700.0 + 5200.0 * (0.25 + 0.75 * _load) * (0.3 + 0.7 * rr)) * (0.55 if _interior else 1.0)
+		_dist.drive = (0.08 + 0.32 * float(_v.crack) * ld) * (0.6 + 0.4 * r)
+	if int(_v.cam) > 0 and _cam_band >= 0:
+		var on := float(s[2]) > float(_v.cam)
+		var up := float(_v.cam_db) * (0.3 + 0.7 * ld) if on else 0.0
+		if absf(up - _cam_up) > 0.01:
+			_cam_up = up
+			_eq.set_band_gain_db(_cam_band, _eq_car[_cam_band] + _cam_up + _cab * _cab_eq[_cam_band])
+	var cab := _cab   # (the cockpit's share: the players eased in and out with the bus)
+	var turbo: Array = _v.turbo if _v.turbo is Array else []
+	var wl := 0.0
+	var hl := 0.0
+	if not turbo.is_empty():
+		wl = float(turbo[4]) * bo * bo * (0.3 + 0.7 * ld) * vol * lv
+		hl = 0.06 * sqrt(float(turbo[0])) * bo * (0.2 + 0.8 * ld) * vol * lv   # (two turbos' air is not twice as loud)
+		# (the shaft never quite holds its speed: the whistle wavers a little)
+		var tw := Time.get_ticks_msec() * 0.001
+		var wob := 1.0 + 0.004 * sin(tw * 19.5) + 0.003 * sin(tw * 4.6)
+		_aux_set("whistle", wl * lerpf(1.0, 0.35, cab), (float(turbo[2]) + (float(turbo[3]) - float(turbo[2])) * bo) * wob / 1000.0)
+		_aux_set("hiss", hl * lerpf(1.0, 0.25, cab), (0.8 + 0.3 * bo) * lerpf(1.0, 0.7, cab))
+	else:
+		_aux_set("whistle", 0.0, 1.0)
+		_aux_set("hiss", 0.0, 1.0)
+	var w := float(_v.whine)
+	_aux_set("whine", w * (0.25 + 0.75 * ld) * minf(1.0, sp * 4.0) * vol, float(s[2]) / 60.0 * 19.0 / 1000.0)
+	# (in the cockpit the wind and the road are nearer and the engine further: louder, but darker through the glass)
+	var dk := lerpf(1.0, 0.75, cab)
+	# (the gusts and the road's surface never quite hold still: each wanders a little, slowly, so no stretch of their
+	# loops comes round again in step, even on a long straight at a steady speed)
+	_wander[0] = lerpf(_wander[0], _rng.randf_range(-1.0, 1.0), 0.02)
+	_wander[1] = lerpf(_wander[1], _rng.randf_range(-1.0, 1.0), 0.02)
+	var wd := (0.8 + 0.4 * minf(sp, 1.5)) * dk * (1.0 + WANDER * _wander[0])
+	_aux_set("wind", 0.06 * sp * sp * vol * lerpf(1.0, 1.3, cab), wd)
+	var rd := (0.75 + 0.5 * minf(sp, 1.5)) * dk * (1.0 + WANDER * _wander[1])
+	_aux_set("road", 0.05 * minf(sp, 1.4) * vol * lerpf(1.0, 1.5, cab), rd)
+	if _ev:
+		# the motors' whine (their electrical frequency, 16 times the shaft's, and its slot harmonic, three times that)
+		# and the reduction gear's mesh (10 times the shaft's), all locked to the motor's speed; louder under torque,
+		# softer regenerating on the overrun (the slot harmonic and the inverter's hiss are what torque adds: on the
+		# power the motor sings brighter)
+		var f1 := 16.0 * float(s[2]) / 60.0
+		var tq := ld + 0.25 * float(s[5])
+		var g := (0.012 + 0.2 * tq) * minf(1.0, r * 12.0) * vol * lv * lerpf(1.0, 0.55, cab)
+		var hi := lerpf(1.0, 0.3, cab)   # (in the cockpit the high slot harmonic is the first thing the floor stops)
+		_aux_set("ev1", g, f1 / 1000.0)
+		_aux_set("ev2", g * (0.1 + 0.6 * ld) * hi, f1 * 3.0 / 1000.0)
+		_aux_set("ev3", g * 0.5 * lerpf(1.0, 1.4, cab), f1 * 0.625 / 1000.0)
+		# (and the inverter's hiss, with a faint floor while the car stands switched on: its pumps and electronics)
+		_aux_set("hiss", (0.015 + 0.04 * ld) * clampf(r * 4.0, 0.3, 1.0) * vol * lv * lerpf(1.0, 0.4, cab), 0.7 + 0.6 * r)
+	else:
+		for k in ["ev1", "ev2", "ev3"]:
+			_aux_set(k, 0.0, 1.0)
 
 
-func _process(_delta: float) -> void:
-	if _pb == null or _sfx_off or AudioServer.is_bus_mute(0):
-		return  # nobody would hear it: the garage, the sound turned off in Settings, or the pause
-	var n := _pb.get_frames_available()
-	if n > 0:
-		_pb.push_buffer(synth(n))
+var _cam_band := -1
+var _wander := PackedFloat32Array([0.0, 0.0])   # the wind's and the road's slow waver (see WANDER and _apply)
+## How far the wind's and the road's pitch waver (0.3 % on average): enough that a loop never comes round again in step
+## (a few ms off after a pass is enough for noise), small enough not to be heard as a wobble or to blur the engine.
+const WANDER := 0.05
 
 
-## Renders n stereo frames of engine/road audio from the current drive state.
+func _aux_set(k: String, lin: float, pitch: float) -> void:
+	var p: AudioStreamPlayer = _aux[k]
+	if lin < 0.0003:   # (-70 dB: stopped only where nobody would hear it, so a fade dies away rather than stops)
+		if p.playing:
+			p.stop()
+		return
+	p.pitch_scale = clampf(pitch, 0.02, 16.0)
+	p.volume_db = linear_to_db(lin)
+	if not p.playing:
+		p.play(_rng.randf() * 0.9 * p.stream.get_length())   # (from anywhere in its loop: never the same start twice)
+
+
+## Renders n stereo frames of engine sound (the left pipe left, the right pipe right) from the current drive state.
 func synth(n: int) -> PackedVector2Array:
-	var buf := PackedVector2Array()
-	buf.resize(n)
-	if _table.is_empty() or _table_off.is_empty() or _comb.is_empty():
-		return buf
-	var target_vol := 0.0 if quiet else (0.38 if _live else 0.16)
-	var rasp := float(_eng.get("rasp", 0.4)) * 1.4
-	var pop_p := float(_eng.get("pops", 0.5)) * 0.00035 * _decel
-	var bark_p := 0.004 * _shift_bark if _shift_t > 0.1 else 0.0
-	var turbo: bool = _eng.get("turbo", false)
-	var step := 1.0 / maxf(1.0, n)
-	# crank rumble and gear whine oscillators, retuned once per buffer
-	var wc := TAU * rpm / 60.0 / RATE
-	var cr_cos := cos(wc)
-	var cr_sin := sin(wc)
-	var ww := TAU * minf(rpm / 60.0 * 17.0, 9000.0) / RATE
-	var wh_cos := cos(ww)
-	var wh_sin := sin(ww)
-	var crank_amp := 0.07 * (1.0 - rpm / redline) * (0.5 + 0.5 * _load)
-	var whine_amp := 0.006 * (1.0 if gear <= 3 else 0.4) * (0.4 + 0.6 * (1.0 - _load)) * minf(1.0, _speed / 8.0)
-	var fire_k := float(_cyl) / TABLE
-	var rng := _rng  # (a local: GDScript reads those far faster than members)
-	var tb := _table
-	var tb_off := _table_off
-	var env := _env
-	var comb := _comb
-	var comb_d := _comb_d
-	var std := _st_d
-	# GDScript reads locals far faster than members, so the loop runs on copies
-	var nrm := sqrt(_cr_c * _cr_c + _cr_s * _cr_s)  # keep the phasors from drifting
-	var cr_c := _cr_c / nrm
-	var cr_s := _cr_s / nrm
-	nrm = sqrt(_wh_c * _wh_c + _wh_s * _wh_s)
-	var wh_c := _wh_c / nrm
-	var wh_s := _wh_s / nrm
-	var ph := _ph
-	var n1 := _n1
-	var n2 := _n2
-	var n3 := _n3
-	var pop := _pop
-	var pop_lp := _pop_lp
-	var fire_i := _fire_i
-	var fire_g := _fire_g
-	var fire_gs := _fire_gs
-	var comb_lp := _comb_lp
-	var comb_i := _comb_i
-	var vol_s := _vol_s
-	var speed_s := _speed_s
-	var speed_t := _speed
-	var st_i := _st_i
-	var tph := _tph
-	var boost := _boost
-	var rpm0 := _rpm_s
-	var drpm := (rpm - _rpm_s) * step
-	var load0 := _load_s
-	var dload := (_load - _load_s) * step
-	var inv_red := 1.0 / redline
-	var ph_k := TABLE / RATE / 120.0  # four-stroke: one firing cycle per two revolutions
+	_mx.lock()   # (the guard thread may be making sound too)
+	var fr := _synth(n)
+	_mx.unlock()
+	return fr
+
+
+func _synth(n: int) -> PackedVector2Array:
+	var nsl := _slot_ang.size()
+	if _zero.size() < 2 * n:
+		_zero.resize(2 * n)
+	var out := _carry + _zero.slice(0, 2 * n)
+	var target_vol := 0.0 if (quiet or _hold) else (1.0 if _live else 0.45)
+	if nsl == 0 or (target_vol == 0.0 and _vol_s < 0.001):
+		# the electric car, or the sound faded out (a paused replay): only what is left of the last pulses
+		_vol_s = 0.0 if nsl > 0 else _vol_s
+		_carry = out.slice(2 * n)
+		out.resize(2 * n)
+		return _to_frames(out, n)
+	var vol0 := _vol_s
+	# (in over 60 ms; out, for a paused replay, over 150 ms, so it dies away rather than stops)
+	var vol1 := vol0 + (target_vol - vol0) * (1.0 - exp(-float(n) / RATE / (0.06 if target_vol > vol0 else 0.15)))
+	_vol_s = vol1
+	var lvl := db_to_linear(float(_v.level)) * 2.6
+	var ld := _load
+	var ov := _decel
+	var rc := _rc
+	var rr := rc / redline
+	var idle := float(_v.idle)
+	var near_idle := clampf(1.0 - (rc - idle) / (idle * 0.6), 0.0, 1.0) * (1.0 - ld)
+	# how strong a firing is: from idle's to full load's; on the overrun (fuel cut) next to nothing but pumping
+	var comb := 0.0 if _cut else (0.5 + 0.5 * ld) * (1.0 - 0.94 * ov)
+	var pump := 0.55 * (0.35 + 0.65 * ov) * (1.0 - 0.6 * ld)
+	if absf(comb - _kmix_on) > 0.01 or absf(pump - _kmix_off) > 0.01:
+		_kmix_on = comb
+		_kmix_off = pump
+		for j in _kmix.size():
+			_kmix[j] = _kon[j] * comb + _koff[j] * pump
+			_kcut[j] = _koff[j] * 0.45
+	var rasp := float(_v.rasp) * 0.3
+	var nlev := rasp * ((0.15 + 0.85 * ld) * (1.0 - 0.7 * ov) * (1.0 if not _cut else 0.3) + 0.1 * ov * rr)
+	nlev *= sqrt(0.0022 / (0.0022 + 0.005 * ov))
+	var nspread := 0.8 * (1.0 - ov)   # (each burst a little different on throttle; on the overrun a steady breath)
+	var nfl := (float(_v.hiss) * (0.01 + 0.1 * ld * rr + 0.025 * ov * rr) + 0.0035 * near_idle) * lvl * vol1
+	# (the bright flow noise on the throttle; the dark one, a low breath, off it and at idle)
+	var noff := 0 if ld > 0.4 else NOISE_N
+	# (combustion varies most at idle, where the charge is thin and diluted, and least under full load)
+	var rough := float(_v.rough) * (1.0 + 0.8 * (1.0 - ld) + 1.5 * ov + 1.0 * near_idle)
+	var lope := float(_v.lope) * near_idle
+	# no two firings come at quite the same moment (a few hundredths of a millisecond; a big cam's idle more)
+	var jit := (0.012 + 0.08 * near_idle + 0.12 * rough + 0.25 * lope) * 0.006 * rc
+	var cyl := maxi(1, int(_v.cyl))
+	var pop_p := float(_v.pops) * _heat * ov * (0.4 + 0.6 * rr) / maxf(1.0, cyl * rc / 120.0)
+	var bark := _bark
+	_bark = 0.0
+	# the limiter's cycle, on the sound's own clock
+	var lim_on := _lim_on
+	var lim: Array = _limiter()
+	var lper: float = lim[0]
+	var lduty: float = lim[1]
+	var ldep: float = lim[2]
+	var lhard := lduty > 0.4
+	var lph := _lim_ph
+	var lm := _lm if lim_on else 1.0   # (the crank's slowing and catching up on the limiter, a share of its speed)
+	# the crank's speed through the buffer
+	var r0 := _rpm_s
+	var r1 := rc * _hf
+	_rpm_s = r1
+	var w := r0 * 6.0 / RATE
+	var dw := (r1 - r0) * 6.0 / RATE / n
+	var skw := float(_v.skew) * 0.001 * RATE
+	# (a burst of flow noise dies in about 2 ms on the throttle; on the overrun the flow is a steadier breath, each burst
+	# longer and weaker for the same energy, so the noise never piles up into something that sounds like a pop)
+	var ntau := 0.0022 + 0.005 * ov
+	var ndk := exp(-1.0 / (ntau * RATE))
+	var natk := 0.25   # (a burst's front softened over a few samples: a hard edge on noise is a click's worth of HF)
+	var km := _kmix
+	var kc := _kcut
+	var klen := _klen
+	var nzt := _noise
+	var rng := _rng
+	var sang := _slot_ang
+	var sbank := _slot_bank
+	var samp := _slot_amp
+	var pops := _pops
+	var ang := _ang
+	var nxt := _nxt
+	var base := _base
+	var si := _si
+	var ni := _ni
+	var el := _el
+	var er := _er
+	var elt := _elt
+	var ert := _ert
+	var cg := _cg
+	var pacc := _pacc
+	var pnext := _pnext
+	var gv := vol0 * lvl
+	var dgv := (vol1 - vol0) * lvl / n
 	for i in n:
-		# smooth control values across the buffer to avoid zipper noise
-		var rpm_s := rpm0 + drpm * (i + 1)
-		var ld := load0 + dload * (i + 1)
-		vol_s += 0.0005 * (target_vol - vol_s)
-		speed_s += 0.001 * (speed_t - speed_s)
-		ph += rpm_s * ph_k
-		if ph >= TABLE:
-			ph -= TABLE
-		var i0 := int(ph)
-		var fr := ph - i0
-		var i1 := (i0 + 1) & (TABLE - 1)
-		var s_on := tb[i0] + (tb[i1] - tb[i0]) * fr
-		var s_off := tb_off[i0]  # the soft overrun table needs no interpolation
-		var mixk := minf(ld * 1.3, 1.0)
-		var s := s_off + (s_on - s_off) * mixk
-		var nz := rng.randf() * 2.0 - 1.0
-		# no two combustion strokes are identical: each firing gets its own
-		# strength, rougher at idle and off throttle
-		var fi := int(ph * fire_k)
-		if fi != fire_i:
-			fire_i = fi
-			fire_g = 1.0 + (0.09 + 0.12 * (1.0 - ld)) * (rng.randf() * 2.0 - 1.0)
-		fire_gs += 0.05 * (fire_g - fire_gs)
-		n1 += 0.3 * (nz - n1)    # mid noise: exhaust rasp
-		n2 += 0.04 * (nz - n2)   # low noise: road rumble
-		n3 += 0.6 * (nz - n3)    # bright noise: intake hiss
-		var out := s * fire_gs * (0.32 + 0.68 * ld)
-		# crank rotation: a low lumpy rumble (rotating phasor, no sin() per sample)
-		var cr := cr_c * cr_cos - cr_s * cr_sin
-		cr_s = cr_c * cr_sin + cr_s * cr_cos
-		cr_c = cr
-		out += cr_s * crank_amp
-		out += n1 * env[i0] * rasp * (0.25 + 0.75 * ld)
-		out += (n3 - n1) * ld * (rpm_s * inv_red) * 0.12
-		# lift-off pops and crackles, and the bark of an upshift's ignition cut
-		if pop_p > 0.0 and rng.randf() < pop_p:
-			pop = rng.randf_range(0.5, 1.0)
-		elif bark_p > 0.0 and rng.randf() < bark_p:
-			pop = rng.randf_range(0.6, 1.0)
-		if pop > 0.001:
-			pop *= 0.9965
-			pop_lp += 0.35 * (nz * pop - pop_lp)
-			out += pop_lp * 1.3
-		# exhaust pipe: a feedback comb filter gives the hollow resonance of a
-		# real system, darkened in the loop like a muffler would
-		comb_lp += 0.45 * (comb[comb_i] - comb_lp)
-		var piped := out + comb_lp * 0.42
-		comb[comb_i] = piped
-		comb_i += 1
-		if comb_i >= comb_d:
-			comb_i = 0
-		out = (out * 0.3 + piped * 0.7) * 0.85
-		# gearbox whine, strongest in the low gears and on the overrun
-		var wr := wh_c * wh_cos - wh_s * wh_sin
-		wh_s = wh_c * wh_sin + wh_s * wh_cos
-		wh_c = wr
-		out = (out + wh_s * whine_amp) * vol_s
-		if turbo:
-			tph += (900.0 + boost * 2600.0) / RATE
-			if tph >= 1.0:
-				tph -= 1.0
-			out += sin(TAU * tph) * boost * 0.025
-		# road and wind
-		var sp := speed_s / 70.0
-		out += n2 * sp * 0.5 + n1 * sp * sp * 0.08
-		# a few samples of delay on one side widens the sound without blurring it
-		var dl := std[st_i]
-		std[st_i] = out
-		st_i += 1
-		if st_i >= 17:
-			st_i = 0
-		buf[i] = Vector2(out * 0.92 + dl * 0.08, out * 0.8 + dl * 0.2)
-	_rpm_s = rpm
-	_load_s = _load
-	_ph = ph
-	_n1 = n1
-	_n2 = n2
-	_n3 = n3
-	_pop = pop
-	_pop_lp = pop_lp
-	_fire_i = fire_i
-	_fire_g = fire_g
-	_fire_gs = fire_gs
-	_comb = comb
-	_comb_lp = comb_lp
-	_comb_i = comb_i
-	_vol_s = vol_s
-	_speed_s = speed_s
-	_st_d = std
-	_st_i = st_i
-	_tph = tph
-	_cr_c = cr_c
-	_cr_s = cr_s
-	_wh_c = wh_c
-	_wh_s = wh_s
-	return buf
+		ang += w * lm
+		w += dw
+		gv += dgv
+		if ang >= nxt:
+			# a cylinder fires: its pulse goes down its bank's pipe, a little different every time
+			var fr := minf((ang - nxt) / (w * lm), 0.999)   # (how far past it this sample is, a fraction of one)
+			var b: int = sbank[si]
+			var g: float = samp[si] * gv * cg * (1.0 + rough * 1.7 * (rng.randf() + rng.randf() - 1.0))
+			if lope > 0.0 and rng.randf() < 0.25 * lope:
+				g *= rng.randf_range(0.45, 0.8)   # (a lazy burn: a big cam's overlap at idle)
+			var kk := km
+			if lim_on:
+				# on the limiter: the cut (fuel off while the revs fall), then the firings again (the revs climb back)
+				var ph := fmod(lph + float(i) / RATE, lper) / lper
+				if ph < lduty:
+					lm = 1.0 - ldep * ph / lduty
+					if lhard or rng.randf() < 0.7:
+						kk = kc
+				else:
+					lm = 1.0 - ldep * (1.0 - ph) / (1.0 - lduty)
+			var nb := nlev * g * (1.0 + nspread * (rng.randf() - 0.5))
+			var popk := PackedFloat32Array()
+			var gp := 0.0
+			# (the pops come at a rate with their gaps uneven, not at pure chance: a hot pipe crackles steadily)
+			pacc += pop_p
+			if bark > 0.0 or (pop_p > 0.0 and pacc >= pnext):
+				var big := bark > 0.0 or rng.randf() < 0.3
+				popk = pops[rng.randi_range(0, 5) + (0 if big else 6)]
+				gp = gv * (bark * 1.2 if bark > 0.0 else rng.randf_range(0.6, 1.0) * (0.8 if big else 0.6))
+				if bark <= 0.0:
+					pacc = 0.0
+					pnext = rng.randf_range(0.6, 1.4)
+				bark = 0.0
+				_npop += 1
+			for side in 2:
+				if b != 2 and b != side:
+					continue
+				var te := float(i) - fr + (skw if (side == 1 and b == 1) else 0.0)
+				var i0 := ceili(te)
+				var q := mini(int((float(i0) - te) * OVS), OVS - 1)
+				var kb := (side * OVS + q) * klen
+				var o := 2 * i0 + side
+				for j in klen:
+					out[o] += kk[kb + j] * g
+					o += 2
+				if side == 0:
+					elt = nb
+				else:
+					ert = nb
+				# a pop or a crackle: fuel lighting in the hot pipe on the overrun, or an ignition cut's bark
+				if popk.size() > 0:
+					var op := 2 * i0 + side
+					for j in popk.size():
+						out[op] += popk[j] * gp
+						op += 2
+			ni = (rng.randi() & (NOISE_N - 1)) | noff
+			si += 1
+			if si >= nsl:
+				si = 0
+				base += 720.0
+				if lope > 0.0:
+					cg = 1.0 + 0.8 * lope * (rng.randf() - 0.5)   # (the next cycle's strength)
+				else:
+					cg = 1.0
+			nxt = base + sang[si] + jit * (rng.randf() - 0.5)
+		# flow noise in each pipe: a burst with every pulse, and the steady rush of the flow
+		ni = ((ni + 1) & (NOISE_N - 1)) | noff   # (each pipe reads its own stretch of the table it is on)
+		elt *= ndk
+		ert *= ndk
+		el += (elt - el) * natk
+		er += (ert - er) * natk
+		var o2 := i + i
+		out[o2] += nzt[ni] * (el + nfl)
+		out[o2 + 1] += nzt[((ni + 7777) & (NOISE_N - 1)) | noff] * (er + nfl)
+	_lim_ph = fmod(lph + float(n) / RATE, lper) if lim_on else 0.0
+	_lm = lm
+	_cg = cg
+	_pacc = pacc if pop_p > 0.0 else 0.0
+	_pnext = pnext
+	_elt = elt
+	_ert = ert
+	if base > 72000.0:
+		ang -= base
+		nxt -= base
+		base = 0.0
+	_ang = ang
+	_nxt = nxt
+	_base = base
+	_si = si
+	_ni = ni
+	_el = el
+	_er = er
+	_carry = out.slice(2 * n)
+	out.resize(2 * n)
+	return _to_frames(out, n)
+
+
+## Interleaved floats (left, right, left, ...) to the frames the generator takes, in one copy: the bytes of a
+## PackedVector2Array are the same floats after an 8-byte header (its type and length).
+func _to_frames(lr: PackedFloat32Array, n: int) -> PackedVector2Array:
+	if _hdr.is_empty():
+		_hdr = var_to_bytes(PackedVector2Array([Vector2.ZERO])).slice(0, 8)
+	_hdr.encode_u32(4, n)
+	return bytes_to_var(_hdr + lr.to_byte_array())
 
 
 func play(name: String, pitch := 1.0, vol_db := 0.0) -> void:
@@ -879,17 +1628,46 @@ func _make_siren() -> AudioStreamWAV:
 	return _wav(out)
 
 
-## Turbo blow-off valve "pssht" on upshifts.
+## A turbo's blow-off valve on lift-off: the boost let out in a rush, a bright hiss that opens with a slight flutter
+## of the valve and dies away in under half a second.
 func _make_blowoff() -> AudioStreamWAV:
-	var n := int(RATE * 0.45)
+	var n := int(RATE * 0.5)
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var prev := 0.0
+	var lo := 0.0
+	var bd := 0.0
 	for i in n:
-		var t := float(i) / n
+		var t := float(i) / RATE
 		var nz := _rng.randf() * 2.0 - 1.0
-		var hp := nz - prev
-		prev = nz
-		var flutter := 0.75 + 0.25 * sin(TAU * 34.0 * t * 0.45)
-		out[i] = hp * minf(1.0, t * 25.0) * pow(1.0 - t, 1.6) * flutter * 0.35
-	return _wav(out)
+		var fc := 3800.0 - 1600.0 * minf(1.0, t / 0.4)
+		var f := 2.0 * sin(PI * fc / RATE)
+		lo += f * bd
+		bd += f * (nz - lo - 0.45 * bd)      # (a band of noise around 2-4 kHz, falling as the pressure does)
+		var env := minf(1.0, t / 0.008) * exp(-t / 0.13) * (0.82 + 0.18 * sin(TAU * 38.0 * t))
+		out[i] = (bd * 0.8 + (nz - lo) * 0.25) * env
+	return _wav(_level(out, 0.45))
+
+
+## A turbo with no blow-off valve, on lift-off: the compressor surges against the shut throttle and the air chatters
+## back through it, a fast flutter ("stu-tu-tu") of a dozen puffs that slows and fades in half a second, with the
+## whistle falling under it.
+func _make_flutter() -> AudioStreamWAV:
+	var n := int(RATE * 0.6)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var lo := 0.0
+	var bd := 0.0
+	var ph := 0.0
+	var wph := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var nz := _rng.randf() * 2.0 - 1.0
+		var f := 2.0 * sin(PI * 1900.0 / RATE)
+		lo += f * bd
+		bd += f * (nz - lo - 0.6 * bd)
+		ph += (17.0 - 7.0 * t / 0.6) / RATE    # (the chatter slows as the pressure falls)
+		var puff := pow(maxf(0.0, sin(PI * fmod(ph, 1.0))), 6.0)
+		wph += (5200.0 - 2600.0 * t / 0.6) / RATE
+		var env := minf(1.0, t / 0.01) * exp(-t / 0.2)
+		out[i] = (bd * puff * 1.1 + sin(TAU * wph) * 0.12 * exp(-t / 0.12)) * env
+	return _wav(_level(out, 0.45))

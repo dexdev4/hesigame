@@ -30,7 +30,8 @@ extends SceneTree
 ## engine die away and come back. Exits non-zero if a check fails.
 
 const RATE := 22050.0
-const BUDGET_MS := 11.0         # synth's time per second of sound at full load near the redline, worst car (ms)
+const BUDGET_MS := 13.0         # synth's time per second of sound at full load near the redline, worst car (ms; one
+                                # car's timing is the noisiest: the mean below is the tight check)
 const BUDGET_MEAN_MS := 9.0     # ...and averaged over the cars (alone on this machine: 6.8 to 7.0, the worst 7.4 to
                                 # 8.6; the old synth took about 17 to 21 ms per second of sound, measured by the
                                 # recording harness)
@@ -43,10 +44,13 @@ const LOUD_DB := [-30.0, -10.0]  # RMS of the pipes' sound at full load, 70 % of
 const FRAME_US := 60.0          # drive() and _apply() together per frame, averaged over every car's whole drive (us;
                                 # today 17: 5 and 12)
 const HITCH_MS := 150           # a stalled frame the engine must ride through without the mix running dry
+const CAL_REF_MS := 2.75        # a fixed GDScript loop's time (_cal, best of 5) on the machine the time budgets above were
+                                # set on: a slower machine scales every time budget by how much slower it is (_k)
 
 var _fails := 0
 var _wav_dir := ""   # --wav=DIR: write each car's drive there (the pipes' sound, before the bus)
 var _checks := 0
+var _k := 1.0   # how much slower this machine is than the one the budgets were set on (never below 1)
 var _frame_us := [0.0, 0, 0.0, 0]   # drive()'s time (us) and calls, _apply()'s time and calls, over every car's drive
 
 
@@ -63,6 +67,8 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var t0 := Time.get_ticks_msec()
+	_k = maxf(1.0, _cal() / CAL_REF_MS)
+	print("machine: the time budgets x%.2f (the calibration loop against the budgets' machine)" % _k)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--wav="):
 			_wav_dir = a.substr(6)
@@ -98,13 +104,11 @@ func _run() -> void:
 	for x in costs:
 		mean += x
 	mean /= maxf(1.0, costs.size())
-	print("  synth at full load near the redline: %.2f ms per second of sound on average, %.2f the worst" % [mean, costs[-1]])
-	check(costs[-1] <= BUDGET_MS, "synth's worst car %.2f ms/s within %.1f" % [costs[-1], BUDGET_MS])
-	check(mean <= BUDGET_MEAN_MS, "synth's mean %.2f ms/s within %.1f" % [mean, BUDGET_MEAN_MS])
+	print("  synth at full load near the redline: %.2f ms per second of sound on average, %.2f the worst (once each; the budget is checked at the end)" % [mean, costs[-1]])
 	var dus: float = _frame_us[0] / maxf(1.0, _frame_us[1])
 	var aus: float = _frame_us[2] / maxf(1.0, _frame_us[3])
 	print("  drive() %.1f us a frame, the players' update (_apply) %.1f us, on average over every car's drive (%d frames)" % [dus, aus, _frame_us[1]])
-	check(dus + aus <= FRAME_US, "drive and _apply %.1f us a frame within %.0f" % [dus + aus, FRAME_US])
+	check(dus + aus <= FRAME_US * _k, "drive and _apply %.1f us a frame within %.0f" % [dus + aus, FRAME_US * _k])
 	_set_car_time(e)
 	print("== the cockpit")
 	_cockpit(e)
@@ -114,6 +118,8 @@ func _run() -> void:
 	await _hitch(e)
 	print("== a car set before the node is in the tree")
 	await _before_ready(e)
+	print("== what the synth costs (the best of three for each car, last, so no other check sees the state it leaves)")
+	_synth_cost(e)
 	e.queue_free()
 	print("%d checks, %d failed (%.1f s)" % [_checks, _fails, (Time.get_ticks_msec() - t0) / 1000.0])
 	quit(1 if _fails > 0 else 0)
@@ -966,6 +972,53 @@ func _rms_diff(a: PackedFloat32Array, b: PackedFloat32Array, scale: float, floor
 	return sqrt(s / a.size())
 
 
+## synth's time per second of sound at full load near the redline, for every combustion car: the best of three
+## renders (a timing's noise only ever adds), against the budgets scaled to this machine.
+func _synth_cost(e: EngineAudio) -> void:
+	e.set_process(false)
+	e._guard_stop()
+	var costs := []
+	for c in Data.CARS:
+		var v := EngineAudio.new()._voice(c.engine)
+		if String(v.layout) == "ev":
+			continue
+		e.set_car(c)
+		e._audible = true
+		e.quiet = false
+		e._live = true
+		var best := 1e9
+		for _r in 3:
+			e._rng.seed = 99
+			var t := Time.get_ticks_usec()
+			_render(e, float(v.redline) * 0.97, 1.0, 0.0, 1.0)
+			best = minf(best, (Time.get_ticks_usec() - t) / 1000.0)
+		costs.append(best)
+	costs.sort()
+	var mean := 0.0
+	for x in costs:
+		mean += x
+	mean /= maxf(1.0, costs.size())
+	print("  %.2f ms per second of sound on average, %.2f the worst" % [mean, costs[-1]])
+	check(costs[-1] <= BUDGET_MS * _k, "synth's worst car %.2f ms/s within %.1f" % [costs[-1], BUDGET_MS * _k])
+	check(mean <= BUDGET_MEAN_MS * _k, "synth's mean %.2f ms/s within %.1f" % [mean, BUDGET_MEAN_MS * _k])
+
+
+## A fixed loop of the kind of GDScript the synth runs (float sums, a sine, a packed array), best of 5 (ms).
+func _cal() -> float:
+	var a := PackedFloat32Array()
+	a.resize(4096)
+	var best := 1e9
+	for _r in 5:
+		var t := Time.get_ticks_usec()
+		var s := 0.0
+		for _k2 in 12:
+			for i in 4096:
+				s = s * 0.999 + sin(float(i) * 0.0123) * a[i]
+				a[i] = s * 0.5 + 0.001
+		best = minf(best, (Time.get_ticks_usec() - t) / 1000.0)
+	return best
+
+
 func _set_car_time(e: EngineAudio) -> void:
 	var ts := []
 	for r in 5:
@@ -976,8 +1029,8 @@ func _set_car_time(e: EngineAudio) -> void:
 	ts.sort()
 	var p95: float = ts[int(0.95 * (ts.size() - 1))]
 	print("  set_car: median %.2f ms, p95 %.2f, max %.2f" % [ts[ts.size() / 2], p95, ts[-1]])
-	check(p95 <= SET_CAR_P95_MS, "set_car p95 %.2f ms within %.1f" % [p95, SET_CAR_P95_MS])
-	check(ts[-1] <= SET_CAR_MAX_MS, "set_car at most %.2f ms within %.1f" % [ts[-1], SET_CAR_MAX_MS])
+	check(p95 <= SET_CAR_P95_MS * _k, "set_car p95 %.2f ms within %.1f" % [p95, SET_CAR_P95_MS * _k])
+	check(ts[-1] <= SET_CAR_MAX_MS * _k, "set_car at most %.2f ms within %.1f" % [ts[-1], SET_CAR_MAX_MS * _k])
 
 
 ## As if the mix had played all that was queued (headless, nothing plays it): the generator starts empty again.

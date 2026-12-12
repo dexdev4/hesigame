@@ -273,7 +273,8 @@ func _enter_tree() -> void:
 
 
 func _guard_start() -> void:
-	if _guard == null:
+	# (not when Godot writes a movie (--write-movie): its clock is not the frames', and the mix only runs with a frame)
+	if _guard == null and Engine.get_write_movie_path() == "":
 		_guard_on = true
 		_guard = Thread.new()
 		_guard.start(_guard_loop)

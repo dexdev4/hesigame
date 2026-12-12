@@ -311,9 +311,15 @@ func _shared() -> void:
 				p[i] *= 0.5 + 0.5 * cos(PI * float(i - (p.size() - m)) / m)
 		_pops.append(p)
 	_loops["sine"] = _loop_sine(1000.0)
-	_loops["hiss"] = _loop_noise(rng, 0.9, 0.18)    # turbo: air rushing through the compressor (bright)
+	# turbo: air rushing through the compressor, a whoosh from about 700 Hz that falls away above 4 kHz (and played at
+	# most 1.1 times up, so hardly any of it reaches above 11 kHz, where it would only fizz)
+	_loops["hiss"] = _loop_noise(rng, 0.8, 0.18, 3)
 	_loops["wind"] = _loop_noise(rng, 0.35, 0.05)   # wind over the body
 	_loops["road"] = _loop_noise(rng, 0.5, 0.06)    # tyres on the road: a roar from a few hundred Hz up
+	_loops["ehiss"] = _loop_noise(rng, 0.9, 0.18)   # an electric car's inverter and pumps: a brighter hiss
+	# two turbos never spin at quite the same speed, nor do four: their whistles beat (1000 Hz at pitch 1, like "sine")
+	_loops["whistle2"] = _loop_tones([1000.0, 1008.0])
+	_loops["whistle4"] = _loop_tones([1000.0, 1021.0, 982.0, 1037.0])
 
 
 func _loop_sine(hz: float) -> AudioStreamWAV:
@@ -329,19 +335,44 @@ func _loop_sine(hz: float) -> AudioStreamWAV:
 	return w
 
 
-## A second of noise between two one-pole filters (k_lo the low-pass, k_hi the high-pass), its ends blended so it loops.
-func _loop_noise(rng: RandomNumberGenerator, k_lo: float, k_hi: float) -> AudioStreamWAV:
+## A second of tones, each a whole number of Hz (so it loops without a click), the first at full strength and the
+## others at half, as loud overall as the single tone of "sine".
+func _loop_tones(hz: Array) -> AudioStreamWAV:
+	var n := int(RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var e := 0.0
+	for i in n:
+		var y := 0.0
+		for j in hz.size():
+			y += sin(TAU * float(hz[j]) * i / RATE) * (1.0 if j == 0 else 0.5)
+		buf[i] = y
+		e += y * y
+	var g := 0.5 * sqrt(0.5) / sqrt(e / n)
+	for i in n:
+		buf[i] *= g
+	var w := _wav(buf)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
+
+
+## A second of noise between one-pole filters (poles low-passes of k_lo, then a high-pass of k_hi), its ends blended
+## so it loops.
+func _loop_noise(rng: RandomNumberGenerator, k_lo: float, k_hi: float, poles := 2) -> AudioStreamWAV:
 	var n := int(RATE)
 	var m := int(RATE * 0.05)
 	var buf := PackedFloat32Array()
 	buf.resize(n + m)
-	var a := 0.0
-	var b := 0.0
+	var lp := PackedFloat32Array()
+	lp.resize(poles)
 	var c := 0.0
 	var pk := 0.0
 	for i in n + m:
-		a += k_lo * (rng.randf() * 2.0 - 1.0 - a)
-		b += k_lo * (a - b)
+		var b := rng.randf() * 2.0 - 1.0
+		for j in poles:
+			lp[j] += k_lo * (b - lp[j])
+			b = lp[j]
 		c += k_hi * (b - c)
 		buf[i] = b - c
 		pk = maxf(pk, absf(b - c))
@@ -433,6 +464,10 @@ func set_car(car: Dictionary) -> void:
 	_bus_for_car()
 	for k in _aux:
 		(_aux[k] as AudioStreamPlayer).stop()
+	# (one whistle per turbo, and an electric car's hiss is its inverter's, not a compressor's)
+	var nt := int((_v.turbo as Array)[0]) if _v.turbo is Array and not (_v.turbo as Array).is_empty() else 1
+	(_aux["whistle"] as AudioStreamPlayer).stream = _loops[{2: "whistle2", 4: "whistle4"}.get(nt, "sine")]
+	(_aux["hiss"] as AudioStreamPlayer).stream = _loops["ehiss" if _ev else "hiss"]
 
 
 ## The cylinders' firing angles (degrees in the 720 of a four-stroke cycle) and which pipe each one's pulse leaves by.
@@ -845,12 +880,12 @@ func _apply(s: Array) -> void:
 	var hl := 0.0
 	if not turbo.is_empty():
 		wl = float(turbo[4]) * bo * bo * (0.3 + 0.7 * ld) * vol * lv
-		hl = 0.06 * float(turbo[0]) * bo * (0.2 + 0.8 * ld) * vol * lv
+		hl = 0.06 * sqrt(float(turbo[0])) * bo * (0.2 + 0.8 * ld) * vol * lv   # (two turbos' air is not twice as loud)
 		# (the shaft never quite holds its speed: the whistle wavers a little)
 		var tw := Time.get_ticks_msec() * 0.001
 		var wob := 1.0 + 0.004 * sin(tw * 19.5) + 0.003 * sin(tw * 4.6)
 		_aux_set("whistle", wl * (0.35 if _interior else 1.0), (float(turbo[2]) + (float(turbo[3]) - float(turbo[2])) * bo) * wob / 1000.0)
-		_aux_set("hiss", hl * (0.25 if _interior else 1.0), (0.8 + 0.5 * bo) * (0.7 if _interior else 1.0))
+		_aux_set("hiss", hl * (0.25 if _interior else 1.0), (0.8 + 0.3 * bo) * (0.7 if _interior else 1.0))
 	else:
 		_aux_set("whistle", 0.0, 1.0)
 		_aux_set("hiss", 0.0, 1.0)

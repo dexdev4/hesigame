@@ -12,7 +12,8 @@ extends SceneTree
 ##  - nothing NaN or out of range, and no clicks through a whole drive: pull-away, shifts, the limiter, the overrun with
 ##    its pops, braking with blips, a garage switch;
 ##  - every car is apart from every other (its orders, its exhaust's resonance curve, its revs);
-##  - a turbo spools up with its lag and blows off (or flutters) when the throttle shuts on boost;
+##  - a turbo spools up with its lag and blows off (or flutters) when the throttle shuts on boost; its whistle has one
+##    tone per turbo and loops cleanly, its air is a darker whoosh than the electric car's hiss and never fizzes;
 ##  - the limiter cuts at a steady rate;
 ##  - the electric car has no firings.
 ## Then what it costs: synth's time per second of sound and set_car's time, against the budget; and the rules: the
@@ -71,6 +72,8 @@ func _run() -> void:
 		var f := _car(e, c, v)
 		feats[c.id] = f
 		costs.append(f.cost)
+	print("== the turbo's loops")
+	_turbo_loops(e)
 	print("== every car apart from the others")
 	_apart(feats)
 	print("== what it costs")
@@ -524,6 +527,13 @@ func _turbo(e: EngineAudio, c: Dictionary, turbo: Array) -> void:
 			b_early = e._boost
 	var b_late := e._boost
 	check(b_late > 0.5 and b_early < 0.6 * b_late, "%s: the turbo spools (boost %.2f after 0.15 s, %.2f after 3 s)" % [c.id, b_early, b_late])
+	# (the aux players as _process would set them from the last moment of the drive, heard at full volume)
+	var vs := e._vol_s
+	e._vol_s = 1.0
+	e._apply(e._snaps[-1])
+	e._vol_s = vs
+	var hp := (e._aux["hiss"] as AudioStreamPlayer).pitch_scale
+	check(hp > 0.95 and hp <= 1.1 + 1e-4, "%s: the turbo's air played at most 1.1 times up on boost (%.2f)" % [c.id, hp])
 	e._due.clear()
 	for i in 20:
 		e.drive(v, top, false, false, true, dt)
@@ -533,6 +543,44 @@ func _turbo(e: EngineAudio, c: Dictionary, turbo: Array) -> void:
 		got = String(d[1])
 	check(got == ("flutter" if kind == "flutter" else "blowoff"), "%s: the throttle shut on boost makes its %s (got '%s')" % [c.id, kind, got])
 	e._due.clear()
+
+
+## The turbo's loops: one whistle per turbo (two or four beat against each other, every tone a whole number of Hz,
+## so the loop's seam is no bigger a step than any other), and the compressor's air a whoosh, darker than the electric
+## car's inverter hiss (and played at most 1.1 times up, so hardly any of it reaches above 11 kHz). Each car gets its
+## own.
+func _turbo_loops(e: EngineAudio) -> void:
+	var lp: Dictionary = EngineAudio._loops
+	for k in ["whistle2", "whistle4"]:
+		var x := _pcm(lp[k])
+		var step := 0.0
+		for i in range(1, x.size()):
+			step = maxf(step, absf(x[i] - x[i - 1]))
+		var seam := absf(x[0] - x[x.size() - 1])
+		check(x.size() == int(RATE) and seam <= step * 1.01, "%s: a second that loops without a step (seam %.3f, the biggest step %.3f)" % [k, seam, step])
+	var bh := _bright(_pcm(lp["hiss"]))
+	var be := _bright(_pcm(lp["ehiss"]))
+	print("  the turbo's air %.0f Hz bright (RMS frequency), the electric car's hiss %.0f" % [bh, be])
+	check(bh < 0.85 * be, "the turbo's air darker than the inverter hiss (%.0f against %.0f Hz)" % [bh, be])
+	var wrong := []
+	for c in Data.CARS:
+		e.set_car(c)
+		var tb = c.engine.get("turbo", 0)
+		var nt := int(tb[0]) if tb is Array else 1
+		var ev := String(c.engine.get("layout", "")) == "ev"
+		if (e._aux["whistle"] as AudioStreamPlayer).stream != lp[{2: "whistle2", 4: "whistle4"}.get(nt, "sine")] \
+				or (e._aux["hiss"] as AudioStreamPlayer).stream != lp["ehiss" if ev else "hiss"]:
+			wrong.append(c.id)
+	check(wrong.is_empty(), "every car's whistle has its turbos' tones and its own hiss (wrong: %s)" % [wrong])
+
+
+## A looping sound's samples (16-bit mono, as EngineAudio makes them).
+func _pcm(w: AudioStreamWAV) -> PackedFloat32Array:
+	var x := PackedFloat32Array()
+	x.resize(w.data.size() / 2)
+	for i in x.size():
+		x[i] = w.data.decode_s16(i * 2) / 30000.0
+	return x
 
 
 ## The electric car: no firings, silence from synth, a whine that follows the road speed.

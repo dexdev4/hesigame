@@ -4,8 +4,10 @@ extends Node
 ##   godot --headless --path . tools/drift_game_test.tscn   (about 30 seconds to 2 minutes)
 ## tools/drift_test.gd tests the drift car itself (DriftModel); this tests what the game does round it:
 ##   - the scoring rules on their own (DriftScore): the angle and speed it takes to score, the sweet spot, points
-##     flowing, the multiplier's steps, transitions keeping the chain, the proximity bonus, sliding along the rail, a
-##     rail kiss halving it, a lost drift, banking with its grade;
+##     flowing, the multiplier's steps, transitions keeping the chain and linking it (a wiggle of the tail is no link; a
+##     link's worth by the slide's speed and angle), the rhythm it rewards (linked arcs over one long arc over separate
+##     drifts; a crawl or a spin farms nothing), the proximity bonus, sliding along the rail, a rail kiss halving it, a
+##     lost drift, banking with its grade;
 ##   - and in the game: the handbrake button (only with the tune, its own touch role, Space on the keyboard, the brake
 ##     pedal the footbrake), its place in every steering method in portrait and landscape (on the screen, clear of the
 ##     pedals, the steering control, the speedometer and the mirror) and in the pedal editor (moved, saved, reset), the
@@ -14,7 +16,9 @@ extends Node
 ##     car turns (its model's own axles; its centre of mass moving at the drift car's speed along its course, frame by
 ##     frame, through the test driver's handbrake entries and changes of side), the drift chase camera (within its
 ##     bounds, smooth, the ordinary chase view when straight, following the centre of mass and not the tail swinging
-##     out, the screen-shake setting), the hood view's look into a drift, the engine's sound following the drift car's
+##     out, a run of linked drifts an even sweep with no jolt or pumping of the field of view at the transitions, the
+##     screen-shake setting), the hood view's look into a drift, the LINK on the drift counter, the test driver linking
+##     arcs down the road (arcs of a second or more each way, chains of links, nothing hit), the engine's sound following the drift car's
 ##     drivetrain, the replay (its frames, a replayed drift's body where it was driven, and the drift's angle back as it
 ##     was after it), taking the tune off mid-run (Settings › Dev) and winning it from a boss (the rare card).
 ## The game saves as it goes; the save on disk is put back as it was when the test ends. Exits non-zero if a check fails.
@@ -92,12 +96,13 @@ func _rules() -> void:
 	check(not ds.live() and ds.pts == 0.0, "under 36 km/h is not a drift (40 degrees at 29 km/h: nothing)")
 	var q12 := DriftScore.quality(25.0, deg_to_rad(12.0))
 	var q20 := DriftScore.quality(25.0, deg_to_rad(20.0))
-	var q35 := DriftScore.quality(25.0, deg_to_rad(35.0))
-	var q40 := DriftScore.quality(25.0, deg_to_rad(40.0))
-	var q45 := DriftScore.quality(25.0, deg_to_rad(45.0))
+	var q31 := DriftScore.quality(25.0, deg_to_rad(31.0))
+	var q38 := DriftScore.quality(25.0, deg_to_rad(38.0))
+	var q44 := DriftScore.quality(25.0, deg_to_rad(44.0))
 	var q70 := DriftScore.quality(25.0, deg_to_rad(70.0))
-	check(q12 < 0.1 * q40 and q20 < 0.6 * q40, "barely sliding earns little: 12 deg %.2f, 20 deg %.2f of the 40 deg rate %.2f" % [q12 / q40, q20 / q40, q40])
-	check(q35 > 0.9 * q40 and q45 > 0.9 * q40 and q40 > q70, "the sweet spot: 35 deg %.2f, 45 deg %.2f, 70 deg %.2f of 40 deg's" % [q35 / q40, q45 / q40, q70 / q40])
+	check(q12 < 0.1 * q38 and q20 < 0.6 * q38, "barely sliding earns little: 12 deg %.2f, 20 deg %.2f of the 38 deg rate %.2f" % [q12 / q38, q20 / q38, q38])
+	check(q31 > 0.88 * q38 and q44 > 0.88 * q38 and q31 > 1.5 * q20 and q38 > q70,
+		"the sweet spot round the angles the car holds: 31 deg (the assist's) %.2f and 44 deg (the hand into the slide) %.2f of 38 deg's, 70 deg %.2f" % [q31 / q38, q44 / q38, q70 / q38])
 	check(DriftScore.quality(35.0, 0.7) > DriftScore.quality(20.0, 0.7) * 1.4, "faster earns more (126 km/h %.2f, 72 km/h %.2f)" % [DriftScore.quality(35.0, 0.7), DriftScore.quality(20.0, 0.7)])
 	ds = DriftScore.new()
 	var ev := slide(ds, 1.0, 25.0, 0.7)
@@ -110,6 +115,7 @@ func _rules() -> void:
 	ev = slide(ds, 0.3, 25.0, 0.0)   # (through straight, under the gap)
 	ev = slide(ds, 0.5, 25.0, -0.7)
 	check(ds.live() and ds.mult >= m0 and ds.links == l0 + 1 and ev.flip == 1, "a transition keeps the chain and its multiplier, and links it (x%d, %d links)" % [ds.mult, ds.links])
+	_link_rules()
 	var f0 := ds.fill + float(ds.mult)
 	var p0 := ds.pts
 	ds.add_prox(100.0)
@@ -164,6 +170,70 @@ func _rules() -> void:
 	slide(ds, 0.2, 20.0, 0.0)
 	slide(ds, 1.0, 25.0, 0.7)
 	check(ds.live() and ds.pts > 0.0, "once straight again a new drift scores")
+
+
+## From angle b0 to b1 (rad) over `secs` at speed v, evenly: a swing from one side to the other.
+func swing(ds: DriftScore, secs: float, v: float, b0: float, b1: float) -> Dictionary:
+	var seen := {"up": 0, "flip": 0, "link": 0.0}
+	var n := roundi(secs * 120.0)
+	for i in n:
+		var ev := ds.step(1.0 / 120.0, v, lerpf(b0, b1, float(i + 1) / float(n)))
+		seen.flip += 1 if ev.flip else 0
+		seen.link += float(ev.link)
+	return seen
+
+
+## What a chain driven so is worth in all (base points: what it banked and what it holds), and its links.
+func weave(v: float, b: float, arcs: int, arc_t: float, swing_t: float, gap_t := 0.0) -> Vector2:
+	var ds := DriftScore.new()
+	var banked := 0.0
+	var side := 1.0
+	for k in arcs:
+		var seen := slide(ds, arc_t, v, b * side)
+		banked += float((seen.bank as Dictionary).get("total", 0.0))
+		if k == arcs - 1:
+			break
+		if gap_t > 0.0:   # (straight between: separate drifts)
+			seen = slide(ds, gap_t, v, 0.0)
+			banked += float((seen.bank as Dictionary).get("total", 0.0))
+		else:
+			swing(ds, swing_t, v, b * side, -b * side)
+		side = -side
+	return Vector2(banked + (ds.value() if ds.live() else 0.0), ds.links)
+
+
+func _link_rules() -> void:
+	# a link needs both slides to be real ones: a wiggle of the tail either side of straight is no transition
+	var ds := DriftScore.new()
+	var b := deg_to_rad(14.0)
+	var flips := 0
+	for k in 20:
+		flips += swing(ds, 0.3, 27.0, b, -b).flip
+		b = -b
+	check(flips == 0 and ds.links == 0 and ds.mult == 1, "a wiggle of the tail (14 deg either way, three times a second) links nothing (%d links, x%d)" % [ds.links, ds.mult])
+	# a link is worth LINK_PTS by how fast and how wide the slide it swung out of was, and fills the meter as much
+	var a31 := deg_to_rad(31.0)
+	var worth := []
+	for v in [27.0, 11.0]:
+		ds = DriftScore.new()
+		slide(ds, 1.5, v, a31)
+		var f0 := ds.fill + float(ds.mult)
+		var seen := swing(ds, 0.4, v, a31, -a31)
+		worth.append([seen.link, ds.fill + float(ds.mult) - f0, seen.flip])
+	var want := DriftScore.LINK_PTS * DriftScore.quality(27.0, a31)
+	check(int(worth[0][2]) == 1 and absf(float(worth[0][0]) - want) < 0.01 and float(worth[1][0]) < 0.25 * float(worth[0][0]) and float(worth[1][1]) < 0.4 * float(worth[0][1]),
+		"a link from a 31 deg slide at 97 km/h is worth %.1f base points; at 40 km/h %.1f, and fills %.0f%% as much of the meter" % [float(worth[0][0]), float(worth[1][0]), 100.0 * float(worth[1][1]) / maxf(float(worth[0][1]), 0.001)])
+	# the rhythm it rewards: about 13 s of sliding at 31 degrees and 97 km/h, as five arcs linked by quick swings, as one
+	# long arc, and as five separate drifts with a straight between
+	var linked := weave(27.0, a31, 5, 2.4, 0.3)
+	var one := weave(27.0, a31, 1, 13.2, 0.0)
+	var apart := weave(27.0, a31, 5, 2.4, 0.0, 1.2)
+	var crawl := weave(11.0, a31, 5, 2.4, 0.3)
+	var wide := weave(27.0, deg_to_rad(38.0), 5, 2.4, 0.3)
+	print("    13 s of drifting: linked %.0f (%d links), one long arc %.0f, five separate drifts %.0f; at 38 deg linked %.0f; the same linked at 40 km/h %.0f" % [linked.x, linked.y, one.x, apart.x, wide.x, crawl.x])
+	check(linked.y == 4 and linked.x > one.x * 1.12 and one.x > apart.x * 2.0, "linking transitions scores best: linked arcs %.0f, one long arc %.0f, separate drifts %.0f" % [linked.x, one.x, apart.x])
+	check(wide.x > linked.x, "and more angle in the sweet spot more (%.0f at 38 deg)" % wide.x)
+	check(crawl.x < linked.x * 0.08, "a crawl farms nothing: the same linked arcs at 40 km/h %.0f (%.1f%%)" % [crawl.x, 100.0 * crawl.x / linked.x])
 
 
 # ---------------------------------------------------------------- in the game
@@ -451,6 +521,31 @@ func _in_game() -> void:
 	_game._hit("TEST")
 	check(not ds.live() and run.score == score0 and hud._dr_mode == "lost" and hud._dr.cap.text == "DRIFT LOST", "a hit in a drift loses it: DRIFT LOST, nothing banked")
 	await wait(0.2)
+	# a transition in the game: the car slides 31 degrees one way, swings over to 31 the other: the chain links, and the
+	# counter says so for a moment
+	_game.process_mode = Node.PROCESS_MODE_DISABLED
+	run.invuln = 5.0
+	p.v = 27.0
+	p.x = 0.0
+	var caps := {}
+	for i in 300:
+		var b := deg_to_rad(31.0) * (1.0 if i < 150 else (-1.0 if i >= 186 else lerpf(1.0, -1.0, float(i - 150) / 36.0)))
+		p.course = 0.0
+		p.yaw = -b
+		_game._drift_score(1.0 / 120.0)
+		if i % 6 == 0 and ds.live():
+			hud._update_drift(_game._drift_hud())
+			caps[String(hud._dr.cap.text)] = true
+	check(ds.links == 1 and caps.has("LINK 1") and caps.has("DRIFT"), "a transition in the game links the chain, and the counter says LINK 1 for a moment (%s)" % ", ".join(caps.keys()))
+	for i in 120:
+		_game._drift_score(1.0 / 120.0)
+	hud._update_drift(_game._drift_hud())
+	check(hud._dr.cap.text == "DRIFT", "then DRIFT again")
+	ds.lose()
+	hud.drift_lost()
+	p.yaw = 0.0
+	_game.process_mode = Node.PROCESS_MODE_INHERIT
+	await wait(0.2)
 
 	print("== the drift chase camera")
 	_game.process_mode = Node.PROCESS_MODE_DISABLED
@@ -507,7 +602,7 @@ func _in_game() -> void:
 		if i == 119:
 			print("    in the drift: the view turned %.1f deg (the car's course %.1f, its nose %.1f), fov %.1f" % [rad_to_deg(y1), rad_to_deg(0.12), rad_to_deg(0.12 - 0.7), _game.cam.fov])
 			var share := (y1 - (0.12 - 0.7)) / 0.7   # (0 looking where the nose points, 1 down its course)
-			check(share > 0.7 and share <= 1.0, "in a drift it looks down the car's course, a little back towards its nose (%.0f%% of the way from the nose to the course)" % (share * 100.0))
+			check(share > 0.95 and share <= 1.001, "in a drift it looks down the car's course (where its centre of mass goes), not where its nose points (%.0f%% of the way from the nose to the course)" % (share * 100.0))
 	check(max_yaw <= _game.DC_YAW_MAX + 0.001, "it never turns more than %.0f deg from the road (%.1f)" % [rad_to_deg(_game.DC_YAW_MAX), rad_to_deg(max_yaw)])
 	check(max_step < 0.012 and max_move < 0.25, "smoothly: at most %.2f deg and %.2f m a frame" % [rad_to_deg(max_step), max_move])
 	check(max_fov <= (float(cfg.fov) + 12.0 + _game.DC_FOV) + 0.01 and max_fov > plain_fov + 1.0, "the field of view opens a little with the drift (%.1f, %.1f straight)" % [max_fov, plain_fov])
@@ -528,6 +623,43 @@ func _in_game() -> void:
 			tails.append(p.x)
 	print("    the tail swinging %.1f m from side to side: the camera's x %.2f .. %.2f" % [tails.max() - tails.min(), cxs.min(), cxs.max()])
 	check(tails.max() - tails.min() > 2.0 and cxs.max() - cxs.min() < 0.05, "the chase view follows the centre of mass, not the tail swinging out round it (it moves %.2f m)" % (cxs.max() - cxs.min()))
+	# a run of linked drifts as the test driver drives them: the course weaving 0.2 rad either way every 5 s, the car
+	# swung over from 31 degrees one way to 31 the other in 0.4 s as each arc turns round. The view sweeps evenly with the
+	# course (no jolt as the car swings over), keeps up with it, and the field of view holds open through the swings
+	var yaws := []
+	var fovs := []
+	var crs := []
+	var yaw_acc := 0.0
+	for i in 720:
+		var tt := float(i) / 60.0
+		p.course = 0.2 * sin(TAU * tt / 5.0)
+		var ph := fposmod(tt + 1.25, 2.5)   # (the arcs turn round at the course's extremes: there the car swings over)
+		var sgn := 1.0 if fposmod(tt + 1.25, 5.0) < 2.5 else -1.0
+		var bb := deg_to_rad(31.0) * sgn * (clampf((ph - 0.2) / 0.4, -1.0, 1.0) if ph < 0.6 else 1.0)
+		p.yaw = p.course - bb
+		p.x = -sin(p.yaw) * d0
+		p.z = cg_z - cos(p.yaw) * d0
+		_game._update_camera(1.0 / 60.0, "chase")
+		var tr: Transform3D = _game.cam.global_transform
+		yaws.append(atan2(-tr.basis.z.x, tr.basis.z.z))
+		fovs.append(_game.cam.fov)
+		crs.append(p.course)
+		if i > 120 and yaws.size() >= 3:
+			yaw_acc = maxf(yaw_acc, absf(yaws[-1] - 2.0 * yaws[-2] + yaws[-3]) * 3600.0)
+	var sweep: Array = yaws.slice(240)
+	var fsl: Array = fovs.slice(240)
+	var lag := 0
+	var best := -1e9
+	for k in 60:   # (how far behind the course it is: the shift that matches it best)
+		var sum := 0.0
+		for i in range(240, 720 - k):
+			sum += float(crs[i]) * float(yaws[i + k])
+		if sum > best:
+			best = sum
+			lag = k
+	print("    linked drifts: the view sweeps %.1f .. %.1f deg (the course 11.5 either way), %.2f s behind it; at most %.2f rad/s² of turn; fov %.1f .. %.1f" % [rad_to_deg(sweep.min()), rad_to_deg(sweep.max()), lag / 60.0, yaw_acc, fsl.min(), fsl.max()])
+	check(yaw_acc < 0.8 and sweep.max() > 0.16 and sweep.min() < -0.16 and lag <= 33, "a run of linked drifts is an even sweep with the course, under half a second behind it (%.2f s), with no jolt as the car swings over (%.2f rad/s² at most)" % [lag / 60.0, yaw_acc])
+	check(fsl.max() - fsl.min() < 1.0 and fsl.min() > plain_fov + 3.0, "and the field of view holds open through the swings (%.1f .. %.1f)" % [fsl.min(), fsl.max()])
 	p.yaw = 0.0
 	p.x = 0.0
 	p.z = cg_z - d0
@@ -620,10 +752,19 @@ func _in_game() -> void:
 	var hb_was := false
 	var t_was: float = _game.t
 	var fast := 0        # (frames turning faster than 1.5 rad/s: it drives on till it has swung the car round hard a few times)
+	var chain_links := 0   # (the most links in a chain)
+	var arcs := []       # (how long each arc lasted, change of side to change of side)
+	var flip_t := -1.0
+	var lost := 0        # (chains lost: a hit)
+	var mode_was: String = hud._dr_mode
 	# (only frames recorded from here on: the last one before was recorded before the car was straightened above)
 	var rec_from: float = _game.replay.frames[-1].t if not _game.replay.frames.is_empty() else -1.0
-	while Time.get_ticks_msec() < until and (drifted < 60 or frames < 600 or flips < 2 or hb_in < 1 or fast < 12):
+	while Time.get_ticks_msec() < until and (drifted < 60 or frames < 600 or flips < 2 or hb_in < 1 or fast < 12 or chain_links < 3):
 		await get_tree().process_frame
+		chain_links = maxi(chain_links, ds.links)
+		if hud._dr_mode == "lost" and mode_was != "lost":
+			lost += 1
+		mode_was = hud._dr_mode
 		if not _game.replay.frames.is_empty() and float(_game.replay.frames[-1].t) > rec_from and not rec.has(_game.replay.frames[-1].t):
 			rec[_game.replay.frames[-1].t] = [p.x, p.z, p.yaw, cg_of(p)]
 		if not (_game._drifting and not _game._drift_s.is_empty()):
@@ -642,9 +783,13 @@ func _in_game() -> void:
 			if absf(ang) > 0.3:
 				if side != 0.0 and signf(ang) != side:
 					flips += 1
+					if flip_t >= 0.0:
+						arcs.append(_game.t - flip_t)
+					flip_t = _game.t
 				side = signf(ang)
 			if calm > 0.6:
 				side = 0.0
+				flip_t = -1.0
 			t_was = _game.t
 			frames += 1
 			var s: Dictionary = _game._drift_s
@@ -686,6 +831,11 @@ func _in_game() -> void:
 	print("    %d frame pairs (%d handbrake entries, %d changes of side; %d turning faster than 1.5 rad/s): the centre of mass's velocity off the drift car's by %.3f m/s (median), %.3f (worst turning); %d%% within 0.06 m/s; the tail swings out at up to %.1f m/s meanwhile" % [
 		errs.size(), hb_in, flips, e_turn.size(), p50, e_turn.max() if not e_turn.is_empty() else 0.0, roundi(100.0 * good / maxf(errs.size(), 1.0)), tail.max() if not tail.is_empty() else 0.0])
 	check(hb_in >= 1 and flips >= 2 and e_turn.size() >= 10, "the test driver threw it in with the handbrake and swung it from side to side (%d, %d)" % [hb_in, flips])
+	arcs.sort()
+	var arc_mid: float = arcs[arcs.size() / 2] if not arcs.is_empty() else 0.0
+	print("    the test driver's arcs, change of side to change of side: %s s" % ", ".join(arcs.map(func(x: float) -> String: return "%.1f" % x)))
+	check(chain_links >= 3 and arcs.size() >= 2 and arc_mid > 1.2 and arcs[0] > 0.8 and lost == 0,
+		"it links arcs down the road like a player: %d links in a chain, the arcs %.1f s each (the middle one), no wiggles, nothing hit (%d lost)" % [chain_links, arc_mid, lost])
 	check(p50 < 0.01 and good >= errs.size() * 0.97 and not e_turn.is_empty() and float(e_turn[e_turn.size() / 2]) < 0.03,
 		"the car turns about its centre of mass: that point moves at the drift car's speed along its course, frame by frame, through entries and transitions (%d%% of frames within 0.06 m/s)" % roundi(100.0 * good / maxf(errs.size(), 1.0)))
 	var with_d := 0

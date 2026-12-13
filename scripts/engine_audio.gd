@@ -67,6 +67,7 @@ var _shift_t := 0.0
 var _blip_t := 0.0
 var _cut_t := 0.0      # ignition cut left (an upshift's)
 var _lim_on := false   # on the limiter: synth cuts and fires on its own clock (_lim_ph), so the cut is regular
+var _lim_hold := 0.0   # (drive_revs: how much longer the drivetrain's limiter counts as on)
 var _lim_ph := 0.0
 var _lm := 1.0
 var _rc := 900.0       # the revs the sound follows (rpm is that less the limiter's bounce, for the rev counter)
@@ -840,10 +841,17 @@ func _drive(v: float, top: float, gas: bool, brake: bool, live: bool, dt: float)
 		want_load = 0.0
 	if _blip_t > 0.0:
 		want_load = 0.7
+	_tail(gas, want_load, gas and target >= redline * 0.995 and _shift_t <= 0.0, v, dt, turbo)
+
+
+## The rest of a step, whoever worked out the revs (_rc): the limiter (`lim_on`: on it), the idle's hunting, the revs the
+## rev counter shows, the load, the overrun, the exhaust's heat and the turbo.
+func _tail(gas: bool, want_load: float, lim_on: bool, v: float, dt: float, turbo: Array) -> void:
+	var idle := float(_v.idle)
 	# the limiter: a hard one cuts the fuel until the revs fall, and they bounce off it; a soft one skips some
 	# firings. synth cuts on its own clock (so the cut comes at a steady rate, not at the frame rate's whim); the rev
 	# counter shows the bounce
-	_lim_on = gas and target >= redline * 0.995 and _shift_t <= 0.0
+	_lim_on = lim_on
 	var bounce := 0.0
 	if _lim_on:
 		_rc = minf(_rc, redline)
@@ -876,6 +884,72 @@ func _drive(v: float, top: float, gas: bool, brake: bool, live: bool, dt: float)
 		elif _lift_armed and _load < 0.35 and not gas:
 			_lift_off(turbo)
 	_snapshot()
+
+
+## The drift tune: the engine as its drivetrain has it (DriftModel: `revs`, gear `g`, the throttle as applied and its
+## limiter), in place of the gearbox drive() works out from the road speed, so the revs flare with wheelspin, bounce off
+## the limiter and change gear when the drift car's box does. A change up on the throttle cuts the ignition (and barks)
+## as drive()'s does; the revs through a change are the drivetrain's own (it matches them itself).
+func drive_revs(v: float, revs: float, g: int, throttle: float, limiter: bool, live: bool, dt: float) -> void:
+	if _eng.is_empty():
+		return
+	_mx.lock()
+	_drive_revs(v, revs, g, throttle, limiter, live, dt)
+	_mx.unlock()
+
+
+func _drive_revs(v: float, revs: float, g: int, throttle: float, limiter: bool, live: bool, dt: float) -> void:
+	_live = live
+	_speed = v
+	_fresh = false
+	var idle := float(_v.idle)
+	var gas := throttle > 0.3
+	if _ev:
+		gear = 1
+		rpm = lerpf(rpm, clampf(revs, 0.0, redline), 1.0 - exp(-dt * 30.0))
+		_rc = rpm
+		_load = lerpf(_load, throttle, 1.0 - exp(-dt * 10.0))
+		_decel = lerpf(_decel, 1.0 if (not gas and v > 1.0) else 0.0, 1.0 - exp(-dt * 8.0))
+		_boost = 0.0
+		_cut = false
+		_snapshot()
+		return
+	var style := String(_v.shift)
+	var turbo: Array = _v.turbo if _v.turbo is Array else []
+	g = clampi(g, 1, RATIOS.size())
+	if _cut_t > 0.0:
+		_cut_t -= dt
+		if _cut_t <= 0.0 and gas:
+			_bark = float(_v.bark)
+	if _bark_t > 0.0:
+		_bark_t -= dt
+		if _bark_t <= 0.0:
+			_bark = float(_v.bark)
+	if _shift_t > 0.0:
+		_shift_t -= dt
+	if g > gear:
+		_shift_t = {"cut": 0.15, "quick": 0.13, "soft": 0.26, "auto": 0.42}.get(style, 0.26)
+		if gas and (style == "cut" or (style == "quick" and float(_v.bark) > 0.0)):
+			_cut_t = 0.085 if style == "cut" else 0.05
+		elif gas and style == "soft":
+			_bark_t = 0.08
+		if style == "soft" and gas and not turbo.is_empty() and _boost > 0.45:
+			_lift_off(turbo)
+	elif g < gear:
+		_shift_t = 0.16 if style != "auto" else 0.3
+	gear = g
+	# the revs: the drivetrain's, followed closely (its steps are 1/120 s; this only takes the edge off a long frame)
+	_rc = lerpf(_rc, clampf(revs, idle * 0.85, redline), 1.0 - exp(-dt * 40.0))
+	var want_load := throttle
+	if _shift_t > 0.08 and style in ["soft", "auto"]:
+		want_load = minf(want_load, 0.2 if style == "soft" else 0.6)
+	# on the limiter: the drivetrain's cut, or the revs pinned at the redline with the throttle open; held a moment so the
+	# synth's cut keeps its own steady clock through the drivetrain's bounce
+	if limiter or (gas and revs >= redline * 0.985):
+		_lim_hold = 0.12
+	else:
+		_lim_hold = maxf(_lim_hold - dt, 0.0)
+	_tail(gas, want_load, _lim_hold > 0.0 and gas and _shift_t <= 0.0, v, dt, turbo)
 
 
 ## The limiter's cycle: [period s, share of it cut, the revs' fall (a share of the redline)]. A hard limiter cuts the

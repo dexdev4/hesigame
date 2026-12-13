@@ -30,6 +30,8 @@ var screens := {}
 
 var gas: Pedal
 var brake: Pedal
+var handbrake: Pedal     # the drift tune's handbrake button (shown only with the tune fitted: drift_on)
+var drift_on := false    # the drift tune is fitted in the run going on (the handbrake button and the drift counter show)
 var wheel: SteerWheel
 var arrows: ArrowPad
 var pause_btn: Button
@@ -47,7 +49,15 @@ var _g := {}
 var _kmh: Label
 var _safe_top := 0.0
 var _sp_tag: Label
-var _drift_lbl: Label   # the drift tune's readout: the slide's angle and what it is worth so far
+var _drift_lbl: Label   # the drift tune's tag under the multiplier while no drift is going on ("DRIFT TUNE · x100")
+var _dr := {}           # the drift tune's counter: the chain going on, its multiplier and the angle; its grade when banked
+var _dr_mode := ""      # what the counter shows: "" nothing, "live" a chain going on, "banked" or "lost" (for a moment)
+var _dr_tw: Tween
+var _dr_key := []       # what its texts were last made from
+var _gear: Label        # the drift tune's gear, beside the speed (the drivetrain's own)
+var _tip: PanelContainer   # the drift tune's how-to, the first time it is fitted
+var _tip_tw: Tween
+var _hb_tw: Tween          # (the handbrake button pulsing meanwhile)
 var _unit: Label
 var _rpm: ProgressBar
 var _pops: VBoxContainer
@@ -892,6 +902,12 @@ func _build_play() -> void:
 	gas.kind = "gas"
 	gas.font = display_font
 	play_layer.add_child(gas)
+	handbrake = Pedal.new()
+	handbrake.kind = "handbrake"
+	handbrake.font = display_font
+	handbrake.visible = false
+	play_layer.add_child(handbrake)
+	_build_drift_counter()
 	wheel = SteerWheel.new()
 	play_layer.add_child(wheel)
 	stick = FloatStick.new()
@@ -946,10 +962,14 @@ func set_play_visible(on: bool) -> void:
 func role_at(pos: Vector2) -> String:
 	if not play_layer.visible or on_tut_card(pos):
 		return "ui"
+	if _tip != null and _tip.visible and _tip.get_global_rect().has_point(pos):
+		return "ui"
 	if gas.hit_rect().has_point(pos):
 		return "gas"
 	if brake.hit_rect().has_point(pos):
 		return "brake"
+	if handbrake.visible and handbrake.hit_rect().has_point(pos):
+		return "handbrake"
 	if wheel.visible and wheel.hit(pos):
 		return "wheel"
 	if arrows.visible:
@@ -971,6 +991,7 @@ func set_speedo_visible(on: bool) -> void:
 	var spd: Control = _kmh.get_parent()
 	if spd.visible != on:
 		spd.visible = on
+		_gear.visible = on and drift_on and not _editing   # (the drift tune's gear goes with it: the cockpit has its own)
 
 
 ## What the car is doing, drawn on whichever steering control is showing: where
@@ -981,9 +1002,10 @@ func set_feel(cmd: float, heading: float, load: float) -> void:
 	steer_bar.set_feel(cmd, heading, load)
 
 
-func set_pedals(g: bool, b: bool) -> void:
+func set_pedals(g: bool, b: bool, h := false) -> void:
 	gas.pressed = g
 	brake.pressed = b
+	handbrake.pressed = h
 
 
 var _sign_bg := Color(0, 0, 0, 0)  # what the stage sign's panel was last coloured
@@ -1049,12 +1071,26 @@ func update_play(d: Dictionary) -> void:
 	_set_font_color(_kmh, AMBER if d.fast else LINE)
 	_sp_tag.text = "HIGH SPEED BONUS" if d.fast else ""
 	var dt_txt: String = d.get("drift", "")
-	_drift_lbl.visible = dt_txt != ""
+	_drift_lbl.visible = dt_txt != "" and _dr_mode == ""
 	if dt_txt != "" and _drift_lbl.text != dt_txt:
 		_drift_lbl.text = dt_txt
-		var hot: bool = d.get("drift_hot", false)
-		_set_font_color(_drift_lbl, AMBER if hot else MUTED)
-		_drift_lbl.add_theme_font_size_override("font_size", 26 if hot else 17)
+		_set_font_color(_drift_lbl, MUTED)
+		_drift_lbl.add_theme_font_size_override("font_size", 17)
+	if d.has("dr"):
+		_update_drift(d.dr)
+	elif _dr_mode != "":
+		_dr_end()
+	if d.has("gear_dr"):
+		var g := str(d.gear_dr)
+		if _gear.text != g:
+			_gear.text = g
+		var kr: Rect2 = _kmh.get_global_rect()
+		_gear.position = Vector2(kr.get_center().x - 118.0, kr.get_center().y - _gear.size.y / 2.0 + 2.0) - play_layer.global_position
+		_set_font_color(_gear, TAIL if d.get("lim", false) else AMBER)
+	if d.get("lim", false):
+		_rpm.modulate.a = 0.45 if fmod(Time.get_ticks_msec() / 1000.0, 0.12) < 0.06 else 1.0   # (the limiter: the bar flickers)
+	elif _rpm.modulate.a != 1.0:
+		_rpm.modulate.a = 1.0
 	if d.has("fuel"):
 		var f: float = d.fuel
 		_fuel_bar.value = clampf(f, 0.0, 1.0)
@@ -1411,7 +1447,11 @@ func banner(title: String, sub := "", kind := "info") -> void:
 	for b in _bands:
 		if is_instance_valid(b):
 			slot += 1
-	var y := vp.y * 0.27 + slot * (sz.y + 6.0)
+	var y0 := vp.y * 0.27
+	if drift_on and vp.y > vp.x:
+		var dp: Control = _dr.panel
+		y0 = maxf(y0, dp.position.y + dp.size.y + 8.0)   # (under the drift counter, which stands in the same corner)
+	var y := y0 + slot * (sz.y + 6.0)
 	p.position = Vector2(vp.x, y)
 	_bands.append(p)
 	var hold := 1.7 + 0.03 * (title.length() + sub.length()) + (0.8 if kind == "alert" else 0.0)
@@ -1797,9 +1837,12 @@ var _swipe := {}       # a finger that may be swiping across the cars page
 var _garage_msg := ""  # a line shown once at the top of the paint tab ("need $110 more")
 
 
-## Test aid (--open=scroll:PIXELS): scroll the workshop's list.
+## Test aid (--open=scroll:PIXELS): scroll the workshop's list (or the settings page, when it is open).
 func scroll_garage(px: int) -> void:
-	get_tree().create_timer(0.6).timeout.connect(func() -> void: (_garage.scroll as ScrollContainer).scroll_vertical = px)  # (once the page has its size)
+	var sc: ScrollContainer = _garage.scroll
+	if screens.has("settings") and (screens["settings"] as Control).visible:
+		sc = (screens["settings"] as Control).get_meta("scroll")
+	get_tree().create_timer(0.6).timeout.connect(func() -> void: sc.scroll_vertical = px)  # (once the page has its size)
 
 
 ## Say something once on the paint tab (a finish that could not be bought).
@@ -3303,6 +3346,8 @@ func _build_settings() -> void:
 	for b in [_button("SWAP PEDALS", "ghost", "pedal_swap"), _button("RESET LAYOUT", "ghost", "pedal_reset")]:
 		b.add_theme_font_size_override("font_size", 24)
 		pr.add_child(b)
+	_group(pc, "Drift tune")
+	_option_row(pc, "drift_assist", "Drift assist", "With the drift tune fitted. Full: it counter-steers for you, holds the angle on the gas and keeps the car from spinning. Light: about 70% of that help, so more of the catch is yours. Off: the car is all yours.")
 
 	# --- display and audio
 	var pd: VBoxContainer = pages.display
@@ -3391,6 +3436,7 @@ func render_settings() -> void:
 		"dev_lives": "ON" if Save.setting("dev_lives") else "OFF", "dev_fps": "ON" if Save.setting("dev_fps") else "OFF",
 		"dev_hitbox": "ON" if Save.setting("dev_hitbox") else "OFF", "dev_hitch": "ON" if Save.setting("dev_hitch") else "OFF",
 		"dev_drift": "ON" if Save.setting("dev_drift") else "OFF",
+		"drift_assist": {"full": "FULL", "light": "LIGHT", "off": "OFF"}.get(Save.setting("drift_assist"), "FULL"),
 	}
 	for key in states:
 		var b: Button = _set["t_" + key]
@@ -3468,6 +3514,83 @@ func layout_pedals() -> void:
 	spd.offset_left = mid - 130.0
 	spd.offset_right = mid + 130.0
 	steer_bar.position.x = clampf(mid - steer_bar.size.x / 2.0, 8.0, vp.x - steer_bar.size.x - 8.0)   # (the tilt bar stays over the speedometer)
+	_layout_drift(vp, k, mid)
+
+
+## The drift tune's controls and readouts, laid out round the others: the handbrake button and the drift counter.
+## The handbrake goes in the first of a few places by the pedals (above the gas, above the brake when it stands over
+## the gas, beside them towards the middle) that is clear of every other control, the speedometer, the mirror and the
+## top of the screen; the editor can move it anywhere (Settings › Controls › Edit on-screen layout). It shows only with
+## the tune fitted (and in the editor, to be placed).
+func _layout_drift(vp: Vector2, k: float, mid: float) -> void:
+	var land := vp.x > vp.y
+	var hsz := Vector2(150, 150) * k
+	var gap := 40.0   # (more than the two hit areas grow by together: a thumb on one is never taken for the other)
+	var spd := Rect2(mid - 130.0, vp.y - _bottom - 196.0, 260.0, 170.0)
+	var busy: Array[Rect2] = [spd, Rect2(gas.position, gas.size), Rect2(brake.position, brake.size)]
+	for c in [wheel, arrows, mirror, steer_bar]:
+		if (c as Control).visible:
+			busy.append(Rect2(c.position, c.size))
+	var gr := Rect2(gas.position, gas.size)
+	var br := Rect2(brake.position, brake.size)
+	var inward := -1.0 if gr.get_center().x > vp.x / 2.0 else 1.0   # (towards the middle of the screen from the gas)
+	var col_x := minf(gr.position.x, br.position.x) if inward < 0.0 else maxf(gr.end.x, br.end.x)   # (the pedals' column, its inner edge)
+	var cands: Array[Vector2] = [
+		Vector2(gr.get_center().x, gr.position.y - gap - hsz.y / 2.0),                              # above the gas
+		Vector2(br.get_center().x, br.position.y - gap - hsz.y / 2.0),                              # above the brake
+		Vector2(gr.get_center().x + inward * (gr.size.x / 2.0 + gap + hsz.x / 2.0), gr.end.y - hsz.y / 2.0),   # beside the gas, at its foot
+		Vector2(col_x + inward * (gap + hsz.x / 2.0), spd.position.y - 12.0 - hsz.y / 2.0),          # beside the pedals, over the speedometer
+		Vector2(col_x + inward * (gap + hsz.x / 2.0), br.get_center().y),                           # beside the brake
+	]
+	var top := vp.y * 0.3
+	var pick := cands[0]
+	for c in cands:
+		var r := Rect2(c - hsz / 2.0, hsz)
+		if r.position.x < 8.0 or r.end.x > vp.x - 8.0 or r.position.y < top or r.end.y > vp.y - _bottom - 8.0:
+			continue
+		var clear := true
+		for b in busy:
+			if r.grow(12.0).intersects(b):
+				clear = false
+				break
+		if clear:
+			pick = c
+			break
+	_place_pedal(handbrake, hsz, Save.setting("hb_pos"), pick, vp)
+	handbrake.visible = drift_on or _editing
+	# the drift counter, big, where it covers neither the road ahead nor the traffic: in portrait in the sky at the top
+	# right, under the HUD band (and the mirror); in landscape at the left, off the road, between the score's feed above
+	# and the brake or the steering control below. Wherever it would meet a control it moves clear of it.
+	var dp: Control = _dr.panel
+	var dsz := Vector2(290.0, dp.get_combined_minimum_size().y)
+	var band := float(_top_margin.get_theme_constant("margin_top")) + (78.0 if land else 104.0)
+	var obst: Array[Rect2] = [Rect2(gas.position, gas.size), Rect2(brake.position, brake.size), spd]
+	for c in [wheel, arrows, handbrake, steer_bar, mirror]:
+		if (c as Control).visible:
+			obst.append(Rect2(c.position, c.size))
+	var pos := Vector2(vp.x - 24.0 - dsz.x, band + 10.0)
+	if land:
+		# under the feed (the score's multiplier, the drift tune's tag and up to four lines of points)
+		pos = Vector2(24.0, band + 240.0)
+	for _pass in 3:
+		for o in obst:
+			var r := Rect2(pos, dsz)
+			if r.grow(8.0).intersects(o):
+				if land:
+					pos.y = o.position.y - 8.0 - dsz.y   # (up, clear of what is below it)
+				else:
+					pos.y = o.end.y + 12.0               # (down, under the mirror)
+	if land and pos.y < band + 150.0:
+		# no room on the left (a big steering wheel there): at the bottom in the middle instead, over the controls
+		pos = Vector2(vp.x / 2.0 - dsz.x / 2.0, vp.y - _bottom - 22.0 - dsz.y)
+		for _pass in 3:
+			for o in obst:
+				if Rect2(pos, dsz).grow(8.0).intersects(o):
+					pos.y = o.position.y - 8.0 - dsz.y
+	dp.size = dsz
+	dp.position = Vector2(clampf(pos.x, 8.0, vp.x - dsz.x - 8.0), clampf(pos.y, 8.0, vp.y - dsz.y - 8.0))
+	dp.visible = _dr_mode != "" and not _editing
+	_gear.visible = drift_on and not _editing and (_kmh.get_parent() as Control).visible
 
 
 func _place_pedal(p: Control, sz: Vector2, pos: Variant, fallback: Vector2, vp: Vector2) -> void:
@@ -3482,7 +3605,7 @@ func _place_pedal(p: Control, sz: Vector2, pos: Variant, fallback: Vector2, vp: 
 func _store_pedal(p: Control) -> void:
 	var vp := get_viewport().get_visible_rect().size
 	var c := p.position + p.size / 2.0
-	var key: String = {gas: "gas_pos", brake: "brake_pos", wheel: "wheel_pos", arrows: "arrows_pos", mirror: "mirror_pos"}[p]
+	var key: String = {gas: "gas_pos", brake: "brake_pos", wheel: "wheel_pos", arrows: "arrows_pos", mirror: "mirror_pos", handbrake: "hb_pos"}[p]
 	Save.data.settings[key] = [c.x / vp.x, c.y / vp.y]
 
 
@@ -3513,7 +3636,7 @@ func _build_pedal_editor() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 8)
 	_pedbar.add_child(v)
-	var hint := _label("Drag the pedals, steering control and mirror where you want them.", 17, MUTED)
+	var hint := _label("Drag the pedals, steering control and mirror where you want them. The handbrake shows only with the drift tune.", 17, MUTED)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size.x = 200
 	v.add_child(hint)
@@ -3537,7 +3660,7 @@ func begin_pedal_edit() -> void:
 	play_layer.visible = true
 	for c in play_layer.get_children():
 		c.visible = c == gas or c == brake
-	layout_pedals()  # shows the steering control and mirror as set
+	layout_pedals()  # shows the steering control, the mirror and the handbrake as set
 	set_pedals(false, false)
 	show_screen("pedals")
 
@@ -3548,6 +3671,7 @@ func end_pedal_edit() -> void:
 	for c in play_layer.get_children():
 		c.visible = true
 	_hint.modulate.a = 0.0
+	_drift_lbl.visible = false
 	layout_pedals()
 	play_layer.visible = _play_on
 
@@ -3898,7 +4022,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
 		if e.pressed:
-			for p in [gas, brake, wheel, arrows, mirror]:
+			for p in [gas, brake, handbrake, wheel, arrows, mirror]:
 				if (p as Control).visible and (p as Control).get_global_rect().has_point(e.position):
 					_drag = {"p": p, "off": p.position - e.position, "i": e.index}
 					if p is Pedal:
@@ -4206,3 +4330,270 @@ func render_tut_settings(page: int) -> void:
 	(_ts.prev as Button).visible = page > 0
 	(_ts.next as Button).visible = page < 3
 	(_ts.skip as Control).visible = page < 3
+
+
+# ---------------------------------------------------------------- the drift tune's counter
+
+## The drift counter (built once): a band like the others, an amber stripe down its left edge. Its top line says DRIFT
+## (or PROXIMITY while it slides close to something) and the angle; the big number is what the chain going on is worth
+## (the run's score it would add, x100 and all); under it the chain's multiplier and how far it is to the next step.
+## Banked, it shows the grade and what it added; lost, DRIFT LOST in red. It stands off the road (see _layout_drift).
+func _build_drift_counter() -> void:
+	var p := PanelContainer.new()
+	var sb := _band_style(AMBER, 0.6, 10)
+	sb.corner_radius_top_right = 10
+	sb.corner_radius_bottom_right = 10
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 3.0
+	sb.content_margin_bottom = 9.0
+	p.add_theme_stylebox_override("panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.visible = false
+	play_layer.add_child(p)
+	_dr["panel"] = p
+	_dr["style"] = sb
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", -4)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(v)
+	var top := _row(8)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(top)
+	_dr["cap"] = _label("DRIFT", 17, MUTED, mono_font)
+	_dr.cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dr.cap.clip_text = true
+	top.add_child(_dr.cap)
+	_dr["ang"] = _label("0°", 24, LINE, mono_font)
+	_dr.ang.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_dr.ang.custom_minimum_size.x = 70
+	top.add_child(_dr.ang)
+	_dr["pts"] = _label("0", 56, AMBER, display_font)
+	_dr.pts.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
+	_dr.pts.add_theme_constant_override("shadow_offset_y", 3)
+	_dr.pts.clip_text = true
+	v.add_child(_dr.pts)
+	var bot := _row(8)
+	bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(bot)
+	var badge := PanelContainer.new()
+	var bsb := _flat(AMBER, 6)
+	bsb.content_margin_left = 9
+	bsb.content_margin_right = 9
+	badge.add_theme_stylebox_override("panel", bsb)
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bot.add_child(badge)
+	_dr["badge"] = badge
+	_dr["mult"] = _label("x1", 22, AMBER_INK, mono_font)
+	badge.add_child(_dr.mult)
+	_dr["bar"] = _bar(_fill_amber, 9)
+	(_dr.bar as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	(_dr.bar as Control).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bot.add_child(_dr.bar)
+	_dr["next"] = _label("x2", 17, MUTED, mono_font)
+	_dr.next.custom_minimum_size.x = 30
+	bot.add_child(_dr.next)
+	_gear = _label("", 40, AMBER, display_font)
+	_gear.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	_gear.add_theme_constant_override("shadow_offset_y", 3)
+	_gear.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_gear.custom_minimum_size.x = 40
+	_gear.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_gear.visible = false
+	play_layer.add_child(_gear)
+
+
+## The chain going on: {pts (its worth as text), mult, fill (0 .. 1 to the next step), ang (degrees), gap (0 .. 1: how
+## far into the straight that ends it), prox (sliding close to something)}.
+func _update_drift(r: Dictionary) -> void:
+	var p: Control = _dr.panel
+	if _dr_mode != "live":
+		_dr_mode = "live"
+		if _tip and _tip.visible:
+			drift_tip_hide()   # (drifting: the how-to has done its job, and the counter is where it stood)
+		if _dr_tw:
+			_dr_tw.kill()
+		_dr_key = []
+		p.scale = Vector2.ONE
+		p.modulate.a = 1.0
+		(_dr.style as StyleBoxFlat).border_color = AMBER
+		_set_font_color(_dr.pts, AMBER)
+		p.visible = not _editing
+		var tw := p.create_tween()
+		p.modulate.a = 0.0
+		tw.tween_property(p, "modulate:a", 1.0, 0.12)
+		_dr_tw = tw
+	var key := [r.pts, r.mult, r.ang, r.prox]
+	if key != _dr_key:
+		_dr_key = key
+		_dr.pts.text = r.pts
+		_dr.ang.text = "%d°" % r.ang
+		_dr.mult.text = "x%d" % r.mult
+		_dr.next.text = "x%d" % mini(int(r.mult) + 1, DriftScore.STEPS) if int(r.mult) < DriftScore.STEPS else "MAX"
+		_dr.cap.text = "PROXIMITY" if r.prox else "DRIFT"
+		_set_font_color(_dr.cap, AMBER if r.prox else MUTED)
+	_dr.bar.value = clampf(float(r.fill), 0.0, 1.0)
+	if not (_dr_tw and _dr_tw.is_running()):
+		p.modulate.a = lerpf(1.0, 0.55, clampf(float(r.gap), 0.0, 1.0))   # (it dims while the car runs straight: link the next one)
+
+
+## The chain's multiplier stepped up: its badge jumps.
+func drift_step() -> void:
+	var b: Control = _dr.badge
+	b.pivot_offset = b.size / 2.0
+	var tw := b.create_tween()
+	tw.tween_property(b, "scale", Vector2(1.5, 1.5), 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(b, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## The chain was banked: the grade word over what it added to the score, for a moment, with a punch.
+func drift_banked(word: String, pts: String, deg: int, mult: int) -> void:
+	var p: Control = _dr.panel
+	_dr_mode = "banked"
+	_dr_key = []
+	_dr.cap.text = word
+	_set_font_color(_dr.cap, AMBER)
+	(_dr.style as StyleBoxFlat).border_color = AMBER   # (a rail kiss just before may have left it red)
+	_dr.pts.text = "+" + pts
+	_set_font_color(_dr.pts, LINE)
+	_dr.ang.text = "%d°" % deg
+	_dr.mult.text = "x%d" % mult
+	_dr.next.text = ""
+	_dr.bar.value = 1.0
+	p.visible = not _editing
+	p.modulate.a = 1.0
+	_dr_out(p, 1.7)
+	p.pivot_offset = Vector2(p.size.x / 2.0, p.size.y)
+	var tw := p.create_tween()
+	tw.tween_property(p, "scale", Vector2(1.12, 1.12), 0.08).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(p, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## The rail kissed in a drift (it is halved): the counter flashes red and shakes, and goes on.
+func drift_kiss() -> void:
+	var p: Control = _dr.panel
+	if _dr_mode != "live":
+		return
+	var sb: StyleBoxFlat = _dr.style
+	sb.border_color = TAIL
+	_set_font_color(_dr.pts, TAIL)
+	var tw := p.create_tween()
+	var x0 := p.position.x
+	for i in 4:
+		tw.tween_property(p, "position:x", x0 + (8.0 if i % 2 == 0 else -8.0) * (1.0 - i * 0.2), 0.04)
+	tw.tween_property(p, "position:x", x0, 0.04)
+	tw.tween_interval(0.25)
+	tw.tween_callback(func() -> void:
+		if _dr_mode == "live":
+			sb.border_color = AMBER
+			_set_font_color(_dr.pts, AMBER))
+
+
+## The chain was lost (a hit, a crash): DRIFT LOST in red for a moment.
+func drift_lost() -> void:
+	var p: Control = _dr.panel
+	if _dr_mode == "":
+		return
+	_dr_mode = "lost"
+	_dr_key = []
+	_dr.cap.text = "DRIFT LOST"
+	_set_font_color(_dr.cap, TAIL)
+	_set_font_color(_dr.pts, Color(LINE, 0.45))
+	(_dr.style as StyleBoxFlat).border_color = TAIL
+	p.modulate.a = 1.0
+	p.scale = Vector2.ONE
+	_dr_out(p, 1.2)
+
+
+## The counter goes (no chain, and nothing to show of the last one).
+func _dr_end() -> void:
+	if _dr_mode == "live":
+		_dr_out(_dr.panel, 0.0)
+
+
+func _dr_out(p: Control, hold: float) -> void:
+	if _dr_tw:
+		_dr_tw.kill()
+	_dr_tw = p.create_tween()
+	_dr_tw.tween_interval(hold)
+	_dr_tw.tween_property(p, "modulate:a", 0.0, 0.35)
+	_dr_tw.tween_callback(func() -> void:
+		_dr_mode = ""
+		p.visible = false
+		(_dr.style as StyleBoxFlat).border_color = AMBER)
+
+
+## The drift tune fitted or taken off: the handbrake button and the gear show or go.
+func set_drift(on: bool) -> void:
+	if on == drift_on:
+		return
+	drift_on = on
+	if not on and _dr_mode != "":
+		if _dr_tw:
+			_dr_tw.kill()
+		_dr_mode = ""
+		(_dr.panel as Control).visible = false
+	layout_pedals()
+
+
+## The drift tune's how-to, the first time it is fitted: a sign at the top like the tutorial's, for a few seconds (a tap
+## puts it away), with the handbrake button pulsing meanwhile.
+func drift_tip(text: String) -> void:
+	if _tip == null:
+		_tip = PanelContainer.new()
+		var sb := _sign_style(SIGN)
+		sb.set_content_margin_all(16)
+		sb.expand_margin_left = 0
+		sb.expand_margin_right = 0
+		sb.expand_margin_top = 0
+		sb.expand_margin_bottom = 0
+		_tip.add_theme_stylebox_override("panel", sb)
+		_tip.anchor_left = 0.5
+		_tip.anchor_right = 0.5
+		_tip.mouse_filter = Control.MOUSE_FILTER_STOP
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 6)
+		_tip.add_child(v)
+		var eb := _eyebrow("Drift tune · how to drift")
+		v.add_child(eb)
+		var t := _wrap("", 20, LINE)
+		v.add_child(t)
+		_tip.set_meta("text", t)
+		var ok := _button("GOT IT", "amber", "drift_tip", "")
+		ok.add_theme_font_size_override("font_size", 22)
+		ok.custom_minimum_size.y = 50
+		v.add_child(ok)
+		root.add_child(_tip)
+		root.move_child(_tip, play_layer.get_index() + 1)
+	var vp := get_viewport().get_visible_rect().size
+	var w := minf(vp.x - 40.0, 600.0)
+	_tip.offset_left = -w / 2.0
+	_tip.offset_right = w / 2.0
+	_tip.offset_top = (92.0 if vp.y > vp.x else 84.0) + _top_inset() + (60.0 if vp.y > vp.x else 0.0)
+	_tip.offset_bottom = _tip.offset_top   # (as tall as what is in it)
+	var tl := _tip.get_meta("text") as Label
+	tl.custom_minimum_size.x = w - 32.0    # (so the text wraps to the card's width from the first frame)
+	tl.text = text
+	_tip.visible = true
+	_tip.modulate.a = 0.0
+	if _tip_tw:
+		_tip_tw.kill()
+	_tip_tw = _tip.create_tween()
+	_tip_tw.tween_property(_tip, "modulate:a", 1.0, 0.25)
+	_tip_tw.tween_interval(9.0)
+	_tip_tw.tween_callback(drift_tip_hide)
+	if _hb_tw:
+		_hb_tw.kill()
+	_hb_tw = handbrake.create_tween().set_loops(8)
+	_hb_tw.tween_property(handbrake, "modulate", Color(1.7, 1.35, 0.55), 0.45).set_trans(Tween.TRANS_SINE)
+	_hb_tw.tween_property(handbrake, "modulate", Color.WHITE, 0.45).set_trans(Tween.TRANS_SINE)
+
+
+func drift_tip_hide() -> void:
+	if _tip_tw:
+		_tip_tw.kill()
+	if _tip:
+		_tip.visible = false
+	if _hb_tw:
+		_hb_tw.kill()
+	handbrake.modulate = Color.WHITE

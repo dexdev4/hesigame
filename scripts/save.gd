@@ -30,7 +30,9 @@ func defaults() -> Dictionary:
 ## an empty array means the default spot in the bottom corner.
 const SETTING_DEFAULTS := {
 	"steer_sens": 1.0, "pedal_scale": 1.0, "haptics": true, "shake": true, "units": "kmh",
-	"gas_pos": [], "brake_pos": [], "wheel_pos": [], "arrows_pos": [],
+	"gas_pos": [], "brake_pos": [], "wheel_pos": [], "arrows_pos": [], "hb_pos": [],
+	"drift_assist": "full",       # the drift tune's drift assist: full, light or off (DriftModel's assist 1, 0.5 or 0)
+	"drift_tip": false,           # (internal) the drift tune's how-to has been shown
 	"steer_mode": "swipe",        # swipe, wheel, buttons, tilt or stick
 	"steer_feel": "standard",     # relaxed, standard or sharp: how quickly the car answers the steering
 	# dead zones: how far a control moves before the car starts to steer (the defaults are what the

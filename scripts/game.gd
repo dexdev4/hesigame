@@ -1454,6 +1454,11 @@ func _body_of(c: Vehicle) -> Wreck:
 	if c == player:
 		b.vel = Vector2(sin(c.course), cos(c.course)) * c.v
 		b.w = c.yaw_rate
+		if _drifting:
+			# (the drift car: its speed and course are its centre of mass's; the middle of the body moves with that and
+			# with the car's turning about it)
+			var r := b.pos - _cg_of()
+			b.vel += b.w * Vector2(r.y, -r.x)
 	else:
 		b.vel = Vector2(c.vx, c.v)
 	b.brake = 0.6
@@ -1473,8 +1478,13 @@ func _take_player_body(b: Wreck, w_before: float) -> void:
 	var yaw := player.yaw
 	player.x = b.pos.x - sin(yaw) * player.l / 2.0
 	player.z = b.pos.y - cos(yaw) * player.l / 2.0
-	player.v = b.vel.length()
-	player.course = clampf(atan2(b.vel.x, maxf(b.vel.y, 0.01)), -0.7, 0.7)
+	var vel := b.vel
+	if _drifting:
+		# (the drift car goes on from what the blow left its centre of mass doing: the middle's speed and the spin about it)
+		var r := _cg_of() - b.pos
+		vel += b.w * Vector2(r.y, -r.x)
+	player.v = vel.length()
+	player.course = clampf(atan2(vel.x, maxf(vel.y, 0.01)), -0.7, 0.7)
 	player.vx = player.v * sin(player.course)
 	_yaw_kick = clampf(_yaw_kick + (b.w - w_before) * float(st.get("swing_catch", 0.6)), -3.0, 3.0)  # (a driver who is still in control catches some of the swing; a stable car swings less)
 
@@ -2823,6 +2833,11 @@ func _update_player(dt: float) -> void:
 	# unless it is steered round (or the steering assist straightens it up to the road)
 	var bend := scenery.road.curvature(player.z) * player.v * dt
 	if bend != 0.0:
+		if drifting:
+			# (the drift car turns about its centre of mass: so does the road's bend under it)
+			var d := _cg_ahead()
+			player.x += (sin(player.yaw) - sin(player.yaw - bend)) * d
+			player.z += (cos(player.yaw) - cos(player.yaw - bend)) * d
 		player.yaw -= bend
 		player.course -= bend
 	player_accel = lerpf(player_accel, (player.v - v_before) / maxf(dt, 0.0001), minf(1.0, dt * 6.0))
@@ -2960,8 +2975,9 @@ func _drive_manual(dt: float, brk: bool, vr: float, cmd: float) -> void:
 
 
 ## The drift tune's driving (DriftModel): your steering and pedals go to a rear-drive drift car with the drift assist
-## on; it moves along its direction of travel, which is not where its nose points while it slides. A knock's swing of
-## the nose goes into its turn rate (the tyres and the assist take it from there).
+## on; its centre of mass moves along its direction of travel, which is not where its nose points while it slides, and
+## the body turns about it (so the tail swings out round the middle of the car). A knock's swing of the nose goes into
+## its turn rate (the tyres and the assist take it from there).
 var _drift_s := {}
 var _drifting := false      # (the drift tune is driving the car this frame: _update_player)
 const DR_OFF := 1.5         # s: the most the drift car goes on driving once the tune is taken off mid-slide
@@ -3010,13 +3026,39 @@ func _drive_drift(dt: float, gas: bool, brk: bool) -> void:
 		_drift_used = 1.0
 		if autotest:
 			cmd = 0.0
-	DriftModel.drive(player, dt, st, player.l * 0.6, cmd, gas, brk, hb, _drift_used, _drift_s)
+	# the car turns about its centre of mass, which goes where the drift car's speed and course take it: it is found from
+	# the rear bumper (player.x, player.z) and the heading before the step, moved, and the rear bumper put back behind it
+	# at the new heading (the tail swings out round the middle of the car, not the middle round the tail)
+	var d := _cg_ahead()   # (as the drift car was set up before this step: the same both sides of it)
+	var cg := Vector2(player.x + sin(player.yaw) * d, player.z + cos(player.yaw) * d)
+	DriftModel.drive(player, dt, st, _wheelbase(), cmd, gas, brk, hb, _drift_used, _drift_s)
 	player.braking = brk and not bool(_drift_s.handbrake)
 	_feel_load = lerpf(_feel_load, clampf(float(_drift_s.slide) + absf(float(_drift_s.lat)) / maxf(float(st.grip), 1.0) * 0.5, 0.0, 1.3), minf(1.0, dt * 14.0))
-	player.vx = player.v * sin(player.course)
-	player.x += player.vx * dt
-	player.z += player.v * cos(player.course) * dt
+	player.vx = player.v * sin(player.course)   # (the centre of mass's sideways speed)
+	cg += Vector2(player.vx, player.v * cos(player.course)) * dt
+	player.x = cg.x - sin(player.yaw) * d
+	player.z = cg.y - cos(player.yaw) * d
 	target_x = player.x
+
+
+## The player's car's wheelbase (m), from its model's axles.
+func _wheelbase() -> float:
+	return player.model.axles().y if player.model else player.l * 0.6
+
+
+## The drift tune's car is a rigid body that turns about its centre of mass, as a real car does (DriftModel's speed and
+## course are the centre of mass's): how far that is ahead of the rear bumper (player.x, player.z), along the car, in m:
+## the rear axle's distance from the bumper (the model's own, CarModel.axles) and the centre of mass's from the rear axle
+## (DriftModel.cg_b: the wheelbase times the front's share of the weight).
+func _cg_ahead() -> float:
+	var ax: Vector2 = player.model.axles() if player.model else Vector2(0.9, player.l * 0.6)
+	return ax.x + (DriftModel.cg_b(_drift_s) if not _drift_s.is_empty() else ax.y * 0.5)
+
+
+## Where the player's car's centre of mass is (road coordinates: x across, y along).
+func _cg_of() -> Vector2:
+	var d := _cg_ahead()
+	return Vector2(player.x + sin(player.yaw) * d, player.z + cos(player.yaw) * d)
 
 
 ## The test driver with the drift tune (--drift-drive): it weaves down the road in linked drifts. When the road ahead is
@@ -3047,10 +3089,11 @@ var _dd_calm := 0.0     # s the car has run straight
 func _drift_autopilot(dt: float) -> Array:
 	_dd_t += dt
 	_dd_all += dt
+	var px := _cg_of().x   # (it steers the car's path: where its centre of mass goes, not its tail swinging out)
 	_dd_look -= dt
 	if _dd_look <= 0.0:
 		_dd_look = 0.3
-		var cur := Data.nearest_lane(player.x)
+		var cur := Data.nearest_lane(px)
 		var best_d := -1e9
 		for l in [cur, cur - 1, cur + 1]:
 			if l < 0 or l > 3:
@@ -3080,20 +3123,20 @@ func _drift_autopilot(dt: float) -> Array:
 		tx = txd
 	# the course that brings it back to that line in a few seconds, and the hand that turns the course towards it
 	# (on the grip the hand's full travel is a turn of 1.6 of the tyres' grip; in a slide, of 0.8)
-	var want_c := clampf(-0.6 / maxf(v, 8.0) * (player.x - tx), -0.2, 0.2)
+	var want_c := clampf(-0.6 / maxf(v, 8.0) * (px - tx), -0.2, 0.2)
 	var turn := 1.3 * (want_c - player.course)
 	var hand := turn * maxf(v, 10.0) / ((0.8 if sliding or absf(ang) > 0.12 else 1.6) * float(st.grip))
 	var brake := _dd_room < 10.0 + v * 0.8
-	var x_ahead := player.x + v * sin(player.course) * 0.5   # (where it will be in half a second)
+	var x_ahead := px + v * sin(player.course) * 0.5   # (where it will be in half a second)
 	var clear := _dd_wide > (12.0 if sliding else 20.0) + v * 0.8 and not brake
-	if sliding and (absf(x_ahead) > 5.0 or not clear or v < 16.0 or (_dd_all > 4.5 and absf(player.x - tx) < 1.0) or _dd_all > 6.0):
+	if sliding and (absf(x_ahead) > 5.0 or not clear or v < 16.0 or (_dd_all > 4.5 and absf(px - tx) < 1.0) or _dd_all > 6.0):
 		_dd_ph = 2   # (heading for a rail or traffic, slowed right down, or enough: it lets the slide go)
 		_dd_t = 0.0
 	if _dd_ph == 1:
 		if _dd_t < (0.1 if _dd_flick else 0.3):
 			# (in: the handbrake with the wheel turned; linked: a touch of it with the wheel the other way)
 			return [_dd_side * (0.6 if _dd_flick else 0.8), true, false, true]
-		var out := (player.x - tx) * _dd_side   # (how far it has slid past its line the way this slide curves)
+		var out := (px - tx) * _dd_side   # (how far it has slid past its line the way this slide curves)
 		if _dd_t > (DD_RELINK if _dd_flick and _drift_used >= 0.75 else 0.8) and (out > 0.8 or player.course * _dd_side > 0.1 or _dd_t > 2.0):
 			_dd_side = -_dd_side
 			_dd_flick = true
@@ -3107,13 +3150,13 @@ func _drift_autopilot(dt: float) -> Array:
 		return [clampf(hand, -0.6, 0.6), false, brake, false]
 	# on the grip: the hand under 0.7 on the gas (more is a power-over), and the gas only once a slide is over (the
 	# assist holds a slide on the gas)
-	if _dd_t > 1.0 and v > 26.0 and clear and absf(player.x - txd) < 1.0 and absf(player.course) < 0.08 and _dd_calm > 0.3:
+	if _dd_t > 1.0 and v > 26.0 and clear and absf(px - txd) < 1.0 and absf(player.course) < 0.08 and _dd_calm > 0.3:
 		_dd_ph = 1
 		_dd_t = 0.0
 		_dd_all = 0.0
 		_dd_flick = false
 		# (a slide curves its way: towards the line if it is off it, else the other way from last time)
-		_dd_side = signf(txd - player.x) if absf(txd - player.x) > 0.4 else -_dd_side
+		_dd_side = signf(txd - px) if absf(txd - px) > 0.4 else -_dd_side
 		return [_dd_side * 0.8, true, false, true]
 	if v > 30.0 or brake or _dd_calm < 0.3:
 		_dd_gas = false
@@ -3297,6 +3340,10 @@ func _drift_smoke(dens: float) -> void:
 	# each puff leaves at the road's speed past the car (so it stays put on the road), a little of the car's own
 	# movement and the tyres' throw outwards, and rises
 	var road := player.v * cos(player.course)
+	if _drifting and state != S.REPLAY:
+		# (the road is drawn from the rear bumper, which swings round the centre of mass as the car turns: so it passes
+		# the car at the speed along the road that the rear bumper has)
+		road += sin(player.yaw) * player.yaw_rate * _cg_ahead()
 	var vel := Vector3(0.12 * player.v * sin(player.course), 1.1, road * 0.9)   # (it rises as it grows, so the road never cuts a puff in half)
 	dsmoke.direction = vel.normalized()
 	dsmoke.initial_velocity_min = vel.length() * 0.95
@@ -3444,6 +3491,12 @@ func _drift_hud() -> Dictionary:
 ## Point the player's car so its sideways speed is vx (after a knock or a
 ## bounce off the rail). At a crawl it can only point so far.
 func _set_player_vx(vx: float) -> void:
+	if _drifting:
+		# (the drift tune's car: its centre of mass is sent that way and its body stays turned as it was, so nothing jumps;
+		# the tyres take it from there)
+		player.course = asin(clampf(vx / maxf(player.v, 1.0), -0.5, 0.5))
+		player.vx = player.v * sin(player.course)
+		return
 	player.yaw = asin(clampf(vx / maxf(player.v, 1.0), -0.5, 0.5))
 	player.course = player.yaw
 	player.vx = player.v * sin(player.yaw)
@@ -5381,7 +5434,7 @@ func _update_camera(delta: float, mode: String) -> void:
 	var speed_k := clampf(player.v / 70.0, 0.0, 1.0)
 	# the cockpit looks a little lower than the road, so the wheel and dials are in view
 	var pitch := Basis(Vector3.RIGHT, deg_to_rad(float(cfg.angle) - ((4.0 if land else 1.0) if mode == "cockpit" else 0.0)))
-	cam_x = lerpf(cam_x, player.x * 0.62, minf(1.0, delta * 3.5))
+	cam_x = lerpf(cam_x, (_cg_of().x if _cam_on_cg() else player.x) * 0.62, minf(1.0, delta * 3.5))
 	sound.set_interior(mode == "cockpit")
 	player.model.set_cabin_view(mode == "cockpit")
 	if mode == "chase" and run and not run.pit.is_empty():
@@ -5466,11 +5519,24 @@ func _drift_cam(delta: float, cfg: Dictionary, pitch: Basis, speed_k: float, fov
 	var jitter := Vector3.ZERO
 	if shake > 0.0:
 		jitter = Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * 0.35 * shake * _shake_k()
-	# round the car's middle: turned by the view's yaw, the ordinary chase view's place behind it
-	var mid := Vector3(cam_x, 0.0, -player.l * 0.5)
-	var back := float(cfg.dist) - 1.2 * speed_k + _dc_z + player.l * 0.5
+	# round the car's middle (with the tune, its centre of mass, which the tail swings out round): turned by the view's
+	# yaw, the ordinary chase view's place behind it (behind the rear bumper with the car straight)
+	var ahead := player.l * 0.5   # (how far the middle is ahead of the rear bumper, along the car and along the road)
+	var along := ahead
+	if _cam_on_cg():
+		ahead = _cg_ahead()
+		along = _cg_of().y - player.z
+	var mid := Vector3(cam_x, 0.0, -along)
+	var back := float(cfg.dist) - 1.2 * speed_k + _dc_z + ahead
 	var off := Vector3(-sin(_dc_yaw) * back, float(cfg.height) - 0.6 * speed_k, cos(_dc_yaw) * back)
 	cam.global_transform = Transform3D(Basis(Vector3.UP, -_dc_yaw) * pitch, mid + off + jitter)
+
+
+## The chase views follow the drift tune's car by its centre of mass (_cg_of), not its rear bumper: in a drift the tail
+## swings out round the middle of the car, and a view riding on the tail would swing with it. (In a crash, and a replay's
+## crashed frames, they follow the wreck as ever.)
+func _cam_on_cg() -> bool:
+	return run != null and (run.drift or _dr_off > 0.0) and (not _rp_crash if state == S.REPLAY else crash == null)
 
 
 ## A critically damped spring (angle or distance x, its rate v) going to `want` at w rad/s for dt: smooth, no overshoot.
@@ -6556,6 +6622,7 @@ var replay_keys: Array[Dictionary] = []
 const REPLAY_SPEEDS := [1.0, 0.5, 0.25, 2.0]
 
 var rp := {}  # replay editor state while state == S.REPLAY
+var _rp_crash := false   # (the replay's frame shown is of the crash)
 
 
 ## Store one frame of the run for the replay.
@@ -6713,6 +6780,7 @@ func _replay_show(t: float, dt: float) -> void:
 	_turn_sun()
 	_place_traps(pz)
 	var crashed := p[Replay.P_CRASH] > 0.5
+	_rp_crash = crashed
 	skids.visible = crashed
 	skids.update_view(pz)
 	var seen := {}

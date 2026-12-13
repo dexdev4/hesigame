@@ -161,7 +161,7 @@ const FLIP_T := 1.0         # ... which lasts this long (s): the assist holds to
 static func state(st: Dictionary = {}, car: Dictionary = {}) -> Dictionary:
 	var eng: Dictionary = car.get("engine", {})
 	var s := {"slide": 0.0, "spin": 0.0, "lat": 0.0, "handbrake": false, "beta": 0.0, "wr": -1.0, "rpm": float(eng.get("idle", 850)), "gear": 1,
-		"redline": float(eng.get("redline", 7000)), "limiter": false, "throttle": 0.0, "clutch": 1.0, "roll": 0.0, "pitch": 0.0,
+		"redline": float(eng.get("redline", 7000)), "limiter": false, "throttle": 0.0, "clutch": 1.0, "roll": 0.0, "pitch": 0.0, "assist_mz": 0.0,
 		"_car": car, "_key": -1.0, "_k": PackedFloat64Array(), "_x": PackedFloat64Array()}
 	_setup(s, st, 2.6, 4.4, 1.9)
 	return s
@@ -258,6 +258,13 @@ static func _setup(s: Dictionary, st: Dictionary, wheelbase: float, length: floa
 		s._x = x
 
 
+## How far the centre of mass is ahead of the rear axle (m), for the car as it is set up (the wheelbase last given to
+## drive(), and the engine's place): the car turns about it, so the game puts the body round it (the rear bumper is the
+## rear axle's distance from it further back).
+static func cg_b(s: Dictionary) -> float:
+	return (s._k as PackedFloat64Array)[K_B]
+
+
 ## The drift angle: how far the car's direction of travel is from where its nose points (radians, + = sliding to its
 ## right, which is the nose pointing left of where it goes).
 static func angle(p: Object) -> float:
@@ -289,11 +296,13 @@ static func _tyre(vx: float, vy: float, wt: float, cap: float, tpk: float) -> Ve
 	return Vector4(fs * sx * MU_X, -fs * sy, maxf(fp * cx * cx + fs * cy * cy, 0.0) * MU_X / (vn * KAPPA), fs / (vn * tpk))
 
 
-## One step. `p` is the player's car (v: speed, yaw: heading, course: direction of travel, yaw_rate, steer: the front
-## wheels' angle; radians, + to the right; it may have l and w, its length and width); `st` its stats (CarStats.compute);
-## `wheelbase` in metres; `cmd` the hand (-1 .. 1), `gas`, `brk` (the footbrake) and `hb` (the handbrake) the pedals;
-## `assist` the drift assist (1 full, 0.5 light, 0 off); `s` the model's state (state()). Moves nothing: the game moves the
-## car along p.course at p.v.
+## One step. `p` is the player's car (v: the speed of its centre of mass, yaw: heading, course: the direction its centre
+## of mass travels, yaw_rate, steer: the front wheels' angle; radians, + to the right; it may have l and w, its length and
+## width); `st` its stats (CarStats.compute); `wheelbase` the distance between its axles (m: the model's own); `cmd` the
+## hand (-1 .. 1), `gas`, `brk` (the footbrake) and `hb` (the handbrake) the pedals; `assist` the drift assist (1 full,
+## 0.5 light, 0 off); `s` the model's state (state()). Moves nothing: the game moves the centre of mass (cg_b ahead of the
+## rear axle) along p.course at p.v and turns the body about it. s.assist_mz is the biggest yaw moment (N m) in the step
+## that came from the assist rather than the tyres and the air.
 static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: float, gas: bool, brk: bool, hb: bool, assist: float, s: Dictionary) -> void:
 	if dt <= 0.0:
 		return
@@ -508,6 +517,7 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 	var mx_th := k[K_PITCH]
 	var lat_out := 0.0
 	var spin_out := 0.0
+	var mz_help := 0.0
 	for _i in n:
 		var vv := sqrt(u * u + vy * vy)
 		beta = atan2(vy, u)
@@ -666,6 +676,7 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 			if over > 0.0:
 				help += sgb * LIMIT_K * over
 			dr += wy * help
+			mz_help = maxf(mz_help, absf(wy * help) * iz)
 		else:
 			yi = move_toward(yi, 0.0, ymax * 4.0 * h)
 		ax = fx / m
@@ -720,6 +731,7 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 	s.slide = smoothstep(0.06, 0.30, absf(b_out))
 	s.roll = phi
 	s.pitch = th
+	s.assist_mz = mz_help
 
 
 ## The gear a driver would pick for a tread speed: the lowest that keeps the revs under `share` of the redline.

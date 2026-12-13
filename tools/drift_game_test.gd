@@ -1,7 +1,7 @@
 extends Node
 ## The drift tune's game side, in the real game, no window needed (a scene, not a --script, as the game needs its
 ## autoloads):
-##   godot --headless --path . tools/drift_game_test.tscn   (about 20 seconds)
+##   godot --headless --path . tools/drift_game_test.tscn   (about 30 seconds to 2 minutes)
 ## tools/drift_test.gd tests the drift car itself (DriftModel); this tests what the game does round it:
 ##   - the scoring rules on their own (DriftScore): the angle and speed it takes to score, the sweet spot, points
 ##     flowing, the multiplier's steps, transitions keeping the chain, the proximity bonus, sliding along the rail, a
@@ -10,11 +10,13 @@ extends Node
 ##     pedal the footbrake), its place in every steering method in portrait and landscape (on the screen, clear of the
 ##     pedals, the steering control, the speedometer and the mirror) and in the pedal editor (moved, saved, reset), the
 ##     drift counter's place, the first-time how-to, the drift assist setting reaching the drift car, banking into the
-##     score (x100) but not the money, a pass close by and a rail kiss in a drift, a hit losing the drift, the drift
-##     chase camera (within its bounds, smooth, the ordinary chase view when straight, the screen-shake setting), the
-##     hood view's look into a drift, the engine's sound following the drift car's drivetrain, the replay (its frames,
-##     and the drift's angle back as it was after it), taking the tune off mid-run (Settings › Dev) and winning it from
-##     a boss (the rare card).
+##     score (x100) but not the money, a pass close by and a rail kiss in a drift, a hit losing the drift, where the
+##     car turns (its model's own axles; its centre of mass moving at the drift car's speed along its course, frame by
+##     frame, through the test driver's handbrake entries and changes of side), the drift chase camera (within its
+##     bounds, smooth, the ordinary chase view when straight, following the centre of mass and not the tail swinging
+##     out, the screen-shake setting), the hood view's look into a drift, the engine's sound following the drift car's
+##     drivetrain, the replay (its frames, a replayed drift's body where it was driven, and the drift's angle back as it
+##     was after it), taking the tune off mid-run (Settings › Dev) and winning it from a boss (the rare card).
 ## The game saves as it goes; the save on disk is put back as it was when the test ends. Exits non-zero if a check fails.
 
 const Game := preload("res://scripts/game.gd")
@@ -36,6 +38,13 @@ func check(ok: bool, what: String) -> void:
 
 func wait(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
+
+
+## Where the drift car's centre of mass is on the road (x across, y along): ahead of the rear bumper (p.x, p.z) by the
+## rear axle's distance (the model's) and DriftModel.cg_b, along the car.
+func cg_of(p) -> Vector2:
+	var d: float = _game._cg_ahead()
+	return Vector2(p.x + sin(p.yaw) * d, p.z + cos(p.yaw) * d)
 
 
 func _ready() -> void:
@@ -370,6 +379,22 @@ func _in_game() -> void:
 	_game.key_gas = false
 	_game._refresh_inputs()
 
+	print("== where the drift car turns")
+	var ax: Vector2 = _game.player.model.axles()
+	var prof: Array = CarModel.PROFILES[_game.player.shape_id].wheel
+	check(absf(ax.x - float(prof[1])) < 0.002 and absf(ax.y - (float(prof[2]) - float(prof[1]))) < 0.002 and _game._wheelbase() == ax.y,
+		"the drift car gets its model's own axles: the rear one %.3f m ahead of the rear bumper, the wheelbase %.3f m" % [ax.x, ax.y])
+	var table: Dictionary = (load("res://tools/drift_test.gd") as GDScript).get_script_constant_map().AXLES
+	var off_table := []
+	for c in Data.CARS:
+		var w: Array = CarModel.PROFILES[c.shape].wheel
+		var row: Array = table.get(c.shape, [0.0, 0.0])
+		if absf(float(row[0]) - float(w[1])) > 0.001 or absf(float(row[1]) - (float(w[2]) - float(w[1]))) > 0.001:
+			off_table.append(c.id)
+	check(off_table.is_empty(), "tools/drift_test.gd's table of the axles is every car's model's%s" % ("" if off_table.is_empty() else " (not %s)" % ", ".join(off_table)))
+	var cg_d: float = _game._cg_ahead()
+	check(cg_d > ax.x + 0.35 * ax.y and cg_d < ax.x + 0.65 * ax.y, "it turns about its centre of mass, %.2f m ahead of the rear bumper (between the axles)" % cg_d)
+
 	print("== scoring in the game")
 	_game.process_mode = Node.PROCESS_MODE_DISABLED   # (the game stands still while the test works its drift by hand)
 	var run = _game.run
@@ -449,23 +474,32 @@ func _in_game() -> void:
 	_game.player_accel = 0.0
 	_game._update_camera(1.0 / 60.0, "chase")
 	check(_game.cam.global_transform.is_equal_approx(plain) and absf(_game.cam.fov - plain_fov) < 0.01, "driving straight it is the ordinary chase view")
-	# into a 40 degree drift and out of it again: how far and how quickly the view turns
+	# into a 40 degree drift and out of it again: how far and how quickly the view turns (the car turned about its centre
+	# of mass, as the drift car turns, which stays where it is; the world is drawn from the rear bumper, so the camera's
+	# movement is measured on the road)
+	var d0: float = _game._cg_ahead()
+	var cg_z: float = p.z + d0
 	var max_step := 0.0
 	var max_move := 0.0
 	var max_yaw := 0.0
 	var max_fov := 0.0
 	var prev: Transform3D = _game.cam.global_transform
+	var prev_at := Vector3(prev.origin.x, prev.origin.y, p.z - prev.origin.z)
 	var behind := true
 	for i in 240:
 		var into := i < 120
 		p.course = 0.12 if into else 0.0
 		p.yaw = (0.12 - 0.7) if into else 0.0
+		p.x = -sin(p.yaw) * d0
+		p.z = cg_z - cos(p.yaw) * d0
 		_game._update_camera(1.0 / 60.0, "chase")
 		var tr: Transform3D = _game.cam.global_transform
+		var at := Vector3(tr.origin.x, tr.origin.y, p.z - tr.origin.z)   # (on the road)
 		var y0 := atan2(-prev.basis.z.x, prev.basis.z.z)   # (the way it looks, + to the right of straight down the road)
 		var y1 := atan2(-tr.basis.z.x, tr.basis.z.z)
 		max_step = maxf(max_step, absf(y1 - y0))
-		max_move = maxf(max_move, tr.origin.distance_to(prev.origin))
+		max_move = maxf(max_move, at.distance_to(prev_at))
+		prev_at = at
 		max_yaw = maxf(max_yaw, absf(y1))
 		max_fov = maxf(max_fov, _game.cam.fov)
 		behind = behind and tr.origin.z > 0.0 and tr.origin.y > 2.0
@@ -479,6 +513,26 @@ func _in_game() -> void:
 	check(max_fov <= (float(cfg.fov) + 12.0 + _game.DC_FOV) + 0.01 and max_fov > plain_fov + 1.0, "the field of view opens a little with the drift (%.1f, %.1f straight)" % [max_fov, plain_fov])
 	check(behind, "always behind the car and above it")
 	check(absf(_game._dc_yaw) < 0.01 and _game.cam.global_transform.origin.distance_to(plain.origin) < 0.3, "back to the ordinary view after the drift")
+	# the tail swinging out round the middle of the car and back, 0.6 rad either way once a second, the centre of mass
+	# running straight down the middle: the view follows the centre of mass, not the tail
+	var cxs := []
+	var tails := []
+	for i in 120:
+		p.course = 0.0
+		p.yaw = 0.6 * sin(TAU * float(i) / 60.0)
+		p.x = -sin(p.yaw) * d0
+		p.z = cg_z - cos(p.yaw) * d0
+		_game._update_camera(1.0 / 60.0, "chase")
+		if i >= 30:
+			cxs.append(_game.cam_x)
+			tails.append(p.x)
+	print("    the tail swinging %.1f m from side to side: the camera's x %.2f .. %.2f" % [tails.max() - tails.min(), cxs.min(), cxs.max()])
+	check(tails.max() - tails.min() > 2.0 and cxs.max() - cxs.min() < 0.05, "the chase view follows the centre of mass, not the tail swinging out round it (it moves %.2f m)" % (cxs.max() - cxs.min()))
+	p.yaw = 0.0
+	p.x = 0.0
+	p.z = cg_z - d0
+	for i in 120:
+		_game._update_camera(1.0 / 60.0, "chase")
 	# the screen-shake setting
 	Save.data.settings.shake = false
 	_game.shake = 1.0
@@ -548,10 +602,47 @@ func _in_game() -> void:
 	var gears := {}
 	var smoke_on := 0
 	var drifted := 0
-	var until := Time.get_ticks_msec() + 45000   # (it drifts only on a clear stretch: give heavy traffic time)
-	while Time.get_ticks_msec() < until and (drifted < 60 or frames < 600):
+	var until := Time.get_ticks_msec() + 90000   # (it drifts only on a clear stretch: give heavy traffic time)
+	# (and a clear road ahead to start with, so it gets to throw a slide and link a few: the cars within 250 m go)
+	for i in range(_game.traffic.size() - 1, -1, -1):
+		var c = _game.traffic[i]
+		if c.z > p.z - 30.0 and c.z < p.z + 250.0:
+			_game._retire(c)
+			_game.traffic.remove_at(i)
+	# (each frame the drift car drives: the sim's clock, its centre of mass, that point's velocity as the drift car has it,
+	# its yaw rate and angle, the handbrake; and what the replay recorded)
+	var seen := []
+	var rec := {}
+	var flips := 0       # (changes of side, past 17 degrees each way)
+	var hb_in := 0       # (handbrake entries from running straight)
+	var side := 0.0      # (the side of the last slide past 17 degrees; none once it has run straight for 0.6 s)
+	var calm := 9.0
+	var hb_was := false
+	var t_was: float = _game.t
+	# (only frames recorded from here on: the last one before was recorded before the car was straightened above)
+	var rec_from: float = _game.replay.frames[-1].t if not _game.replay.frames.is_empty() else -1.0
+	while Time.get_ticks_msec() < until and (drifted < 60 or frames < 600 or flips < 2 or hb_in < 1):
 		await get_tree().process_frame
-		if _game._drifting and not _game._drift_s.is_empty():
+		if not _game.replay.frames.is_empty() and float(_game.replay.frames[-1].t) > rec_from and not rec.has(_game.replay.frames[-1].t):
+			rec[_game.replay.frames[-1].t] = [p.x, p.z, p.yaw, cg_of(p)]
+		if not (_game._drifting and not _game._drift_s.is_empty()):
+			seen.append(null)
+			t_was = _game.t
+		else:
+			seen.append([_game.t, cg_of(p), Vector2(sin(p.course), cos(p.course)) * p.v, p.yaw_rate, DriftModel.angle(p), bool(_game._drift_s.handbrake)])
+			var ang := DriftModel.angle(p)
+			calm = calm + (_game.t - t_was) if absf(ang) < 0.1 else 0.0
+			var hb_now := bool(_game._drift_s.handbrake)
+			if hb_now and not hb_was and absf(ang) < 0.1 and side == 0.0:
+				hb_in += 1
+			hb_was = hb_now
+			if absf(ang) > 0.3:
+				if side != 0.0 and signf(ang) != side:
+					flips += 1
+				side = signf(ang)
+			if calm > 0.6:
+				side = 0.0
+			t_was = _game.t
 			frames += 1
 			var s: Dictionary = _game._drift_s
 			if _game.sound.gear == int(s.gear):
@@ -566,6 +657,33 @@ func _in_game() -> void:
 	check(frames > 200 and same_gear >= frames - 3, "the sound's gear is the drivetrain's (%d of %d frames)" % [same_gear, frames])
 	check(rpm_err < 0.08, "and its revs, off the limiter, within %.1f%% of the redline" % (rpm_err * 100.0))
 	check(drifted > 30 and smoke_on > 20, "the driver drifts, and the tyres smoke")
+	# the car turns about its centre of mass: frame by frame, that point moves at the drift car's speed along its course
+	# (as a rigid body's centre of mass does), through the entries and the transitions, however fast the car turns
+	var errs := []
+	var e_turn := []   # (while it turns at more than 1.5 rad/s: a transition, or an entry's swing)
+	var tail := []     # (how fast the rear bumper moves across the car meanwhile: the tail swinging out)
+	for i in range(1, seen.size()):
+		var a = seen[i - 1]
+		var b = seen[i]
+		if a == null or b == null or float(b[0]) - float(a[0]) <= 0.0:
+			continue
+		var h: float = float(b[0]) - float(a[0])
+		var moved: Vector2 = (b[1] - a[1]) / h
+		var want: Vector2 = (a[2] + 3.0 * b[2]) / 4.0   # (the game moves it twice a frame: at the half and the end)
+		var e := moved.distance_to(want)
+		errs.append(e)
+		if absf(float(b[3])) > 1.5:
+			e_turn.append(e)
+			tail.append(absf(float(b[3])) * _game._cg_ahead())
+	errs.sort()
+	e_turn.sort()
+	var good := errs.filter(func(e: float) -> bool: return e < 0.06).size()
+	var p50: float = errs[errs.size() / 2] if not errs.is_empty() else 99.0
+	print("    %d frame pairs (%d handbrake entries, %d changes of side; %d turning faster than 1.5 rad/s): the centre of mass's velocity off the drift car's by %.3f m/s (median), %.3f (worst turning); %d%% within 0.06 m/s; the tail swings out at up to %.1f m/s meanwhile" % [
+		errs.size(), hb_in, flips, e_turn.size(), p50, e_turn.max() if not e_turn.is_empty() else 0.0, roundi(100.0 * good / maxf(errs.size(), 1.0)), tail.max() if not tail.is_empty() else 0.0])
+	check(hb_in >= 1 and flips >= 2 and e_turn.size() >= 10, "the test driver threw it in with the handbrake and swung it from side to side (%d, %d)" % [hb_in, flips])
+	check(p50 < 0.01 and good >= errs.size() * 0.97 and not e_turn.is_empty() and float(e_turn[e_turn.size() / 2]) < 0.03,
+		"the car turns about its centre of mass: that point moves at the drift car's speed along its course, frame by frame, through entries and transitions (%d%% of frames within 0.06 m/s)" % roundi(100.0 * good / maxf(errs.size(), 1.0)))
 	var with_d := 0
 	for f in _game.replay.frames:
 		if f.has("d"):
@@ -579,6 +697,17 @@ func _in_game() -> void:
 	_game._open_replay()
 	await wait(1.5)
 	check(_game.state == _game.S.REPLAY and _game.sound.gear >= 1, "the replay plays")
+	# a replayed drift is where it was driven: the body (its rear bumper and heading, as recorded) and so its centre of mass
+	var n_rp := 0
+	var rp_err := 0.0
+	for f in _game.replay.frames:
+		if f.has("d") and rec.has(f.t) and n_rp < 120:
+			_game._replay_show(float(f.t), 0.0)
+			var lv: Array = rec[f.t]
+			var pm: Node3D = p.model
+			rp_err = maxf(rp_err, maxf(cg_of(p).distance_to(lv[3]), maxf(absf(pm.position.x - float(lv[0])), absf(pm.rotation.y + float(lv[2])) * 4.0)))
+			n_rp += 1
+	check(n_rp > 20 and rp_err < 0.02, "a replayed drift's body and centre of mass are where they were driven (%d frames, %.3f m at most)" % [n_rp, rp_err])
 	_game._close_replay()
 	check(p.x == live[0] and p.yaw == live[1] and p.course == live[2] and p.yaw_rate == live[3], "after it the car is as it was, its drift angle too (%.1f deg)" % rad_to_deg(DriftModel.angle(p)))
 	_game._resume()

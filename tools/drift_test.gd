@@ -23,6 +23,21 @@ class Car:
 	var z := 0.0
 
 
+## Where each car's axles are, as its model has them (CarModel.PROFILES "wheel": the hubs' distance forward of the rear
+## bumper; tools/drift_game_test.gd checks this table against the models): [the rear axle's distance from the rear
+## bumper, the wheelbase], m. The game gives the drift car its model's own (CarModel.axles()).
+const AXLES := {"hot_hatch": [0.796, 2.65], "sport_sedan": [0.905, 2.65], "compact": [0.682, 2.3], "coupe": [0.861, 2.575],
+	"kestrel": [0.741, 2.47], "vanta": [1.05, 2.85], "bruiser": [1.13, 2.96], "halcyon": [0.889, 2.65], "copperhead": [1.111, 2.75],
+	"marshal": [1.091, 3.04], "static": [1.005, 2.76], "lastexit": [1.079, 2.73], "overdrive": [1.06, 2.55], "blackice": [1.132, 2.928],
+	"risingsun": [1.04, 2.78], "kingpin": [1.119, 3.003], "knightfall": [1.027, 2.805], "silverarrow": [1.066, 2.63],
+	"widowmaker": [1.185, 2.457], "sidewinder": [0.972, 2.722], "oldflame": [0.947, 2.45], "apex": [0.858, 2.711]}
+
+
+## The wheelbase of a car (its row in Data.CARS).
+static func _wb(row: Dictionary) -> float:
+	return float(AXLES.get(String(row.get("shape", "")), [0.9, 2.6])[1])
+
+
 func _check(ok: bool, what: String) -> void:
 	_checks += 1
 	if not ok:
@@ -54,6 +69,7 @@ func _run(id: String, v0: float, secs: float, inputs: Callable, opt := {}) -> Di
 	var pre: float = opt.get("pre", 0.6)
 	var row := _car(id)
 	var st := CarStats.compute(row)
+	var wb := _wb(row)
 	var sh: Dictionary = Data.SHAPES[row.shape]
 	var c := Car.new()
 	c.v = v0
@@ -62,7 +78,7 @@ func _run(id: String, v0: float, secs: float, inputs: Callable, opt := {}) -> Di
 	var s := DriftModel.state(st, row)
 	var tp := 0.0
 	while tp < pre - dt * 0.5:
-		DriftModel.drive(c, dt, st, c.l * 0.6, clampf(-c.course - 0.3 * c.yaw_rate, -0.3, 0.3), true, false, false, assist, s)
+		DriftModel.drive(c, dt, st, wb, clampf(-c.course - 0.3 * c.yaw_rate, -0.3, 0.3), true, false, false, assist, s)
 		tp += dt
 	c.x = 0.0
 	c.z = 0.0
@@ -76,7 +92,7 @@ func _run(id: String, v0: float, secs: float, inputs: Callable, opt := {}) -> Di
 	while t < secs - dt * 0.5:
 		var inp: Array = inputs.call(t, c, s)
 		var rpm0 := float(s.rpm)
-		DriftModel.drive(c, dt, st, c.l * 0.6, float(inp[0]), bool(inp[1]), bool(inp[2]), bool(inp[3]), assist, s)
+		DriftModel.drive(c, dt, st, wb, float(inp[0]), bool(inp[1]), bool(inp[2]), bool(inp[3]), assist, s)
 		if knock != 0.0 and absf(t - 2.5) < dt * 0.5:
 			c.yaw_rate += -signf(DriftModel.angle(c)) * knock
 		c.x += c.v * sin(c.course) * dt
@@ -169,7 +185,8 @@ func _initialize() -> void:
 	c0.v = 20.0
 	var s0 := DriftModel.state({}, {})
 	var req := {"slide": TYPE_FLOAT, "spin": TYPE_FLOAT, "lat": TYPE_FLOAT, "handbrake": TYPE_BOOL, "beta": TYPE_FLOAT, "wr": TYPE_FLOAT, "rpm": TYPE_FLOAT,
-		"gear": TYPE_INT, "redline": TYPE_FLOAT, "limiter": TYPE_BOOL, "throttle": TYPE_FLOAT, "clutch": TYPE_FLOAT, "roll": TYPE_FLOAT, "pitch": TYPE_FLOAT}
+		"gear": TYPE_INT, "redline": TYPE_FLOAT, "limiter": TYPE_BOOL, "throttle": TYPE_FLOAT, "clutch": TYPE_FLOAT, "roll": TYPE_FLOAT, "pitch": TYPE_FLOAT,
+		"assist_mz": TYPE_FLOAT}
 	seed(4242)
 	var expect := randi()
 	seed(4242)
@@ -184,6 +201,18 @@ func _initialize() -> void:
 	_check(types_ok, "every field the game reads is there, with its type")
 	_check(c0.x == 0.0 and c0.z == 0.0, "drive() moves nothing (the game moves the car)")
 	_check(absf(float(s0.beta) - DriftModel.angle(c0)) < 1e-9, "s.beta is the drift angle")
+	# (the centre of mass: ahead of the rear axle by the front's share of the weight times the wheelbase given)
+	var cgs := []
+	for id in ["pulse", "sidewinder", "widowmaker"]:
+		var crow := _car(id)
+		var cst := CarStats.compute(crow)
+		var cc := Car.new()
+		cc.v = 20.0
+		var cs := DriftModel.state(cst, crow)
+		DriftModel.drive(cc, 1.0 / 60.0, cst, _wb(crow), 0.0, true, false, false, 1.0, cs)
+		cgs.append(DriftModel.cg_b(cs) / _wb(crow))
+	print("  the centre of mass ahead of the rear axle, as a share of the wheelbase: pulse %.2f, sidewinder (mid-engined) %.2f, widowmaker (rear-engined) %.2f" % cgs)
+	_check(cgs.all(func(k) -> bool: return float(k) > 0.35 and float(k) < 0.6) and cgs[0] > cgs[1] and cgs[1] > cgs[2], "cg_b: the centre of mass between the axles, further back in a mid- or rear-engined car")
 	var ra := _run("pulse", 28.0, 4.0, _thrown(pl))
 	var rb := _run("pulse", 28.0, 4.0, _thrown(pl))
 	_check(ra.beta == rb.beta, "a run repeats exactly")
@@ -248,6 +277,7 @@ func _initialize() -> void:
 	for id in ["kingpin", "static"]:
 		var crow := _car(id)
 		var cst := CarStats.compute(crow)
+		var ccar_wb := _wb(crow)
 		var ccar := Car.new()
 		ccar.v = 20.0
 		var cs_s := DriftModel.state(cst, crow)
@@ -263,7 +293,7 @@ func _initialize() -> void:
 				ccar.yaw_rate = 0.0
 				ccar.v += (3.0 if cin[1] else -8.0) / 60.0
 			else:
-				DriftModel.drive(ccar, 1.0 / 60.0, cst, ccar.l * 0.6, cin[0], cin[1], cin[2], cin[3], 1.0, cs_s)
+				DriftModel.drive(ccar, 1.0 / 60.0, cst, ccar_wb, cin[0], cin[1], cin[2], cin[3], 1.0, cs_s)
 			if slow:
 				crawl = maxf(crawl, absf(DriftModel.angle(ccar)))
 			ct += 1.0 / 60.0

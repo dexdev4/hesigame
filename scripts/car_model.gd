@@ -4159,6 +4159,7 @@ var _wheel_steer := 0.0  # road-wheel angle of the front wheels, radians (+ = ri
 var _wheel_r := 0.32
 var _spin := 0.0
 var _wheel_front: Array[bool] = []  # which of the wheels steer
+var _axles := Vector2(0.9, 2.6)     # the rear axle's distance forward of the rear bumper and the wheelbase, m (axles())
 var _applied_spin := INF            # what the wheels were last turned to
 var _applied_steer := INF
 var _road := 0.0
@@ -4785,6 +4786,38 @@ func build(shape_id: String, color: Color, cab_color := Color("#b5322a"), style 
 	beam.add_to_group("car_beams")
 	add_child(beam)
 	_set_draw_distance(self)
+	_axles = _find_axles()
+
+
+## Where the axles are, from the wheels' hubs as built (the knuckles): x the rear axle's distance forward of the rear
+## bumper (the model's origin), y the distance from it to the front axle (the wheelbase), m. The drift tune's car turns
+## about its centre of mass, which lies between them (DriftModel.cg_b).
+func axles() -> Vector2:
+	return _axles
+
+
+func _find_axles() -> Vector2:
+	if _wheels.is_empty():
+		return Vector2(0.9, shape.get("l", 4.4) * 0.6)
+	var back := -INF   # (the body runs forward to -l: the rear wheels have the biggest z)
+	var front := INF
+	for wn in _wheels:
+		back = maxf(back, wn.position.z)
+		front = minf(front, wn.position.z)
+	var zr := 0.0
+	var zf := 0.0
+	var nr := 0
+	var nf := 0
+	for wn in _wheels:   # (the pair at each end: a hub or two a few mm off the other's line is the same axle)
+		if wn.position.z > back - 0.3:
+			zr += wn.position.z
+			nr += 1
+		if wn.position.z < front + 0.3:
+			zf += wn.position.z
+			nf += 1
+	zr /= float(nr)
+	zf /= float(nf)
+	return Vector2(-zr, zr - zf)
 
 
 static func _beam() -> ArrayMesh:

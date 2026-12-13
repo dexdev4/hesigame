@@ -3364,7 +3364,7 @@ func _build_settings() -> void:
 		b.add_theme_font_size_override("font_size", 24)
 		pr.add_child(b)
 	_group(pc, "Drift tune")
-	_option_row(pc, "drift_assist", "Drift assist", "With the drift tune fitted. Full: it counter-steers for you, holds the angle on the gas and keeps the car from spinning. Light: about 70% of that help, so more of the catch is yours. Off: the car is all yours.")
+	_option_row(pc, "drift_assist", "Drift assist", "With the drift tune fitted. Full: a driver's hands and foot ride along: they counter-steer and feather the gas to hold about 30 degrees (more with your hand into the slide), swing the car over when you steer hard the other way (or by themselves, before an arc runs into the rail), and straighten it when you lift. A slide you did not throw it into (a quick lane change, a knock) they catch. Light: slower, weaker hands under yours that only hold the slide you threw it into: swinging it over is your hand, a lift and a dab of the handbrake, and the gas is yours until the angle runs well past. Off: no help: the wheel and the gas are all yours, and so is catching a spin.")
 
 	# --- display and audio
 	var pd: VBoxContainer = pages.display
@@ -4352,7 +4352,8 @@ func render_tut_settings(page: int) -> void:
 # ---------------------------------------------------------------- the drift tune's counter
 
 ## The drift counter (built once): a band like the others, an amber stripe down its left edge. Its top line says DRIFT
-## (or PROXIMITY while it slides close to something) and the angle; the big number is what the chain going on is worth
+## (or PROXIMITY while it slides close to something, LINK and the chain's count of them just after a transition) and the
+## angle; the big number is what the chain going on is worth
 ## (the run's score it would add, x100 and all); under it the chain's multiplier and how far it is to the next step.
 ## Banked, it shows the grade and what it added; lost, DRIFT LOST in red. It stands off the road (see _layout_drift).
 func _build_drift_counter() -> void:
@@ -4421,7 +4422,7 @@ func _build_drift_counter() -> void:
 
 
 ## The chain going on: {pts (its worth as text), mult, fill (0 .. 1 to the next step), ang (degrees), gap (0 .. 1: how
-## far into the straight that ends it), prox (sliding close to something)}.
+## far into the straight that ends it), prox (sliding close to something), link (the chain's links, just after one; else 0)}.
 func _update_drift(r: Dictionary) -> void:
 	var p: Control = _dr.panel
 	if _dr_mode != "live":
@@ -4440,15 +4441,16 @@ func _update_drift(r: Dictionary) -> void:
 		p.modulate.a = 0.0
 		tw.tween_property(p, "modulate:a", 1.0, 0.12)
 		_dr_tw = tw
-	var key := [r.pts, r.mult, r.ang, r.prox]
+	var link := int(r.get("link", 0))
+	var key := [r.pts, r.mult, r.ang, r.prox, link]
 	if key != _dr_key:
 		_dr_key = key
 		_dr.pts.text = r.pts
 		_dr.ang.text = "%d°" % r.ang
 		_dr.mult.text = "x%d" % r.mult
 		_dr.next.text = "x%d" % mini(int(r.mult) + 1, DriftScore.STEPS) if int(r.mult) < DriftScore.STEPS else "MAX"
-		_dr.cap.text = "PROXIMITY" if r.prox else "DRIFT"
-		_set_font_color(_dr.cap, AMBER if r.prox else MUTED)
+		_dr.cap.text = "PROXIMITY" if r.prox else ("LINK %d" % link if link > 0 else "DRIFT")
+		_set_font_color(_dr.cap, AMBER if r.prox or link > 0 else MUTED)
 	_dr.bar.value = clampf(float(r.fill), 0.0, 1.0)
 	if not (_dr_tw and _dr_tw.is_running()):
 		p.modulate.a = lerpf(1.0, 0.55, clampf(float(r.gap), 0.0, 1.0))   # (it dims while the car runs straight: link the next one)

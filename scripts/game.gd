@@ -1454,6 +1454,11 @@ func _body_of(c: Vehicle) -> Wreck:
 	if c == player:
 		b.vel = Vector2(sin(c.course), cos(c.course)) * c.v
 		b.w = c.yaw_rate
+		if _drifting:
+			# (the drift car: its speed and course are its centre of mass's; the middle of the body moves with that and
+			# with the car's turning about it)
+			var r := b.pos - _cg_of()
+			b.vel += b.w * Vector2(r.y, -r.x)
 	else:
 		b.vel = Vector2(c.vx, c.v)
 	b.brake = 0.6
@@ -1473,8 +1478,13 @@ func _take_player_body(b: Wreck, w_before: float) -> void:
 	var yaw := player.yaw
 	player.x = b.pos.x - sin(yaw) * player.l / 2.0
 	player.z = b.pos.y - cos(yaw) * player.l / 2.0
-	player.v = b.vel.length()
-	player.course = clampf(atan2(b.vel.x, maxf(b.vel.y, 0.01)), -0.7, 0.7)
+	var vel := b.vel
+	if _drifting:
+		# (the drift car goes on from what the blow left its centre of mass doing: the middle's speed and the spin about it)
+		var r := _cg_of() - b.pos
+		vel += b.w * Vector2(r.y, -r.x)
+	player.v = vel.length()
+	player.course = clampf(atan2(vel.x, maxf(vel.y, 0.01)), -0.7, 0.7)
 	player.vx = player.v * sin(player.course)
 	_yaw_kick = clampf(_yaw_kick + (b.w - w_before) * float(st.get("swing_catch", 0.6)), -3.0, 3.0)  # (a driver who is still in control catches some of the swing; a stable car swings less)
 
@@ -2790,7 +2800,15 @@ func _update_player(dt: float) -> void:
 		# the drift tune just taken off mid-slide (Settings › Dev): the drift car still drives, off the gas, until it has
 		# straightened (or DR_OFF has run out), so the ordinary steering takes over a car pointing where it goes
 		_dr_off = 0.0 if run == null or run.drift or absf(DriftModel.angle(player)) < 0.035 else _dr_off - dt
-	var drifting := run != null and (run.drift or _dr_off > 0.0) and live and (not autotest or _drift_drive) and player.v >= DriftModel.MIN_V
+	# (spun round below MIN_V: the drift car keeps the car till it has stopped and turned to where the ordinary steering
+	# can take it without a jump; a car merely slow, its nose within SPUN_IN of the road and hardly sliding, goes to the
+	# ordinary steering at once)
+	_spun = _drifting and player.v < DriftModel.MIN_V and not _drift_settled() \
+			and (_spun or absf(DriftModel.angle(player)) > SPUN_OK or absf(player.yaw) > SPUN_IN or absf(player.course) > SPUN_IN)
+	# (and the ordinary steering, once it has a slow car, keeps it till MIN_V_BACK: at MIN_V itself the two would take
+	# it in turns frame by frame, the drift car never getting going)
+	var drifting := run != null and (run.drift or _dr_off > 0.0) and live and (not autotest or _drift_drive) \
+			and (player.v >= (DriftModel.MIN_V if _drifting else MIN_V_BACK) or _spun)
 	_drifting = drifting
 	var a := 0.0
 	if gas and not drifting:
@@ -2823,8 +2841,7 @@ func _update_player(dt: float) -> void:
 	# unless it is steered round (or the steering assist straightens it up to the road)
 	var bend := scenery.road.curvature(player.z) * player.v * dt
 	if bend != 0.0:
-		player.yaw -= bend
-		player.course -= bend
+		_bend_player(bend, drifting)
 	player_accel = lerpf(player_accel, (player.v - v_before) / maxf(dt, 0.0001), minf(1.0, dt * 6.0))
 	on_shoulder = absf(player.x) + player.w / 2.0 > Data.ROAD_HALF + 0.25 and not (player.x > 0.0 and _in_station_zone())
 	var side := signf(player.x)
@@ -2837,8 +2854,8 @@ func _update_player(dt: float) -> void:
 		_set_player_vx(minf(player.vx, 0.0) - 0.4)
 		player.v = maxf(0.0, player.v - 3.0 * dt)
 		target_x = minf(target_x, lim - 0.2)
-	elif absf(player.x) > lim and live and run.drift and run.ds.live() and _rail_kiss(signf(player.x), lim):
-		pass   # (the drift tune: a light kiss of the rail in a drift is a scrape that halves the drift, not a crash)
+	elif absf(player.x) > lim and live and run.drift and _rail_kiss(signf(player.x), lim):
+		pass   # (the drift tune: a light kiss of the rail is a scrape, not a crash; in a drift it halves the drift)
 	elif absf(player.x) > lim:
 		var s := signf(player.x)
 		player.x = s * lim
@@ -2855,10 +2872,24 @@ func _update_player(dt: float) -> void:
 			_hit("GUARDRAIL")
 
 
-## The drift tune: the rail touched lightly in a drift (the corner that touches it closing on it at under KISS_V) is a
-## kiss: the car springs back off it, the drift goes on halved (DriftScore.kiss), and no life is lost. A harder touch is
-## the rail as always. False (nothing done) if it was not light.
-const KISS_V := 2.0   # m/s
+## The road bending under the car by `bend` (rad) this frame: its heading and course turn the other way against the road.
+## The drift car turns about its centre of mass (so its rear bumper, player.x and z, moves round it); an ordinary car
+## about its rear bumper.
+func _bend_player(bend: float, drifting: bool) -> void:
+	if drifting:
+		var d := _cg_ahead()
+		player.x += (sin(player.yaw) - sin(player.yaw - bend)) * d
+		player.z += (cos(player.yaw) - cos(player.yaw - bend)) * d
+	player.yaw -= bend
+	player.course -= bend
+
+
+## The drift tune: the rail touched lightly (the corner that touches it closing on it at under KISS_V) is a kiss: the
+## car springs back off it and no life is lost; in a drift, the drift goes on halved (DriftScore.kiss). A harder touch is
+## the rail as always. False (nothing done) if it was not light. (A slide carries the car on a wide arc, and a phone
+## player swinging it back late most often brushes the rail at 2 to 4 m/s: a scrape, as a wall tap is in a drift, rather
+## than a crash.)
+const KISS_V := 3.5   # m/s
 
 
 func _rail_kiss(s: float, lim: float) -> bool:
@@ -2960,8 +2991,9 @@ func _drive_manual(dt: float, brk: bool, vr: float, cmd: float) -> void:
 
 
 ## The drift tune's driving (DriftModel): your steering and pedals go to a rear-drive drift car with the drift assist
-## on; it moves along its direction of travel, which is not where its nose points while it slides. A knock's swing of
-## the nose goes into its turn rate (the tyres and the assist take it from there).
+## on; its centre of mass moves along its direction of travel, which is not where its nose points while it slides, and
+## the body turns about it (so the tail swings out round the middle of the car). A knock's swing of the nose goes into
+## its turn rate (the tyres and the assist take it from there).
 var _drift_s := {}
 var _drifting := false      # (the drift tune is driving the car this frame: _update_player)
 const DR_OFF := 1.5         # s: the most the drift car goes on driving once the tune is taken off mid-slide
@@ -3002,6 +3034,17 @@ func _drive_drift(dt: float, gas: bool, brk: bool) -> void:
 		player.yaw_rate += _yaw_kick
 		_yaw_kick = 0.0
 	_drift_used = _drift_assist()
+	if not (autotest and _drift_drive):
+		var rg := _rail_hands(dt, cmd, gas, brk, hb)
+		cmd = rg[0]
+		gas = rg[1]
+	var stopping := player.v < DriftModel.MIN_V   # (slower than the drift car's speeds and still sideways: _drift_settled)
+	if stopping:
+		# spun round at a crawl: the driver stands on the brake till the car stops, then it is turned to face down the
+		# road (SPUN_TURN) and the ordinary steering takes it from there, never snapping round in a frame
+		gas = false
+		brk = true
+		hb = false
 	if not run.drift:
 		# (the tune taken off mid-slide: off the gas and the handbrake, with the full assist, the car straightens itself;
 		# the test driver lets go of the wheel too)
@@ -3010,116 +3053,334 @@ func _drive_drift(dt: float, gas: bool, brk: bool) -> void:
 		_drift_used = 1.0
 		if autotest:
 			cmd = 0.0
-	DriftModel.drive(player, dt, st, player.l * 0.6, cmd, gas, brk, hb, _drift_used, _drift_s)
+	# the car turns about its centre of mass, which goes where the drift car's speed and course take it: it is found from
+	# the rear bumper (player.x, player.z) and the heading before the step, moved, and the rear bumper put back behind it
+	# at the new heading (the tail swings out round the middle of the car, not the middle round the tail)
+	var d := _cg_ahead()   # (as the drift car was set up before this step: the same both sides of it)
+	var cg := Vector2(player.x + sin(player.yaw) * d, player.z + cos(player.yaw) * d)
+	DriftModel.drive(player, dt, st, _wheelbase(), cmd, gas, brk, hb, _drift_used, _drift_s)
 	player.braking = brk and not bool(_drift_s.handbrake)
 	_feel_load = lerpf(_feel_load, clampf(float(_drift_s.slide) + absf(float(_drift_s.lat)) / maxf(float(st.grip), 1.0) * 0.5, 0.0, 1.3), minf(1.0, dt * 14.0))
-	player.vx = player.v * sin(player.course)
-	player.x += player.vx * dt
-	player.z += player.v * cos(player.course) * dt
+	# (the course kept within half a turn of the road's direction and the heading within half a turn of the course: a
+	# whole turn of a spin leaves no turn in the numbers the camera, the test driver and the ordinary steering read)
+	if absf(player.course) > PI:
+		var turns := roundf(player.course / TAU) * TAU
+		player.course -= turns
+		player.yaw -= turns
+	var ang := DriftModel.angle(player)
+	if absf(player.course - player.yaw - ang) > 1.0:
+		player.yaw = player.course - ang
+	if stopping and player.v < SPUN_STOP_V:
+		player.v = move_toward(player.v, 0.0, SPUN_STOP_V * 4.0 * dt)
+		var to := clampf(player.yaw, -SPUN_OK * 0.5, SPUN_OK * 0.5)
+		player.yaw = move_toward(player.yaw, to, SPUN_TURN * dt)
+		player.course = player.yaw
+		player.yaw_rate = 0.0
+		player.steer = move_toward(player.steer, 0.0, 2.0 * dt)
+	player.vx = player.v * sin(player.course)   # (the centre of mass's sideways speed)
+	cg += Vector2(player.vx, player.v * cos(player.course)) * dt
+	player.x = cg.x - sin(player.yaw) * d
+	player.z = cg.y - cos(player.yaw) * d
 	target_x = player.x
 
 
-## The test driver with the drift tune (--drift-drive): it weaves down the road in linked drifts. When the road ahead is
-## clear it throws the car into a slide with the handbrake and holds it on the gas; a slide curves the way the nose
-## points, so once it has carried the car 0.8 m past its line (or turned it out, or after 2 s) it flicks the car over
-## to the other side with a touch of the handbrake, and so on for about five seconds; then it lifts, lets the car
-## straighten and drives on the grip before the next one. It steers the line, not the wheels: the hand asks the course
-## to turn back towards its line (in a slide the assist takes the hand as a turn of the line). It picks the lane with the
-## most room ahead (as the ordinary test driver does), slides no further out than the line between the two lanes on a
-## side (a car at 40 degrees is about 4.4 m wide), and gives a slide up when it heads for a rail, when traffic is close
-## or when it has slowed right down.
+## The full drift assist looks down the road, as the driver it stands for would: a slide whose arc would carry the car's
+## centre of mass past RG_EDGE before a swing could turn it back (the path run on through the swing and the next arc's
+## turn, as _dd_reach works it out) its hands swing over, the hand hard the other way for RG_SWING and the gas lifted
+## for the first RG_LIFT of it, as the player's own hand would. Only in a drift the player asked for (a slide nobody
+## asked for the hands catch: DriftModel.asked), not while the player's hand is swinging it already, nor with the
+## handbrake or the footbrake on, below 14 m/s, at Light or Off, or for the test driver (it plans its own swings).
+## [the hand, the gas]
+const RG_EDGE := 6.2     # m: the rail is at 8.8, and the tail swung out reaches about 2 m past the centre of mass
+const RG_SWING := 0.45   # s
+const RG_LIFT := 0.2     # s
+var _rg_t := -1.0        # s into the swing the hands are making (-1: none)
+var _rg_hand := 0.0
+
+
+func _rail_hands(dt: float, cmd: float, gas: bool, brk: bool, hb: bool) -> Array:
+	if _rg_t >= 0.0:
+		_rg_t += dt
+		if _rg_t < RG_SWING and not brk and not hb and _drift_used >= 1.0:
+			return [_rg_hand, gas and _rg_t > RG_LIFT]
+		_rg_t = -1.0
+	var ang := DriftModel.angle(player)
+	var side := -signf(ang)   # (the way the arc turns: + right)
+	if _drift_used < 1.0 or brk or hb or player.v < 14.0 or absf(ang) < 0.35 or cmd * side < -0.5 or not DriftModel.asked(_drift_s):
+		return [cmd, gas]
+	var vs := player.v * sin(player.course) * side   # (the centre of mass's speed across the road, the way the arc turns)
+	var a_road := -scenery.road.curvature(player.z) * player.v * player.v
+	var edge := RG_EDGE if side < 0.0 else minf(RG_EDGE, _right_limit() - 2.6)
+	if vs > 0.0 and _cg_of().x * side + _dd_reach(vs, DD_TURN - a_road * side) > edge:
+		_rg_t = 0.0
+		_rg_hand = -side
+		return [_rg_hand, false]
+	return [cmd, gas]
+
+
+## The drift car below MIN_V can go to the ordinary steering (which keeps the nose within 0.6 rad of the road, 0.7 with
+## the steering assist off) without a jump: heading and course within SPUN_OUT of the road, and the drift angle under
+## SPUN_OK. It keeps a slow car only once it has spun past SPUN_IN or slides past SPUN_OK (_spun), so a car crawling
+## at the hand-over is never braked to a stop over and over.
+const SPUN_OK := 0.5        # rad
+const SPUN_OUT := 0.6       # rad
+const SPUN_IN := 0.7        # rad
+const SPUN_STOP_V := 1.0    # m/s: spun round at a crawl, below this the car is stopped and turned ...
+const SPUN_TURN := 4.5      # rad/s: ... to face down the road at this (half a turn in 0.7 s)
+const MIN_V_BACK := 5.5     # m/s: the drift car takes a slow car back from the ordinary steering at this
+var _spun := false
+
+
+func _drift_settled() -> bool:
+	return absf(player.yaw) <= SPUN_OUT and absf(player.course) <= SPUN_OUT and absf(DriftModel.angle(player)) <= SPUN_OK
+
+
+## The player's car's wheelbase (m), from its model's axles.
+func _wheelbase() -> float:
+	return player.model.axles().y if player.model else player.l * 0.6
+
+
+## The drift tune's car is a rigid body that turns about its centre of mass, as a real car does (DriftModel's speed and
+## course are the centre of mass's): how far that is ahead of the rear bumper (player.x, player.z), along the car, in m:
+## the rear axle's distance from the bumper (the model's own, CarModel.axles) and the centre of mass's from the rear axle
+## (DriftModel.cg_b: the wheelbase times the front's share of the weight).
+func _cg_ahead() -> float:
+	var ax: Vector2 = player.model.axles() if player.model else Vector2(0.9, player.l * 0.6)
+	return ax.x + (DriftModel.cg_b(_drift_s) if not _drift_s.is_empty() else ax.y * 0.5)
+
+
+## Where the player's car's centre of mass is (road coordinates: x across, y along).
+func _cg_of() -> Vector2:
+	var d := _cg_ahead()
+	return Vector2(player.x + sin(player.yaw) * d, player.z + cos(player.yaw) * d)
+
+
+## The test driver with the drift tune (--drift-drive): it drives as a good player does on a phone, with the hand and the
+## three pedals only (GAS on or off, the footbrake, the handbrake tapped), and the assist the settings give the car. It
+## links drifts down the highway: a slide carries the car on an arc across the road (its tyres pull it round at about
+## 0.6 g), so before the arc runs out of room it swings the car over into an arc the other way, and so on, left, right,
+## left, each arc using the room it has across the road (between the rails and the traffic beside it, ahead of it or
+## coming up from behind faster, DD_KEEP clear of a car's side, and of where a car changing lanes is going). It swings
+## over once the path, run on through the swing (DD_LEAD) and the next arc's turn, would carry the centre of mass to the
+## edge of that room (_dd_reach), and only while the car is heading across to that edge; through a bend the arc that
+## turns with the road takes longer to get there, so it lasts longer. It throws the car in on a clear stretch (DD_ENTER
+## of room across the road), from the side of it so the first arc crosses it (round a bend, from the outside, so the
+## first arc turns with the road): with the handbrake, or a feint (the hand the other way off the gas, then back hard
+## over on the gas with the handbrake), taking turns. A swing is the hand hard the other way with a short lift (with the light
+## assist or none, a longer lift and a dab of the handbrake). It lets the slides go at the top of an arc (where the car
+## runs straight down the road, so it straightens without heading for a rail) once a run of them has lasted DD_RUN or the
+## room has closed up, and at once when it is about to run into a car ahead (unless the arc is already turning it away
+## from it), when it has slowed right down or when a slide that has not come round is carrying it at the rail (one that
+## is coming round it swings over at once instead, so the new arc turns it back); it never
+## brakes while the car still slides (that spins it), and spun round it brakes to a stop and drives off again. Then it
+## drives on the grip, GAS on and off to keep its pace, braking for a car close ahead in its lane, before the next.
 ## [steering, gas, footbrake, handbrake]
-const DD_X := 3.6       # m: it slides no further out than this
-const DD_RELINK := DriftModel.FLICK_GAP + 0.1   # s: with the full assist it flicks again no sooner than the model takes one
-var _dd_ph := 0         # 0 on the grip, 1 sliding, 2 straightening
-var _dd_t := 0.0        # s in the present phase (sliding: since the last throw or flick)
-var _dd_all := 0.0      # s since the first throw of these linked slides
-var _dd_flick := false  # (the present slide began with a flick)
-var _dd_side := 1.0     # the way the hand threw the present slide (its nose points, and its line curves, that way)
+const DD_EDGE := 5.4     # m: the furthest from the middle of the road its centre of mass swings (the tail swung out
+                         # reaches about 2 m further; the rail is at 8.8)
+const DD_KEEP := 2.2     # m: and it keeps this far from the side of a car beside or ahead of it
+const DD_ENTER := 7.0    # m: the room across the road it needs to throw a slide ...
+const DD_LAST := 5.5     # ... and with less than this it lets the slides go at the top of the next arc
+const DD_LEAD := 0.5     # s: a swing turns the arc round over about 0.8 s: the path runs on as if for this long ...
+const DD_TURN := 4.0     # m/s²: ... and then the next arc turns it back at about this (measured in the game: a swing at
+                         # 5 m/s across the road takes the car 5.4 m further, at 7 m/s 9 m, over 1.4 to 1.9 s)
+const DD_RUN := 14.0     # s: a run of linked slides this long, it lets them go at the top of the next arc
+var _dd_ph := 0          # 0 on the grip, 1 throwing it in, 2 on an arc, 3 swinging over, 4 straightening
+var _dd_t := 0.0         # s in the present phase
+var _dd_all := 0.0       # s since the first throw of these linked slides
+var _dd_side := 1.0      # the way the present arc turns (+ right); on the grip, the way the first one will
+var _dd_gas := true
+var _dd_calm := 1.0      # s the car has run straight
 var _dd_look := 0.0
 var _dd_lane := 1
-var _dd_room := 300.0   # m ahead in the chosen lane
-var _dd_wide := 300.0   # m ahead in the 6.4 m a slide down the chosen line takes
-var _dd_gas := true
-var _dd_calm := 0.0     # s the car has run straight
+var _dd_room := 300.0    # m clear ahead in the chosen lane (on the grip)
+var _dd_lo := -DD_EDGE   # the room across the road for the centre of mass (m, road x), from the rails and the traffic
+var _dd_hi := DD_EDGE
+var _dd_cars := 0        # (bit 1: a car sets the room's left edge, bit 2 its right)
+var _dd_ttc := 99.0      # s till it would run into the car nearest ahead in its way ...
+var _dd_ttc_x := 0.0     # ... and where that car is across the road
+var _dd_vx := 0.0        # (the centre of mass's speed across the road last frame, and its acceleration across)
+var _dd_ax := 0.0
+var _dd_n := 0           # slides thrown in so far (the ways in take turns)
+var _dd_kind := 0        # this one's way in: 0 the handbrake, 1 a feint and the handbrake
+var _dd_swings := 0
+var _dd_apex := false    # (the present arc has passed its top: the car has turned to run back across the road)
+
+
+## Where the path reaches across the road the way the arc turns (m, from the centre of mass): on through the swing,
+## then the next arc turning it back (its pull, less the road's bend that way, at least 2 m/s²).
+func _dd_reach(vs: float, a_next: float) -> float:
+	return vs * DD_LEAD + vs * absf(vs) / (2.0 * maxf(a_next, 2.0))
 
 
 func _drift_autopilot(dt: float) -> Array:
 	_dd_t += dt
 	_dd_all += dt
+	var c := _cg_of()   # (it steers the car's path: where its centre of mass goes, not its tail swinging out)
+	var px := c.x
+	var v := player.v
+	var vx := v * sin(player.course)   # (the centre of mass's speed across the road)
+	_dd_ax = lerpf(_dd_ax, (vx - _dd_vx) / maxf(dt, 0.001), minf(1.0, dt * 8.0))
+	_dd_vx = vx
 	_dd_look -= dt
 	if _dd_look <= 0.0:
-		_dd_look = 0.3
-		var cur := Data.nearest_lane(player.x)
+		_dd_look = 0.15
+		var others: Array = traffic.duplicate()
+		if boss != null:
+			others.append(boss)
+		# the lane with the most room ahead (for the grip), as the ordinary test driver picks it
+		var cur := Data.nearest_lane(px)
 		var best_d := -1e9
 		for l in [cur, cur - 1, cur + 1]:
 			if l < 0 or l > 3:
 				continue
 			var d := 300.0
-			for c in traffic:
-				if absf(c.x - Data.LANES[l]) < 2.3 and c.z + c.l > player.z - (0.0 if l == cur else 5.0) and c.z < player.z + d:
-					d = maxf(-5.0, c.z - player.z)
+			for o in others:
+				if absf(o.x - Data.LANES[l]) < 2.3 and o.z + o.l > player.z - (0.0 if l == cur else 5.0) and o.z < player.z + d:
+					d = maxf(-5.0, o.z - player.z)
 			if l != cur:
 				d -= 10.0
 			if d > best_d:
 				best_d = d
 				_dd_lane = l
 		_dd_room = best_d
-		_dd_wide = 300.0
-		for c in traffic:
-			if absf(c.x - clampf(Data.LANES[_dd_lane], -DD_X, DD_X)) < 3.2 and c.z + c.l > player.z - 3.0:
-				_dd_wide = minf(_dd_wide, maxf(-5.0, c.z - player.z))
-	var v := player.v
+		# the room across the road for the arcs: the rails, and every car beside it, ahead of it that it could reach
+		# in about 4 s or coming up from behind faster (the mirror), DD_KEEP clear of its side (on the side of it the car
+		# is), and of where a car changing lanes will be by the time it gets there; and how soon it would run into the
+		# nearest one in its way
+		_dd_lo = -DD_EDGE
+		_dd_hi = minf(DD_EDGE, _right_limit() - 3.8)
+		_dd_cars = 0
+		_dd_ttc = 99.0
+		var nose := c.y + 2.3
+		for o in others:
+			var gap: float = o.z - nose
+			var closing: float = v - o.v
+			if o.z + o.l < c.y - 7.0 + minf(closing, 0.0) * 3.0 or gap > 6.0 + maxf(closing, 0.0) * 4.5:
+				continue
+			var ox: float = o.x + o.vx * clampf(gap / maxf(absf(closing), 1.0), 0.0, 1.5)
+			if absf(o.x - px) < o.w * 0.5 + 1.6 and o.z > c.y and gap / maxf(closing, 0.1) < _dd_ttc:
+				_dd_ttc = maxf(gap, 0.0) / maxf(closing, 0.1)
+				_dd_ttc_x = o.x
+			var half: float = o.w * 0.5 + DD_KEEP
+			if o.x > px and minf(o.x, ox) - half < _dd_hi:
+				_dd_hi = minf(o.x, ox) - half
+				_dd_cars |= 2
+			elif o.x <= px and maxf(o.x, ox) + half > _dd_lo:
+				_dd_lo = maxf(o.x, ox) + half
+				_dd_cars |= 1
 	var ang := DriftModel.angle(player)
-	var sliding := _dd_ph == 1
-	_dd_calm = 0.0 if absf(ang) > 0.05 else _dd_calm + dt   # (straight this long: the slide is over for the assist too)
-	# the line: down the chosen lane (sliding, kept within DD_X of the middle)
-	var tx: float = Data.LANES[_dd_lane]
-	var txd := clampf(tx, -DD_X, DD_X)
+	var sliding := _dd_ph >= 1 and _dd_ph <= 3
+	_dd_calm = 0.0 if absf(ang) > 0.05 else _dd_calm + dt   # (straight this long: the slide is over)
+	var light := _drift_used < 0.75
+	var a_road := -scenery.road.curvature(player.z) * v * v   # (the road's bend, as a pull across it)
+	var room := _dd_hi - _dd_lo
+	var brake := _dd_room < 10.0 + v * 0.8 or _dd_ttc < 2.0
 	if sliding:
-		tx = txd
-	# the course that brings it back to that line in a few seconds, and the hand that turns the course towards it
-	# (on the grip the hand's full travel is a turn of 1.6 of the tyres' grip; in a slide, of 0.8)
-	var want_c := clampf(-0.6 / maxf(v, 8.0) * (player.x - tx), -0.2, 0.2)
-	var turn := 1.3 * (want_c - player.course)
-	var hand := turn * maxf(v, 10.0) / ((0.8 if sliding or absf(ang) > 0.12 else 1.6) * float(st.grip))
-	var brake := _dd_room < 10.0 + v * 0.8
-	var x_ahead := player.x + v * sin(player.course) * 0.5   # (where it will be in half a second)
-	var clear := _dd_wide > (12.0 if sliding else 20.0) + v * 0.8 and not brake
-	if sliding and (absf(x_ahead) > 5.0 or not clear or v < 16.0 or (_dd_all > 4.5 and absf(player.x - tx) < 1.0) or _dd_all > 6.0):
-		_dd_ph = 2   # (heading for a rail or traffic, slowed right down, or enough: it lets the slide go)
-		_dd_t = 0.0
-	if _dd_ph == 1:
-		if _dd_t < (0.1 if _dd_flick else 0.3):
-			# (in: the handbrake with the wheel turned; linked: a touch of it with the wheel the other way)
-			return [_dd_side * (0.6 if _dd_flick else 0.8), true, false, true]
-		var out := (player.x - tx) * _dd_side   # (how far it has slid past its line the way this slide curves)
-		if _dd_t > (DD_RELINK if _dd_flick and _drift_used >= 0.75 else 0.8) and (out > 0.8 or player.course * _dd_side > 0.1 or _dd_t > 2.0):
-			_dd_side = -_dd_side
-			_dd_flick = true
+		# (it lets the slides go at once when it is about to run into a car ahead (it brakes too), when it has slowed right
+		# down, or when a slide that has not come round is carrying it at the rail)
+		var vs := vx * _dd_side
+		var edge := _dd_hi if _dd_side > 0.0 else -_dd_lo
+		var far := px * _dd_side + _dd_reach(vs, DD_TURN - a_road * _dd_side)
+		var round := -ang * _dd_side > 0.35
+		var away := round and (_dd_ttc_x - px) * _dd_side < 0.0   # (the car in its way is on the side the arc turns from)
+		var wild := far > maxf(edge, DD_EDGE) + 1.5 and _dd_ph == 2 and not round   # (carried at the rail before it came round)
+		if wild and -ang * _dd_side > 0.12 and vs > 0.0:
+			_dd_side = -_dd_side   # (it is sliding, only not round yet: swung over at once, the new arc turns it back)
+			_dd_swings += 1
+			_dd_apex = false
+			_dd_ph = 3
 			_dd_t = 0.0
-			return [_dd_side * 0.6, true, false, true]
-		return [clampf(hand, -0.95, 0.95), true, false, false]
+		elif (_dd_ttc < 1.0 and not away) or v < 16.0 or v > 34.0 or _dd_all > DD_RUN + 6.0 or wild:
+			_dd_ph = 4
+			_dd_t = 0.0
+	if _dd_ph == 1:
+		# (in: the handbrake with the hand hard over, on the gas; or a feint first, the hand the other way off the gas, so
+		# the weight swings back as it throws the car in)
+		if _dd_kind == 1:
+			if _dd_t < 0.3:
+				return [-_dd_side, false, false, false]
+			if _dd_t < 0.65:
+				return [_dd_side, true, false, _dd_t < 0.55]
+		elif _dd_t < 0.35:
+			return [_dd_side, true, false, _dd_t < 0.3]
+		_dd_ph = 2
+		_dd_t = 0.0
 	if _dd_ph == 2:
-		if _dd_calm > 0.3:
+		# (on the arc: hands off the wheel, on the gas; the arc carries it across the road its way, and before it runs out
+		# of room it swings over. A slide that never came round is thrown in again, with the handbrake)
+		var vs := vx * _dd_side
+		var edge := (_dd_hi if _dd_side > 0.0 else -_dd_lo) - 0.3
+		var far := px * _dd_side + _dd_reach(vs, DD_TURN - a_road * _dd_side)
+		var round := -ang * _dd_side > 0.4 or (_dd_t > 0.9 and -ang * _dd_side > 0.2)   # (the slide has come round: a swing
+		                                                                                 # before that only fights it)
+		if _dd_t > 1.0 and absf(ang) < 0.14:
+			_dd_side = signf(_dd_lo + _dd_hi - 2.0 * px) if absf(_dd_lo + _dd_hi - 2.0 * px) > 0.8 else -_dd_side
+			_dd_kind = 0
+			_dd_ph = 1
+			_dd_t = 0.0
+			return [_dd_side, true, false, true]
+		if vs <= 0.0:
+			_dd_apex = true
+		if (_dd_all > DD_RUN or room < DD_LAST) and _dd_apex and vs > 0.0:
+			_dd_ph = 4   # (just past the top of the arc, running down the road: it lets the slides go)
+			_dd_t = 0.0
+		elif round and vs > 0.0 and far > edge:   # (heading across to that edge: with a car beside closing the room
+			_dd_side = -_dd_side                    # behind it, a swing would only turn it at the rail)
+			_dd_swings += 1
+			_dd_apex = false
+			_dd_ph = 3
+			_dd_t = 0.0
+		else:
+			return [0.0, true, false, false]
+	if _dd_ph == 3:
+		# (over: the hand hard the other way and a lift; with less assist a longer lift and a touch of the handbrake)
+		if _dd_t < (0.6 if light else 0.45):
+			return [_dd_side, _dd_t > (0.35 if light else 0.2), false, light and _dd_t < 0.15]
+		_dd_ph = 2
+		_dd_t = 0.0
+		return [0.0, true, false, false]
+	# on the grip: the course that brings it to its line in a few seconds, and the hand that turns it so (its full travel
+	# is a turn of 1.6 of the tyres' grip; round a bend, plus the road's turn), under 0.6 (more, on the gas, is a power-over). Its line is the lane with the
+	# most room; with room across the road for a run of slides, the side of that room the first arc will start from
+	var to: float = clampf(Data.LANES[_dd_lane], -DD_EDGE + 1.6, DD_EDGE - 1.6) if _dd_ph == 4 else Data.LANES[_dd_lane]
+	var ready := room >= DD_ENTER and not brake and v > 22.0 and _dd_ttc > 4.0
+	if ready:
+		# (the first arc crosses the room from the side the car is on; round a bend it turns with the road, from the
+		# outside of the bend: an arc against the bend runs across the road and out of room much quicker)
+		_dd_side = 1.0 if px < (_dd_lo + _dd_hi) * 0.5 else -1.0
+		if absf(a_road) > 0.3:
+			_dd_side = -signf(a_road)
+		to = clampf(px, _dd_lo + 1.0, _dd_hi - 1.0)
+		if (_dd_hi - px if _dd_side > 0.0 else px - _dd_lo) < 6.0:
+			to = (_dd_hi - 6.0) if _dd_side > 0.0 else (_dd_lo + 6.0)
+	var want_c := clampf(-0.6 / maxf(v, 8.0) * (px - to), -0.2, 0.2)
+	var hand := (1.3 * (want_c - player.course) * maxf(v, 10.0) - a_road) / (1.6 * float(st.grip))   # (and round a bend, the turn it takes to follow the road)
+	var wide := absf(want_c - player.course) > 0.08   # (well off the course it wants: off the gas it can turn harder)
+	var crawl := v < 14.0   # (slow: on the gas whatever, or it never gets going again)
+	if _dd_ph == 4:
+		if _dd_calm > 0.3 or (crawl and absf(ang) < 0.3):
 			_dd_ph = 0
 			_dd_t = 0.0
-		return [clampf(hand, -0.6, 0.6), false, brake, false]
-	# on the grip: the hand under 0.7 on the gas (more is a power-over), and the gas only once a slide is over (the
-	# assist holds a slide on the gas)
-	if _dd_t > 1.0 and v > 26.0 and clear and absf(player.x - txd) < 1.0 and absf(player.course) < 0.08 and _dd_calm > 0.3:
+		if absf(ang) > 1.6:
+			return [0.0, false, true, false]   # (spun round: brakes on till it stops, then away again)
+		# (off the gas, and the footbrake only once the slide has all but gone: braking a car still sliding spins it)
+		return [clampf(hand * 2.0, -1.0, 1.0), false, (brake or _dd_ttc < 1.5) and absf(ang) < 0.25, false]
+	if wide:
+		return [clampf(hand * 2.0, -1.0, 1.0), crawl and not brake, brake, false]
+	hand = clampf(hand, -0.6, 0.6)
+	if _dd_t > 1.0 and ready and v > 24.0 and absf(px - to) < 0.8 and absf(player.course) < 0.06 and _dd_calm > 0.3:
+		_dd_kind = [0, 1][_dd_n % 2]
+		_dd_n += 1
 		_dd_ph = 1
 		_dd_t = 0.0
 		_dd_all = 0.0
-		_dd_flick = false
-		# (a slide curves its way: towards the line if it is off it, else the other way from last time)
-		_dd_side = signf(txd - player.x) if absf(txd - player.x) > 0.4 else -_dd_side
-		return [_dd_side * 0.8, true, false, true]
-	if v > 30.0 or brake or _dd_calm < 0.3:
+		_dd_apex = false
+		return _drift_autopilot(0.0)
+	if v > 30.0 or brake or (_dd_calm < 0.3 and not crawl):
 		_dd_gas = false
-	elif v < 28.0:
+	elif v < 27.0:
 		_dd_gas = true   # (between the two it keeps its foot as it was)
-	return [clampf(hand, -0.6, 0.6), _dd_gas, brake, false]
+	return [hand, _dd_gas, brake, false]
 
 
 ## The drift tune's sliding tyres: black marks on the road from the rear wheels, smoke off them and their squeal,
@@ -3297,6 +3558,10 @@ func _drift_smoke(dens: float) -> void:
 	# each puff leaves at the road's speed past the car (so it stays put on the road), a little of the car's own
 	# movement and the tyres' throw outwards, and rises
 	var road := player.v * cos(player.course)
+	if _drifting and state != S.REPLAY:
+		# (the road is drawn from the rear bumper, which swings round the centre of mass as the car turns: so it passes
+		# the car at the speed along the road that the rear bumper has)
+		road += sin(player.yaw) * player.yaw_rate * _cg_ahead()
 	var vel := Vector3(0.12 * player.v * sin(player.course), 1.1, road * 0.9)   # (it rises as it grows, so the road never cuts a puff in half)
 	dsmoke.direction = vel.normalized()
 	dsmoke.initial_velocity_min = vel.length() * 0.95
@@ -3308,12 +3573,14 @@ func _drift_smoke(dens: float) -> void:
 
 ## The drift tune's points (DriftScore, which has the rules): while the car slides, points flow into the drift chain going
 ## on, by its speed and angle; the chain's multiplier climbs in steps as it goes on unbroken (linked transitions keep it,
-## and fill the meter); a pass close by while drifting goes into the chain (_drift_prox), and so does sliding close along
+## add their points and fill the meter, and the counter says LINK for a moment); a pass close by while drifting goes into
+## the chain (_drift_prox), and so does sliding close along
 ## the rail; a light kiss of the rail halves it (_rail_kiss), a hit loses it (_drift_lose). When the car has run straight
 ## for a moment the chain is banked with its grade, into the run's score as every score is (_add_score: the run's combo
 ## multiplier, the upgrades, and the tune's x100 in the score but not in the money) and a link in the run's combo for
 ## every 1.2 s it lasted (up to three). Pulling in for fuel banks it too.
 var _dr_prox_t := 0.0     # s the counter still says PROXIMITY after a pass close by
+var _dr_link_t := 0.0     # s it still says LINK after a transition
 var _dr_worth := -1       # the worth the counter last showed, and its text
 var _dr_worth_s := ""
 
@@ -3321,6 +3588,7 @@ var _dr_worth_s := ""
 func _drift_score(dt: float) -> void:
 	var ds: DriftScore = run.ds
 	_dr_prox_t = maxf(_dr_prox_t - dt, 0.0)
+	_dr_link_t = maxf(_dr_link_t - dt, 0.0)
 	if not _live() or crash:
 		return
 	if not run.pit.is_empty():
@@ -3330,6 +3598,8 @@ func _drift_score(dt: float) -> void:
 	var ev := ds.step(dt, player.v, DriftModel.angle(player))
 	if float(ev.spun) >= 0.0:
 		_drift_lost(float(ev.spun), "SPUN OUT")
+	if ev.flip:
+		_dr_link_t = 0.9
 	if ds.sliding:
 		# how close the car's outline (turned the way it points) is to the rail on either side
 		var reach := HitShape.of(player.shape_id).x_reach(player.yaw)
@@ -3415,7 +3685,7 @@ func _drift_fit(on: bool, mid_run := false) -> void:
 	if on and not Save.setting("drift_tip") and tut.is_empty():
 		Save.data.settings.drift_tip = true
 		Save.persist()
-		hud.drift_tip("Tap HANDBRAKE%s to throw the tail out, hold GAS to keep the angle and steer to aim where the car goes. Link drifts left and right to climb the multiplier, and slide close past cars and the rail for a bonus." % (
+		hud.drift_tip("Steer and tap HANDBRAKE%s to throw the tail out, and hold GAS to keep it out. Steer into the slide for more angle, or hard the other way to swing it over into a slide the other way: that LINK scores and climbs the multiplier. Lift off the GAS to straighten. Slide close past cars and the rail for a bonus." % (
 			"" if OS.has_feature("mobile") else " (or Space)"))
 	elif not on:
 		hud.drift_tip_hide()
@@ -3438,12 +3708,18 @@ func _drift_hud() -> Dictionary:
 		_dr_worth = worth
 		_dr_worth_s = Fmt.num(worth)
 	return {"pts": _dr_worth_s, "mult": ds.mult, "fill": ds.fill, "ang": roundi(rad_to_deg(absf(DriftModel.angle(player)))),
-		"gap": ds.off / DriftScore.GAP, "prox": ds.rail > 0.05 or _dr_prox_t > 0.0}
+		"gap": ds.off / DriftScore.GAP, "prox": ds.rail > 0.05 or _dr_prox_t > 0.0, "link": ds.links if _dr_link_t > 0.0 else 0}
 
 
 ## Point the player's car so its sideways speed is vx (after a knock or a
 ## bounce off the rail). At a crawl it can only point so far.
 func _set_player_vx(vx: float) -> void:
+	if _drifting:
+		# (the drift tune's car: its centre of mass is sent that way and its body stays turned as it was, so nothing jumps;
+		# the tyres take it from there)
+		player.course = asin(clampf(vx / maxf(player.v, 1.0), -0.5, 0.5))
+		player.vx = player.v * sin(player.course)
+		return
 	player.yaw = asin(clampf(vx / maxf(player.v, 1.0), -0.5, 0.5))
 	player.course = player.yaw
 	player.vx = player.v * sin(player.yaw)
@@ -5381,7 +5657,7 @@ func _update_camera(delta: float, mode: String) -> void:
 	var speed_k := clampf(player.v / 70.0, 0.0, 1.0)
 	# the cockpit looks a little lower than the road, so the wheel and dials are in view
 	var pitch := Basis(Vector3.RIGHT, deg_to_rad(float(cfg.angle) - ((4.0 if land else 1.0) if mode == "cockpit" else 0.0)))
-	cam_x = lerpf(cam_x, player.x * 0.62, minf(1.0, delta * 3.5))
+	cam_x = lerpf(cam_x, (_cg_of().x if _cam_on_cg() else player.x) * 0.62, minf(1.0, delta * 3.5))
 	sound.set_interior(mode == "cockpit")
 	player.model.set_cabin_view(mode == "cockpit")
 	if mode == "chase" and run and not run.pit.is_empty():
@@ -5412,24 +5688,33 @@ func _update_camera(delta: float, mode: String) -> void:
 	var buzz := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * (0.003 * speed_k + 0.04 * shake) * _shake_k()
 	if run and (run.drift or _dc_look != 0.0):
 		# the drift tune: the driver's eyes go a little the way the car is going, not only where its nose points
-		var want := clampf(-0.35 * DriftModel.angle(player), -DC_LOOK_MAX, DC_LOOK_MAX) if run.drift and (crash == null or state == S.REPLAY) else 0.0
-		var r := _spring(_dc_look, _dc_look_v, want, 5.0, delta)
+		var want := clampf(-DC_LOOK * DriftModel.angle(player), -DC_LOOK_MAX, DC_LOOK_MAX) if run.drift and (crash == null or state == S.REPLAY) else 0.0
+		var r := _spring(_dc_look, _dc_look_v, want, DC_LOOK_W, delta)
 		_dc_look = r.x if absf(r.x) > 0.0005 or absf(want) > 0.0 else 0.0
 		_dc_look_v = r.y
 		pitch = Basis(Vector3.UP, _dc_look) * pitch
 	cam.global_transform = player.model.body_node().global_transform * Transform3D(pitch, eye + buzz)
 
 
-## The drift tune's chase view: the camera rides behind the car on a spring, turned towards the way the car is going
-## (its course) and a little back towards its nose, so in a drift it looks down the road the car is sliding along and
-## shows the car's side; it lags a little on the car's speeding up and slowing down, and the field of view opens a few
-## degrees with the drift's angle. Driving straight it is the ordinary chase view (the same height, distance, angle and
-## field of view from Camera settings), so it eases in and out of drifts with no jump.
+## The drift tune's chase view: the camera rides behind the car's centre of mass on a spring, turned the way the car is
+## going (its course: where the centre of mass is heading, never where the nose points), so in a drift it looks down
+## the road the car is sliding along and shows the car's side at its angle, and the swing from one side to the other is
+## the car turning in the picture, not the picture turning. It follows the course closely (DC_W: about half a second
+## behind) and nothing in it changes sign as the car swings over, so a run of linked drifts is an even sweep from side
+## to side with no jolt at each transition. It lags a little on the car's speeding up and slowing down, and the field
+## of view opens a few degrees with the drift and holds open through the transitions of a run of them (the widest angle
+## of the last moment or so, _dc_env), closing again once the car runs straight. Driving straight it is the ordinary
+## chase view (the same height, distance, angle and field of view from Camera settings), so it eases in and out of
+## drifts with no jump.
 const DC_YAW_MAX := 0.22    # rad: the most the view turns from straight down the road (so the road ahead stays in view)
-const DC_NOSE := 0.1        # the share of the drift angle it turns back towards the nose
-const DC_W := 3.4           # rad/s: how quickly it follows (a critically damped spring)
-const DC_FOV := 5.0         # degrees more field of view in a full drift
-const DC_LOOK_MAX := 0.26   # rad: the most the hood and cockpit views look into a drift
+const DC_W := 4.5           # rad/s: how quickly it follows (a critically damped spring)
+const DC_FOV := 5.0         # degrees more field of view in a full drift ...
+const DC_ENV := 0.3         # ... held through a transition: the angle it goes by falls at most this fast (rad/s)
+const DC_LOOK := 0.45       # the share of the drift angle the hood and cockpit views look into a drift (the driver's
+                            # eyes towards where the car is going) ...
+const DC_LOOK_MAX := 0.3    # ... and the most (rad)
+const DC_LOOK_W := 8.0      # rad/s: how quickly they look round (with the car swinging over)
+var _dc_env := 0.0
 var _dc_yaw := 0.0
 var _dc_yaw_v := 0.0
 var _dc_z := 0.0
@@ -5446,7 +5731,7 @@ func _dc_still() -> bool:
 func _drift_cam(delta: float, cfg: Dictionary, pitch: Basis, speed_k: float, fov_k: float) -> void:
 	var on := run.drift and (crash == null or state == S.REPLAY) and player.v > 2.0
 	var ang := DriftModel.angle(player) if on else 0.0
-	var want_yaw := clampf(player.course - DC_NOSE * ang, -DC_YAW_MAX, DC_YAW_MAX) if on else 0.0
+	var want_yaw := clampf(player.course, -DC_YAW_MAX, DC_YAW_MAX) if on else 0.0
 	var r := _spring(_dc_yaw, _dc_yaw_v, want_yaw, DC_W, delta)
 	_dc_yaw = r.x
 	_dc_yaw_v = r.y
@@ -5454,7 +5739,8 @@ func _drift_cam(delta: float, cfg: Dictionary, pitch: Basis, speed_k: float, fov
 	r = _spring(_dc_z, _dc_z_v, want_z, 2.5, delta)
 	_dc_z = r.x
 	_dc_z_v = r.y
-	_dc_fov = lerpf(_dc_fov, DC_FOV * smoothstep(0.1, 0.6, absf(ang)) * smoothstep(8.0, 20.0, player.v), minf(1.0, delta * 2.5))
+	_dc_env = maxf(absf(ang), _dc_env - DC_ENV * delta)
+	_dc_fov = lerpf(_dc_fov, DC_FOV * smoothstep(0.1, 0.5, _dc_env) * smoothstep(8.0, 20.0, player.v), minf(1.0, delta * 2.5))
 	if not run.drift and absf(_dc_yaw) < 0.0005 and absf(_dc_yaw_v) < 0.001 and _dc_fov < 0.02 and absf(_dc_z) < 0.005:
 		_dc_yaw = 0.0
 		_dc_yaw_v = 0.0
@@ -5466,11 +5752,24 @@ func _drift_cam(delta: float, cfg: Dictionary, pitch: Basis, speed_k: float, fov
 	var jitter := Vector3.ZERO
 	if shake > 0.0:
 		jitter = Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * 0.35 * shake * _shake_k()
-	# round the car's middle: turned by the view's yaw, the ordinary chase view's place behind it
-	var mid := Vector3(cam_x, 0.0, -player.l * 0.5)
-	var back := float(cfg.dist) - 1.2 * speed_k + _dc_z + player.l * 0.5
+	# round the car's middle (with the tune, its centre of mass, which the tail swings out round): turned by the view's
+	# yaw, the ordinary chase view's place behind it (behind the rear bumper with the car straight)
+	var ahead := player.l * 0.5   # (how far the middle is ahead of the rear bumper, along the car and along the road)
+	var along := ahead
+	if _cam_on_cg():
+		ahead = _cg_ahead()
+		along = _cg_of().y - player.z
+	var mid := Vector3(cam_x, 0.0, -along)
+	var back := float(cfg.dist) - 1.2 * speed_k + _dc_z + ahead
 	var off := Vector3(-sin(_dc_yaw) * back, float(cfg.height) - 0.6 * speed_k, cos(_dc_yaw) * back)
 	cam.global_transform = Transform3D(Basis(Vector3.UP, -_dc_yaw) * pitch, mid + off + jitter)
+
+
+## The chase views follow the drift tune's car by its centre of mass (_cg_of), not its rear bumper: in a drift the tail
+## swings out round the middle of the car, and a view riding on the tail would swing with it. (In a crash, and a replay's
+## crashed frames, they follow the wreck as ever.)
+func _cam_on_cg() -> bool:
+	return run != null and (run.drift or _dr_off > 0.0) and (not _rp_crash if state == S.REPLAY else crash == null)
 
 
 ## A critically damped spring (angle or distance x, its rate v) going to `want` at w rad/s for dt: smooth, no overshoot.
@@ -6556,6 +6855,7 @@ var replay_keys: Array[Dictionary] = []
 const REPLAY_SPEEDS := [1.0, 0.5, 0.25, 2.0]
 
 var rp := {}  # replay editor state while state == S.REPLAY
+var _rp_crash := false   # (the replay's frame shown is of the crash)
 
 
 ## Store one frame of the run for the replay.
@@ -6713,6 +7013,7 @@ func _replay_show(t: float, dt: float) -> void:
 	_turn_sun()
 	_place_traps(pz)
 	var crashed := p[Replay.P_CRASH] > 0.5
+	_rp_crash = crashed
 	skids.visible = crashed
 	skids.update_view(pz)
 	var seen := {}

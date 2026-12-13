@@ -546,6 +546,23 @@ func _in_game() -> void:
 		"banked: %d into the score (x%d), %d into the money and the stage's target (without it)" % [run.score - score0, Data.DRIFT_SCORE, run.cash_pts - cash0])
 	check(run.combo == combo0 + links and links == 3, "and a link in the run's combo for every 1.2 s it lasted (%d)" % links)
 	check(hud._dr_mode == "banked" and String(hud._dr.cap.text).ends_with("DRIFT") and String(hud._dr.pts.text).begins_with("+"), "the counter shows its grade (%s) and what it added (%s)" % [hud._dr.cap.text, hud._dr.pts.text])
+	# a light touch of the rail with no drift going on (the car just straightened near it), in the game's own frame: a
+	# scrape too, no hit and no life lost, and nothing to halve
+	var inv0: float = run.invuln
+	run.invuln = 0.0
+	var hits0: int = run.hits
+	var kisses0: int = ds.kisses
+	p.yaw = 0.04
+	p.course = 0.05
+	p.yaw_rate = 0.0
+	p.x = lim + 0.02
+	_game._update_player(1.0 / 60.0)
+	check(not ds.live() and run.hits == hits0 and run.lives == lives0 and ds.kisses == kisses0 and absf(p.x) <= lim + 0.01,
+		"a light touch of the rail (%.1f m/s into it) with no drift going on is a scrape: no hit, no life lost" % (p.v * sin(0.05)))
+	run.invuln = inv0
+	p.x = 0.0
+	p.yaw = 0.0
+	p.course = 0.0
 	# lost
 	slide(ds, 2.0, 25.0, 0.7)
 	score0 = run.score

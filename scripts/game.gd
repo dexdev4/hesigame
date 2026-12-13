@@ -2854,8 +2854,8 @@ func _update_player(dt: float) -> void:
 		_set_player_vx(minf(player.vx, 0.0) - 0.4)
 		player.v = maxf(0.0, player.v - 3.0 * dt)
 		target_x = minf(target_x, lim - 0.2)
-	elif absf(player.x) > lim and live and run.drift and run.ds.live() and _rail_kiss(signf(player.x), lim):
-		pass   # (the drift tune: a light kiss of the rail in a drift is a scrape that halves the drift, not a crash)
+	elif absf(player.x) > lim and live and run.drift and _rail_kiss(signf(player.x), lim):
+		pass   # (the drift tune: a light kiss of the rail is a scrape, not a crash; in a drift it halves the drift)
 	elif absf(player.x) > lim:
 		var s := signf(player.x)
 		player.x = s * lim
@@ -2884,10 +2884,12 @@ func _bend_player(bend: float, drifting: bool) -> void:
 	player.course -= bend
 
 
-## The drift tune: the rail touched lightly in a drift (the corner that touches it closing on it at under KISS_V) is a
-## kiss: the car springs back off it, the drift goes on halved (DriftScore.kiss), and no life is lost. A harder touch is
-## the rail as always. False (nothing done) if it was not light.
-const KISS_V := 2.0   # m/s
+## The drift tune: the rail touched lightly (the corner that touches it closing on it at under KISS_V) is a kiss: the
+## car springs back off it and no life is lost; in a drift, the drift goes on halved (DriftScore.kiss). A harder touch is
+## the rail as always. False (nothing done) if it was not light. (A slide carries the car on a wide arc, and a phone
+## player swinging it back late most often brushes the rail at 2 to 4 m/s: a scrape, as a wall tap is in a drift, rather
+## than a crash.)
+const KISS_V := 3.5   # m/s
 
 
 func _rail_kiss(s: float, lim: float) -> bool:

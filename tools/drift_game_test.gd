@@ -1,0 +1,625 @@
+extends Node
+## The drift tune's game side, in the real game, no window needed (a scene, not a --script, as the game needs its
+## autoloads):
+##   godot --headless --path . tools/drift_game_test.tscn   (about 20 seconds)
+## tools/drift_test.gd tests the drift car itself (DriftModel); this tests what the game does round it:
+##   - the scoring rules on their own (DriftScore): the angle and speed it takes to score, the sweet spot, points
+##     flowing, the multiplier's steps, transitions keeping the chain, the proximity bonus, sliding along the rail, a
+##     rail kiss halving it, a lost drift, banking with its grade;
+##   - and in the game: the handbrake button (only with the tune, its own touch role, Space on the keyboard, the brake
+##     pedal the footbrake), its place in every steering method in portrait and landscape (on the screen, clear of the
+##     pedals, the steering control, the speedometer and the mirror) and in the pedal editor (moved, saved, reset), the
+##     drift counter's place, the first-time how-to, the drift assist setting reaching the drift car, banking into the
+##     score (x100) but not the money, a pass close by and a rail kiss in a drift, a hit losing the drift, the drift
+##     chase camera (within its bounds, smooth, the ordinary chase view when straight, the screen-shake setting), the
+##     hood view's look into a drift, the engine's sound following the drift car's drivetrain, the replay (its frames,
+##     and the drift's angle back as it was after it), taking the tune off mid-run (Settings › Dev) and winning it from
+##     a boss (the rare card).
+## The game saves as it goes; the save on disk is put back as it was when the test ends. Exits non-zero if a check fails.
+
+const Game := preload("res://scripts/game.gd")
+const MODES := ["swipe", "wheel", "buttons", "tilt", "stick"]
+
+var _fails := 0
+var _checks := 0
+var _game: Node
+var _had_save := false
+var _save_bytes := PackedByteArray()
+
+
+func check(ok: bool, what: String) -> void:
+	_checks += 1
+	print("  ", "ok      " if ok else "FAILED  ", what)
+	if not ok:
+		_fails += 1
+
+
+func wait(seconds: float) -> void:
+	await get_tree().create_timer(seconds).timeout
+
+
+func _ready() -> void:
+	_had_save = FileAccess.file_exists(Save.PATH)
+	if _had_save:
+		_save_bytes = FileAccess.get_file_as_bytes(Save.PATH)
+	Save.data = Save.defaults()
+	Save.data["tutorial_done"] = true
+	Save.data.sound = true
+	_rules()
+	await _in_game()
+	if _had_save:
+		var f := FileAccess.open(Save.PATH, FileAccess.WRITE)
+		f.store_buffer(_save_bytes)
+		f.close()
+	elif FileAccess.file_exists(Save.PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(Save.PATH))
+	print("== %d checks, %d failed" % [_checks, _fails])
+	get_tree().quit(1 if _fails > 0 else 0)
+
+
+# ---------------------------------------------------------------- the rules on their own
+
+## `secs` of sliding at speed v and angle b (rad), in 1/120 s steps; returns the events seen (up: steps climbed).
+func slide(ds: DriftScore, secs: float, v: float, b: float) -> Dictionary:
+	var seen := {"up": 0, "flip": 0, "bank": {}}
+	var n := roundi(secs * 120.0)
+	for i in n:
+		var ev := ds.step(1.0 / 120.0, v, b)
+		if ev.up:
+			seen.up += 1
+		if ev.flip:
+			seen.flip += 1
+		if not (ev.bank as Dictionary).is_empty():
+			seen.bank = ev.bank
+	return seen
+
+
+func _rules() -> void:
+	print("== the scoring rules (DriftScore)")
+	var ds := DriftScore.new()
+	slide(ds, 2.0, 25.0, deg_to_rad(6.0))
+	check(not ds.live() and ds.pts == 0.0, "under 10 degrees is not a drift (6 degrees at 90 km/h for 2 s: nothing)")
+	slide(ds, 2.0, 8.0, deg_to_rad(40.0))
+	check(not ds.live() and ds.pts == 0.0, "under 36 km/h is not a drift (40 degrees at 29 km/h: nothing)")
+	var q12 := DriftScore.quality(25.0, deg_to_rad(12.0))
+	var q20 := DriftScore.quality(25.0, deg_to_rad(20.0))
+	var q35 := DriftScore.quality(25.0, deg_to_rad(35.0))
+	var q40 := DriftScore.quality(25.0, deg_to_rad(40.0))
+	var q45 := DriftScore.quality(25.0, deg_to_rad(45.0))
+	var q70 := DriftScore.quality(25.0, deg_to_rad(70.0))
+	check(q12 < 0.1 * q40 and q20 < 0.6 * q40, "barely sliding earns little: 12 deg %.2f, 20 deg %.2f of the 40 deg rate %.2f" % [q12 / q40, q20 / q40, q40])
+	check(q35 > 0.9 * q40 and q45 > 0.9 * q40 and q40 > q70, "the sweet spot: 35 deg %.2f, 45 deg %.2f, 70 deg %.2f of 40 deg's" % [q35 / q40, q45 / q40, q70 / q40])
+	check(DriftScore.quality(35.0, 0.7) > DriftScore.quality(20.0, 0.7) * 1.4, "faster earns more (126 km/h %.2f, 72 km/h %.2f)" % [DriftScore.quality(35.0, 0.7), DriftScore.quality(20.0, 0.7)])
+	ds = DriftScore.new()
+	var ev := slide(ds, 1.0, 25.0, 0.7)
+	var want := DriftScore.rate(25.0, 0.7)
+	check(ds.live() and absf(ds.pts - want) < 0.5, "points flow: 1 s at 40 deg and 90 km/h is %.1f base points (rate %.1f)" % [ds.pts, want])
+	ev = slide(ds, 1.6, 25.0, 0.7)
+	check(ds.mult == 2 and ev.up == 1, "the multiplier steps up to x2 after about 2 s of good sliding (x%d at 2.6 s)" % ds.mult)
+	var m0 := ds.mult
+	var l0 := ds.links
+	ev = slide(ds, 0.3, 25.0, 0.0)   # (through straight, under the gap)
+	ev = slide(ds, 0.5, 25.0, -0.7)
+	check(ds.live() and ds.mult >= m0 and ds.links == l0 + 1 and ev.flip == 1, "a transition keeps the chain and its multiplier, and links it (x%d, %d links)" % [ds.mult, ds.links])
+	var f0 := ds.fill + float(ds.mult)
+	var p0 := ds.pts
+	ds.add_prox(100.0)
+	check(is_equal_approx(ds.pts, p0 + 100.0 * DriftScore.PROX_K) and DriftScore.PROX_K > 1.0 and ds.fill + float(ds.mult) >= f0 + DriftScore.PROX_STEP - 0.001 and ds.prox == 1,
+		"a pass close by goes into the chain, worth %.1f times as much as on the grip, and fills half a step" % DriftScore.PROX_K)
+	slide(ds, 30.0, 30.0, 0.7)
+	check(ds.mult == DriftScore.STEPS and ds.fill == 1.0, "the multiplier tops out at x%d" % DriftScore.STEPS)
+	p0 = ds.pts
+	ds.step(1.0 / 120.0, 25.0, 0.7)
+	var flowed := ds.pts - p0
+	p0 = ds.pts
+	ds.near_rail(0.3, 1.0 / 120.0, 25.0)
+	check(ds.rail > 0.5 and ds.pts > p0, "sliding 0.3 m from the rail is a proximity bonus while it lasts (%.0f%% close)" % (ds.rail * 100.0))
+	ds.near_rail(2.0, 1.0 / 120.0, 25.0)
+	check(ds.rail == 0.0, "2 m from it is not")
+	var v0 := ds.value()
+	var mm := ds.mult
+	check(ds.kiss() and absf(ds.pts - p0 * 0.5) < flowed * 2.0 + 1.0 and ds.mult == mm - 1, "a light rail kiss halves the drift and takes a step off (%.0f -> %.0f, x%d -> x%d)" % [v0, ds.value(), mm, ds.mult])
+	check(not ds.kiss(), "a scrape along the rail is one kiss, not one a frame")
+	var lost := ds.lose()
+	check(lost > 0.0 and not ds.live() and ds.pts == 0.0 and ds.mult == 1, "a hit loses the drift (%.0f base points gone)" % lost)
+	ds = DriftScore.new()
+	slide(ds, 3.0, 25.0, 0.7)
+	var val := ds.value()
+	ev = slide(ds, 0.5, 25.0, 0.0)
+	check(ds.live() and (ev.bank as Dictionary).is_empty(), "half a second straight: the chain is still on (link the next one)")
+	ev = slide(ds, 0.5, 25.0, 0.0)
+	var bk: Dictionary = ev.bank
+	check(not bk.is_empty() and not ds.live() and absf(float(bk.total) - val) < 0.01 and int(bk.mult) == 2 and int(bk.deg) == 40,
+		"after %.1f s straight it banks its points times its multiplier (%.0f, x%d, %d deg, %s)" % [DriftScore.GAP, float(bk.get("total", 0)), int(bk.get("mult", 0)), int(bk.get("deg", 0)), bk.get("word", "")])
+	check(DriftScore.grade(1200.0) == "LEGENDARY DRIFT" and DriftScore.grade(300.0) == "GREAT DRIFT" and DriftScore.grade(50.0) == "DRIFT", "grades by what it banks")
+	ds = DriftScore.new()
+	slide(ds, 2.0, 25.0, 0.7)
+	ev = slide(ds, 1.0, 6.0, 0.7)
+	check(not (ev.bank as Dictionary).is_empty(), "slowing under 36 km/h ends the chain and banks it")
+	check(not ds.kiss() and not ds.add_prox(50.0) and ds.pts == 0.0, "with no drift going on a kiss or a pass close by does nothing to it")
+	# (a spin: the car swings on past 110 degrees, round through backwards, the angle's sign turning over at the back)
+	ds = DriftScore.new()
+	slide(ds, 2.0, 25.0, 0.7)
+	var spun := -1.0
+	var sflips := 0
+	for i in 240:
+		var a := 0.7 + 3.0 * float(i) / 240.0   # (40 degrees on round to 212: -148 once past the back)
+		var sev := ds.step(1.0 / 120.0, 20.0, wrapf(a, -PI, PI))
+		if float(sev.spun) >= 0.0:
+			spun = float(sev.spun)
+		sflips += 1 if sev.flip else 0
+	var after := ds.pts
+	slide(ds, 1.0, 20.0, 1.2)
+	check(spun > 0.0 and not ds.live() and sflips == 0 and after == 0.0 and ds.pts == 0.0,
+		"a spin loses the drift past %d degrees (%.0f base points gone), going round backwards is not a transition, and nothing scores until the car runs straight" % [roundi(rad_to_deg(DriftScore.SPUN)), spun])
+	slide(ds, 0.2, 20.0, 0.0)
+	slide(ds, 1.0, 25.0, 0.7)
+	check(ds.live() and ds.pts > 0.0, "once straight again a new drift scores")
+
+
+# ---------------------------------------------------------------- in the game
+
+func rect(c: Control) -> Rect2:
+	return Rect2(c.position, c.size)
+
+
+## Turn the phone: the game's own setting, and the window the shape a phone's screen is (headless, the game leaves the
+## window as it is).
+func orient(o: String) -> void:
+	Save.data.settings.orientation = o
+	_game._apply_orientation()
+	get_tree().root.size = Vector2i(768, 432) if o == "landscape" else Vector2i(432, 768)
+	await get_tree().process_frame
+	_game.hud.layout_pedals()
+
+
+func _in_game() -> void:
+	_game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	add_child(_game)
+	await wait(0.5)
+	var hud: Hud = _game.hud
+	await orient("portrait")
+	print("    the screen: %s" % hud.get_viewport().get_visible_rect().size)
+
+	print("== without the drift tune")
+	_game._start_run()
+	await wait(0.4)
+	check(_game.state == _game.S.PLAY and not _game.run.drift, "a run without the tune")
+	check(not hud.handbrake.visible and not hud._gear.visible, "no handbrake button and no gear on the screen")
+	var space := InputEventKey.new()
+	space.physical_keycode = KEY_SPACE
+	space.pressed = true
+	_game._input(space)
+	check(_game.in_brake and not _game.in_hb, "Space is the brake, as it always was")
+	space.pressed = false
+	_game._input(space)
+	await wait(0.3)
+	check(not _game._drifting and _game.sound.gear >= 1, "the engine's sound keeps its own gearbox")
+	var puff_mat := _game.dsmoke.material_override as StandardMaterial3D
+	check(puff_mat.albedo_texture == null, "the tyre smoke's puff is not made in a run without the tune")
+
+	print("== the tune fitted")
+	check(not Save.setting("drift_tip"), "the how-to has not been seen yet")
+	_game._drift_fit(true)
+	check(puff_mat.albedo_texture != null, "fitting the tune makes it")
+	check(_game.run.drift and hud.handbrake.visible and hud.drift_on, "the handbrake button shows with the tune")
+	check(hud._tip != null and hud._tip.visible and Save.setting("drift_tip"), "the first time, the how-to shows (and is saved as seen)")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var tip_r := hud._tip.get_global_rect()
+	var vp := hud.get_viewport().get_visible_rect().size
+	check(tip_r.position.y >= 0.0 and tip_r.end.y < vp.y * 0.6 and tip_r.position.x >= 0.0 and tip_r.end.x <= vp.x, "it stands at the top of the screen, on it (%s)" % tip_r)
+	# (only its GOT IT is a button: a finger anywhere else on it steers, as it would without the sign)
+	var ok_r := (hud._tip.get_meta("ok") as Control).get_global_rect()
+	var on_card := Vector2(tip_r.get_center().x, tip_r.position.y + 12.0)
+	check(not ok_r.has_point(on_card) and hud.role_at(on_card) == "" and hud.role_at(ok_r.get_center()) == "ui",
+		"a swipe that lands on it steers; only GOT IT is a button (%s, GOT IT %s)" % [hud.role_at(on_card), hud.role_at(ok_r.get_center())])
+	await orient("landscape")
+	hud.drift_tip("Pull the HANDBRAKE to throw the tail out, the gas holds the angle, steer to aim. Link drifts for the multiplier.")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var tip_l := hud._tip.get_global_rect()
+	var vpl := hud.get_viewport().get_visible_rect().size
+	check(tip_l.position.x >= 0.0 and tip_l.end.x < vpl.x * 0.42 and tip_l.position.y >= 0.0 and tip_l.end.y < vpl.y * 0.75 and not tip_l.intersects(hud.handbrake.get_global_rect()),
+		"in landscape it stands at the top left, off the road ahead and clear of the handbrake (%s on %s)" % [tip_l, vpl])
+	await orient("portrait")
+	_game._on_act("drift_tip", "")
+	check(not hud._tip.visible, "GOT IT puts it away")
+	_game._drift_fit(false)
+	_game._drift_fit(true)
+	check(not hud._tip.visible, "and it does not come back")
+	_game._input(space.duplicate())
+	var sp_down := space.duplicate() as InputEventKey
+	sp_down.pressed = true
+	_game._input(sp_down)
+	check(_game.in_hb and not _game.in_brake, "with the tune Space is the handbrake")
+	sp_down.pressed = false
+	_game._input(sp_down)
+	var skey := InputEventKey.new()
+	skey.physical_keycode = KEY_S
+	skey.pressed = true
+	_game._input(skey)
+	check(_game.in_brake and not _game.in_hb, "and S (or Down) the footbrake")
+	skey.pressed = false
+	_game._input(skey)
+	var hc := hud.handbrake.get_global_rect().get_center()
+	check(hud.role_at(hc) == "handbrake", "a touch on the button is the handbrake's")
+	_game.touches[77] = {"role": "handbrake"}
+	_game._refresh_inputs()
+	check(_game.in_hb and not _game.in_brake and hud.handbrake.pressed, "held: the handbrake, not the footbrake, and the button shows it pressed")
+	_game.touches.erase(77)
+	_game.touches[78] = {"role": "brake"}
+	_game._refresh_inputs()
+	check(_game.in_brake and not _game.in_hb, "the brake pedal is the footbrake only")
+	_game.touches.clear()
+	_game._refresh_inputs()
+
+	print("== where the handbrake button and the drift counter go")
+	var r := {"pts": "123,400", "mult": 3, "fill": 0.4, "ang": 38, "gap": 0.0, "prox": false}
+	hud._update_drift(r)
+	for o in ["portrait", "landscape"]:
+		await orient(o)
+		print("    %s: the screen %s" % [o, hud.get_viewport().get_visible_rect().size])
+		for mode in MODES:
+			Save.data.settings.steer_mode = mode
+			Save.data.settings.mirror = true
+			hud.layout_pedals()
+			await get_tree().process_frame
+			await get_tree().process_frame
+			vp = hud.get_viewport().get_visible_rect().size
+			var screen := Rect2(Vector2.ZERO, vp)
+			var hb := rect(hud.handbrake)
+			var dp := rect(hud._dr.panel)
+			dp.size = (hud._dr.panel as Control).get_combined_minimum_size().max(dp.size)
+			var spd := (hud._kmh.get_parent() as Control).get_global_rect()
+			var others := {"gas": rect(hud.gas), "brake": rect(hud.brake), "speedometer": spd}
+			for nm in ["wheel", "arrows", "mirror", "steer_bar"]:
+				var c: Control = hud.get(nm)
+				if c.visible:
+					others[nm] = rect(c)
+			var hits := []
+			for nm in others:
+				if hb.grow(8.0).intersects(others[nm]):
+					hits.append(nm)
+			var dhits := []
+			others["handbrake"] = hb
+			for nm in others:
+				if nm != "mirror" and dp.intersects(others[nm]):
+					dhits.append(nm)
+			var gr := hud._gear.get_global_rect()
+			check(screen.encloses(hb) and hits.is_empty() and screen.encloses(dp) and dhits.is_empty() and screen.grow(-2.0).has_point(gr.get_center()),
+				"%s, %s: the handbrake %s and the counter %s on the screen, clear of the rest%s" % [o, mode, hb, dp,
+				("" if hits.is_empty() else " (handbrake meets %s)" % ", ".join(hits)) + ("" if dhits.is_empty() else " (counter meets %s)" % ", ".join(dhits))])
+			check(hb.size.x >= 100.0 and hb.position.y > vp.y * 0.3, "%s, %s: big enough for a thumb (%.0f px) and down where the thumbs are" % [o, mode, hb.size.x])
+			print("      (%s)" % ", ".join(others.keys().map(func(k: String) -> String: return "%s %s" % [k, others[k]])))
+		# the score's feed full of long lines: the counter stays clear of it
+		Save.data.settings.steer_mode = "swipe"
+		hud.layout_pedals()
+		for i in 4:
+			hud.pop_feed("DRIFT RAZOR PASS +24,500", "hot", 24500)
+		await wait(0.5)
+		var feed := Rect2()
+		for c: Control in hud._feed.get_children():
+			feed = c.get_global_rect() if feed.size == Vector2.ZERO else feed.merge(c.get_global_rect())
+		var dpr := (hud._dr.panel as Control).get_global_rect()
+		check(not feed.intersects(dpr), "%s: the counter %s is clear of a full feed %s" % [o, dpr, feed])
+		# the banners that slide in from the right (a stage, a boss, the police) pass clear of it too
+		var old_bands := hud._bands.duplicate()   # (any still going from the run's start, before the tune was fitted)
+		hud.banner("I-10", "PORT HALDEN → ASHFORD · STAGE 1")
+		hud.banner("STAGE 2", "THE BOSS WAITS AHEAD")
+		await wait(0.4)
+		var bands := Rect2()
+		for b: Control in hud._bands:
+			if is_instance_valid(b) and not old_bands.has(b):
+				bands = b.get_global_rect() if bands.size == Vector2.ZERO else bands.merge(b.get_global_rect())
+		check(bands.size != Vector2.ZERO and not bands.intersects(dpr), "%s: the counter %s is clear of two banners %s" % [o, dpr, bands])
+		# (and of the handbrake button, in every steering method: a banner over it would hide it while it slides by)
+		var bhits := []
+		for mode in MODES:
+			Save.data.settings.steer_mode = mode
+			hud.layout_pedals()
+			await get_tree().process_frame
+			hud.banner("I-10", "PORT HALDEN → ASHFORD · STAGE 1")
+			hud.banner("STAGE 2", "THE BOSS WAITS AHEAD")
+			hud.banner("POLICE", "THEY ARE ON YOUR TAIL", "alert")
+			await wait(0.4)
+			var hbr := hud.handbrake.get_global_rect()
+			for b: Control in hud._bands.duplicate():
+				if is_instance_valid(b) and not old_bands.has(b):
+					if b.get_global_rect().intersects(hbr):
+						bhits.append("%s %s over %s" % [mode, b.get_global_rect(), hbr])
+					hud._bands.erase(b)
+					b.queue_free()
+		Save.data.settings.steer_mode = "swipe"
+		hud.layout_pedals()
+		check(bhits.is_empty(), "%s: three banners at once pass clear of the handbrake in every steering method%s" % [o, "" if bhits.is_empty() else " (%s)" % "; ".join(bhits)])
+		await wait(3.5)
+		# the pedal editor: it shows, it moves and it is saved, RESET puts it back
+		var home := hud.handbrake.position
+		hud.begin_pedal_edit()
+		check(hud.handbrake.visible, "%s: the pedal editor shows the handbrake to place" % o)
+		hud.handbrake.position = home + Vector2(-60.0, -80.0)
+		hud._store_pedal(hud.handbrake)
+		hud.end_pedal_edit()
+		var moved := hud.handbrake.position
+		check((Save.setting("hb_pos") as Array).size() == 2 and moved.distance_to(home + Vector2(-60.0, -80.0)) < 2.0, "%s: moved, it is saved where it was put" % o)
+		_game._on_act("pedal_reset", "")
+		check((Save.setting("hb_pos") as Array).is_empty() and hud.handbrake.position.distance_to(home) < 2.0, "%s: RESET puts it back" % o)
+	Save.data.settings.steer_mode = "swipe"
+	await orient("portrait")
+	hud.set_speedo_visible(false)
+	check(not hud._gear.visible, "in the cockpit view (no speedometer) the gear goes too: the dashboard has its own")
+	hud.set_speedo_visible(true)
+	check(hud._gear.visible, "and it comes back with the speedometer")
+
+	print("== the drift assist (Settings › Controls)")
+	check(Save.setting("drift_assist") == "full", "full by default")
+	_game.key_gas = true
+	_game._refresh_inputs()
+	for a in [["full", 1.0], ["light", 0.5], ["off", 0.0]]:
+		Save.data.settings.drift_assist = a[0]
+		await wait(0.25)
+		check(_game._drifting and _game._drift_used == a[1], "%s: the drift car gets %.1f" % [a[0], a[1]])
+	Save.data.settings.drift_assist = "full"
+	_game._on_act("toggle", "drift_assist")
+	var c1: String = Save.setting("drift_assist")
+	_game._on_act("toggle", "drift_assist")
+	var c2: String = Save.setting("drift_assist")
+	_game._on_act("toggle", "drift_assist")
+	check(c1 == "light" and c2 == "off" and Save.setting("drift_assist") == "full", "the button steps full, light, off and round again")
+	_game.key_gas = false
+	_game._refresh_inputs()
+
+	print("== scoring in the game")
+	_game.process_mode = Node.PROCESS_MODE_DISABLED   # (the game stands still while the test works its drift by hand)
+	var run = _game.run
+	var ds: DriftScore = run.ds
+	ds.lose()
+	slide(ds, 3.0, 25.0, 0.7)
+	_game.player.v = 25.0
+	var cash0: int = run.cash_pts
+	var score0: int = run.score
+	var combo0: int = run.combo
+	var car: Game.Vehicle = Game.Vehicle.new()
+	car.x = _game.player.x + 2.4
+	car.z = _game.player.z
+	var pv := ds.pts
+	_game._award("pass", car, 0.2)
+	check(ds.prox == 1 and ds.pts > pv + 100.0 and run.score == score0 and run.cash_pts == cash0, "a razor pass in a drift goes into the drift (+%.0f base points), not straight into the score" % (ds.pts - pv))
+	check(run.combo == combo0 + 2, "and links the run's combo as a razor pass does (+2)")
+	# a light rail kiss: the car slid gently into the rail on the right
+	var p = _game.player
+	var lives0: int = run.lives
+	var lim: float = Data.RAIL - HitShape.of(p.shape_id).x_reach(p.yaw).y
+	p.yaw = 0.05
+	p.course = 0.06
+	p.yaw_rate = 0.0
+	p.x = lim + 0.05
+	pv = ds.pts
+	check(_game._rail_kiss(1.0, lim) and run.lives == lives0 and absf(ds.pts - pv * 0.5) < 0.01 and ds.kisses == 1, "a light kiss of the rail (%.1f m/s into it) halves the drift and costs no life" % (p.v * sin(0.06)))
+	p.x = lim + 0.05
+	p.course = 0.35
+	p.yaw = 0.3
+	check(not _game._rail_kiss(1.0, lim), "a hard one (%.1f m/s into it) is not a kiss: the rail as always" % (p.v * sin(0.35)))
+	p.x = 0.0
+	p.yaw = 0.0
+	p.course = 0.0
+	# banked
+	slide(ds, 1.0, 25.0, 0.7)
+	cash0 = run.cash_pts
+	score0 = run.score
+	combo0 = run.combo
+	var stage0: int = run.stage_score
+	var bk := ds.bank()
+	_game._drift_bank(bk)
+	var links := clampi(int(float(bk.t) / 1.2), 0, 3)
+	var base := roundi(float(bk.total) * _game._mult() * float(run.mods.score))   # (the run's multiplier with the drift's links in it)
+	check(run.score - score0 == base * Data.DRIFT_SCORE and run.cash_pts - cash0 == base and run.stage_score - stage0 == base,
+		"banked: %d into the score (x%d), %d into the money and the stage's target (without it)" % [run.score - score0, Data.DRIFT_SCORE, run.cash_pts - cash0])
+	check(run.combo == combo0 + links and links == 3, "and a link in the run's combo for every 1.2 s it lasted (%d)" % links)
+	check(hud._dr_mode == "banked" and String(hud._dr.cap.text).ends_with("DRIFT") and String(hud._dr.pts.text).begins_with("+"), "the counter shows its grade (%s) and what it added (%s)" % [hud._dr.cap.text, hud._dr.pts.text])
+	# lost
+	slide(ds, 2.0, 25.0, 0.7)
+	score0 = run.score
+	run.invuln = 0.0
+	_game.process_mode = Node.PROCESS_MODE_INHERIT
+	_game._hit("TEST")
+	check(not ds.live() and run.score == score0 and hud._dr_mode == "lost" and hud._dr.cap.text == "DRIFT LOST", "a hit in a drift loses it: DRIFT LOST, nothing banked")
+	await wait(0.2)
+
+	print("== the drift chase camera")
+	_game.process_mode = Node.PROCESS_MODE_DISABLED
+	var cfg := Save.cam("chase")
+	run.drift = false
+	_game._dc_yaw = 0.0
+	_game._dc_yaw_v = 0.0
+	_game._dc_fov = 0.0
+	_game._dc_z = 0.0
+	_game._dc_z_v = 0.0
+	_game.shake = 0.0
+	p.v = 25.0
+	p.x = 0.0
+	p.yaw = 0.0
+	p.course = 0.0
+	_game.cam_x = 0.0
+	_game._update_camera(1.0 / 60.0, "chase")
+	var plain: Transform3D = _game.cam.global_transform
+	var plain_fov: float = _game.cam.fov
+	run.drift = true
+	_game.player_accel = 0.0
+	_game._update_camera(1.0 / 60.0, "chase")
+	check(_game.cam.global_transform.is_equal_approx(plain) and absf(_game.cam.fov - plain_fov) < 0.01, "driving straight it is the ordinary chase view")
+	# into a 40 degree drift and out of it again: how far and how quickly the view turns
+	var max_step := 0.0
+	var max_move := 0.0
+	var max_yaw := 0.0
+	var max_fov := 0.0
+	var prev: Transform3D = _game.cam.global_transform
+	var behind := true
+	for i in 240:
+		var into := i < 120
+		p.course = 0.12 if into else 0.0
+		p.yaw = (0.12 - 0.7) if into else 0.0
+		_game._update_camera(1.0 / 60.0, "chase")
+		var tr: Transform3D = _game.cam.global_transform
+		var y0 := atan2(-prev.basis.z.x, prev.basis.z.z)   # (the way it looks, + to the right of straight down the road)
+		var y1 := atan2(-tr.basis.z.x, tr.basis.z.z)
+		max_step = maxf(max_step, absf(y1 - y0))
+		max_move = maxf(max_move, tr.origin.distance_to(prev.origin))
+		max_yaw = maxf(max_yaw, absf(y1))
+		max_fov = maxf(max_fov, _game.cam.fov)
+		behind = behind and tr.origin.z > 0.0 and tr.origin.y > 2.0
+		prev = tr
+		if i == 119:
+			print("    in the drift: the view turned %.1f deg (the car's course %.1f, its nose %.1f), fov %.1f" % [rad_to_deg(y1), rad_to_deg(0.12), rad_to_deg(0.12 - 0.7), _game.cam.fov])
+			var share := (y1 - (0.12 - 0.7)) / 0.7   # (0 looking where the nose points, 1 down its course)
+			check(share > 0.7 and share <= 1.0, "in a drift it looks down the car's course, a little back towards its nose (%.0f%% of the way from the nose to the course)" % (share * 100.0))
+	check(max_yaw <= _game.DC_YAW_MAX + 0.001, "it never turns more than %.0f deg from the road (%.1f)" % [rad_to_deg(_game.DC_YAW_MAX), rad_to_deg(max_yaw)])
+	check(max_step < 0.012 and max_move < 0.25, "smoothly: at most %.2f deg and %.2f m a frame" % [rad_to_deg(max_step), max_move])
+	check(max_fov <= (float(cfg.fov) + 12.0 + _game.DC_FOV) + 0.01 and max_fov > plain_fov + 1.0, "the field of view opens a little with the drift (%.1f, %.1f straight)" % [max_fov, plain_fov])
+	check(behind, "always behind the car and above it")
+	check(absf(_game._dc_yaw) < 0.01 and _game.cam.global_transform.origin.distance_to(plain.origin) < 0.3, "back to the ordinary view after the drift")
+	# the screen-shake setting
+	Save.data.settings.shake = false
+	_game.shake = 1.0
+	_game._update_camera(1.0 / 60.0, "chase")
+	var s1: Transform3D = _game.cam.global_transform
+	_game._update_camera(0.0, "chase")
+	check(_game.cam.global_transform.is_equal_approx(s1), "screen shake off: no shake")
+	Save.data.settings.shake = true
+	_game.shake = 0.0
+	# the hood view looks a little into the drift
+	p.course = 0.1
+	p.yaw = 0.1 - 0.6
+	for i in 120:
+		_game._update_camera(1.0 / 60.0, "hood")
+	check(_game._dc_look < -0.1 and _game._dc_look >= -_game.DC_LOOK_MAX, "the hood view looks %.1f deg to the right of the nose, into the drift (the car goes 34 deg to the right of it)" % -rad_to_deg(_game._dc_look))
+	p.course = 0.0
+	p.yaw = 0.0
+	for i in 120:
+		_game._update_camera(1.0 / 60.0, "hood")
+	check(absf(_game._dc_look) < 0.01, "and straight ahead again after it")
+	_game._update_camera(1.0 / 60.0, "chase")
+	_game.process_mode = Node.PROCESS_MODE_INHERIT
+
+	# (the handbrake button reaches the car: a finger held on it at speed, a player's run with no test driver, the wheel
+	# turned)
+	var was_at: bool = _game.autotest
+	var pp = _game.player
+	var was_keys := [_game.key_gas, _game.key_right]
+	_game.autotest = false
+	_game.run.invuln = 5.0
+	_game.player.v = 25.0
+	_game.key_gas = true
+	_game.key_right = true
+	_game.touches[77] = {"role": "handbrake"}
+	_game._refresh_inputs()
+	var hb_seen := false
+	var hb_ang := 0.0
+	for i in 40:
+		await get_tree().process_frame
+		if i == 25:
+			_game.touches.erase(77)
+			_game._refresh_inputs()
+		if _game._drifting and bool(_game._drift_s.get("handbrake", false)):
+			hb_seen = true
+		hb_ang = maxf(hb_ang, absf(DriftModel.angle(_game.player)))
+	_game.key_gas = was_keys[0]
+	_game.key_right = was_keys[1]
+	_game.touches.clear()
+	_game._refresh_inputs()
+	_game.autotest = was_at
+	# (the car straight again, its drift state afresh and no drift chain going on)
+	pp.yaw = pp.course
+	pp.yaw_rate = 0.0
+	_game._drift_s = {}
+	_game.run.ds.lose()
+	hud.drift_lost()
+	check(hb_seen and hb_ang > deg_to_rad(10.0), "a finger on it at speed pulls the drift car's handbrake and the tail comes out (%.0f deg)" % rad_to_deg(hb_ang))
+
+	print("== the engine follows the drift car's drivetrain (the test driver drives, in drifts)")
+	run.invuln = 99.0
+	_game.godmode = true
+	_game.autotest = true
+	_game._drift_drive = true
+	var frames := 0
+	var same_gear := 0
+	var rpm_err := 0.0
+	var gears := {}
+	var smoke_on := 0
+	var drifted := 0
+	var until := Time.get_ticks_msec() + 25000
+	while Time.get_ticks_msec() < until and (drifted < 60 or frames < 600):
+		await get_tree().process_frame
+		if _game._drifting and not _game._drift_s.is_empty():
+			frames += 1
+			var s: Dictionary = _game._drift_s
+			if _game.sound.gear == int(s.gear):
+				same_gear += 1
+			gears[int(s.gear)] = true
+			rpm_err = maxf(rpm_err, absf(_game.sound.rpm - float(s.rpm)) / float(s.redline)) if not bool(s.limiter) else rpm_err
+			if _game.dsmoke.emitting:
+				smoke_on += 1
+			if absf(DriftModel.angle(p)) > 0.3:
+				drifted += 1
+	print("    %d frames, %d of them past 17 deg; gears %s; smoke on in %d" % [frames, drifted, gears.keys(), smoke_on])
+	check(frames > 200 and same_gear >= frames - 3, "the sound's gear is the drivetrain's (%d of %d frames)" % [same_gear, frames])
+	check(rpm_err < 0.08, "and its revs, off the limiter, within %.1f%% of the redline" % (rpm_err * 100.0))
+	check(drifted > 30 and smoke_on > 20, "the driver drifts, and the tyres smoke")
+	var with_d := 0
+	for f in _game.replay.frames:
+		if f.has("d"):
+			with_d += 1
+	check(with_d > 20, "the replay keeps the drift car's course, drivetrain and tyres (%d frames)" % with_d)
+	var live := [p.x, p.yaw, p.course, p.yaw_rate]
+	_game.autotest = false
+	_game._drift_drive = false
+	_game._pause()
+	live = [p.x, p.yaw, p.course, p.yaw_rate]
+	_game._open_replay()
+	await wait(1.5)
+	check(_game.state == _game.S.REPLAY and _game.sound.gear >= 1, "the replay plays")
+	_game._close_replay()
+	check(p.x == live[0] and p.yaw == live[1] and p.course == live[2] and p.yaw_rate == live[3], "after it the car is as it was, its drift angle too (%.1f deg)" % rad_to_deg(DriftModel.angle(p)))
+	_game._resume()
+	await wait(0.3)
+
+	print("== the tune taken off, and won from a boss")
+	# (a real slide going on as it is taken off: the test driver drifting, whose ordinary steering (when the tune is
+	# off) points the car's course where its nose points)
+	run.invuln = 99.0
+	_game.autotest = true
+	_game._drift_drive = true
+	var until_d := Time.get_ticks_msec() + 20000
+	while Time.get_ticks_msec() < until_d and not (_game._drifting and absf(DriftModel.angle(p)) > 0.5 and p.v > 14.0):
+		await get_tree().process_frame
+	var off_ang := absf(DriftModel.angle(p))
+	slide(ds, 1.0, 25.0, 0.7)
+	score0 = run.score
+	Save.data.settings.dev_drift = true
+	_game._on_act("toggle", "dev_drift")   # (on -> off: the run had it from the test, as from Settings › Dev)
+	check(not run.drift and run.score > score0 and not ds.live(), "Settings › Dev › Drift mode off mid-run: a drift going on is banked, the tune is off")
+	check(not hud.handbrake.visible and not hud._gear.visible, "the handbrake button and the gear go")
+	# (the car slid on as the drift car, off the gas, until it was straight: its nose and its course never jump)
+	var last := [p.yaw, p.course]
+	var jump := 0.0
+	var hand_f := 0
+	for i in 240:
+		await get_tree().process_frame
+		jump = maxf(jump, maxf(absf(p.yaw - last[0]), absf(p.course - last[1])))
+		last = [p.yaw, p.course]
+		if _game._drifting:
+			hand_f += 1
+		elif i > 10:
+			break
+	_game.autotest = false
+	_game._drift_drive = false
+	print("    taken off at %.0f deg: handed over after %d frames, the most the nose or the course moved in a frame %.2f deg" % [rad_to_deg(off_ang), hand_f, rad_to_deg(jump)])
+	check(off_ang > deg_to_rad(15.0) and jump < deg_to_rad(3.0), "taken off mid-slide, the car straightens before the ordinary steering takes it: no jump of its nose or course (%.2f deg a frame at most)" % rad_to_deg(jump))
+	await wait(0.3)
+	check(not _game._drifting, "the car is driven as ever")
+	_game._apply_boon("drift")
+	check(run.drift and hud.handbrake.visible and not hud._tip.visible, "the rare card fits it again (the how-to was seen already)")
+	_game._pause()
+	_game._on_act("quit", "")
+	_game.godmode = false

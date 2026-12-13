@@ -94,6 +94,8 @@ func _run() -> void:
 		var f := _car(e, c, v)
 		feats[c.id] = f
 		costs.append(f.cost)
+	print("== the drift tune's drivetrain on the limiter")
+	_drift_limiter(e)
 	print("== the loops")
 	_turbo_loops(e)
 	print("== every car apart from the others")
@@ -411,6 +413,42 @@ func _bright(x: PackedFloat32Array) -> float:
 		s += x[i] * x[i]
 		d += (x[i] - x[i - 1]) * (x[i] - x[i - 1])
 	return sqrt(d / maxf(s, 1e-20)) * RATE / TAU
+
+
+## The drift tune drives the engine by its drivetrain (drive_revs): held on the limiter, the drivetrain's revs bounce off
+## it (on the limiter a few frames, then just under it a few more). The sound must stay on its limiter through that
+## bounce (its own cut at its own steady rate, not on and off at the frame rate) with its revs held at the redline, and
+## come off it soon after a lift.
+func _drift_limiter(e: EngineAudio) -> void:
+	var c: Dictionary = {}
+	for row in Data.CARS:
+		if String(EngineAudio.new()._voice(row.engine).layout) != "ev":
+			c = row
+			break
+	e.set_car(c)
+	e._live = true
+	var red := e.redline
+	var dt := 1.0 / 60.0
+	var on := 0
+	var frames := 0
+	var rc_min := 1.0e9
+	var rpm_max := 0.0
+	for i in 150:
+		var hit := i % 6 < 3   # (the drivetrain: on its limiter 3 frames, then 5% under the redline 3 frames)
+		e.drive_revs(25.0, red if hit else red * 0.95, 3, 1.0, hit, true, dt)
+		if i >= 30:   # (after the change into third that the first frame makes)
+			frames += 1
+			on += 1 if e._lim_on else 0
+			rc_min = minf(rc_min, e._rc)
+			rpm_max = maxf(rpm_max, e.rpm)
+	var off_t := -1.0
+	for i in 30:
+		e.drive_revs(24.0, red * (0.9 - 0.01 * i), 3, 0.0, false, true, dt)
+		if not e._lim_on and off_t < 0.0:
+			off_t = float(i + 1) * dt
+	print("  %s: on its limiter in %d of %d frames of the drivetrain's bounce, revs held at %.1f%% of the redline or more (at most %.1f%%); off it %.2f s after a lift" % [c.id, on, frames, rc_min / red * 100.0, rpm_max / red * 100.0, off_t])
+	check(on == frames and rc_min >= red * 0.93 and rpm_max <= red * 1.001, "%s: held on the limiter by the drivetrain, the sound stays on its own limiter through the bounce, its revs at the redline" % c.id)
+	check(off_t > 0.0 and off_t <= 0.2, "%s: and comes off it within 0.2 s of a lift" % c.id)
 
 
 ## On the limiter: the sound's 5 ms level rises and falls at the limiter's rate, and that rhythm is most of its

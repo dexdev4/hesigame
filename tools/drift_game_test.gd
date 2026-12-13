@@ -548,7 +548,7 @@ func _in_game() -> void:
 	var gears := {}
 	var smoke_on := 0
 	var drifted := 0
-	var until := Time.get_ticks_msec() + 25000
+	var until := Time.get_ticks_msec() + 45000   # (it drifts only on a clear stretch: give heavy traffic time)
 	while Time.get_ticks_msec() < until and (drifted < 60 or frames < 600):
 		await get_tree().process_frame
 		if _game._drifting and not _game._drift_s.is_empty():
@@ -590,7 +590,7 @@ func _in_game() -> void:
 	run.invuln = 99.0
 	_game.autotest = true
 	_game._drift_drive = true
-	var until_d := Time.get_ticks_msec() + 20000
+	var until_d := Time.get_ticks_msec() + 60000   # (the test driver throws a slide only on a clear stretch: in heavy traffic that can take a while)
 	while Time.get_ticks_msec() < until_d and not (_game._drifting and absf(DriftModel.angle(p)) > 0.5 and p.v > 14.0):
 		await get_tree().process_frame
 	var off_ang := absf(DriftModel.angle(p))

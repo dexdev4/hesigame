@@ -359,6 +359,15 @@ func _initialize() -> void:
 			if i_old >= 0 and i_new < 0 and float(bb[i]) >= 15.0:
 				i_new = i
 		var sw: float = float(i_new - i_old) * lk.dt if i_old >= 0 and i_new >= 0 else 99.0
+		# (and 30 to 30: the swing as a whole, the arrival in the new slide included)
+		var j_old := -1
+		var j_new := -1
+		for i in bb.size():
+			if float(i) * lk.dt >= tl and float(bb[i]) <= -30.0 and j_new < 0:
+				j_old = i
+			if j_old >= 0 and j_new < 0 and float(bb[i]) >= 30.0:
+				j_new = i
+		var sw30: float = float(j_new - j_old) * lk.dt if j_old >= 0 and j_new >= 0 else 99.0
 		var held := _seg(lk, tl + 2.0, 5.0)
 		var pr := 0.0
 		for i in range(int(tl / lk.dt), bb.size()):
@@ -366,9 +375,11 @@ func _initialize() -> void:
 		var roll0 := _seg(lk, tl - 0.3, tl, "roll")
 		var roll1 := _seg(lk, tl + 1.7, tl + 2.0, "roll")
 		var dv := _seg(lk, tl - 0.2, tl, "v") - _seg(lk, tl + 1.8, tl + 2.0, "v")
-		swing[a] = {"sw": sw, "held": held, "pr": pr, "acc": lk.max_yacc, "roll": [roll0, roll1], "dv": dv, "spun": lk.spun}
-		print("  assist %.1f: from %.0f deg: 15 deg the other way %.2f s after leaving 15 deg, held at %.0f deg; peak yaw rate %.2f rad/s, acceleration %.1f rad/s²; roll %.1f -> %.1f deg; %.2f m/s lost; spun %s" % [
-			a, -_seg(lk, tl - 0.3, tl), sw, held, pr, lk.max_yacc, roll0, roll1, dv, lk.spun])
+		swing[a] = {"sw": sw, "sw30": sw30, "held": held, "pr": pr, "acc": lk.max_yacc, "roll": [roll0, roll1], "dv": dv, "spun": lk.spun}
+		print("  assist %.1f: from %.0f deg: 15 deg the other way %.2f s after leaving 15 deg (30 to 30 in %.2f s), held at %.0f deg; peak yaw rate %.2f rad/s, acceleration %.1f rad/s²; roll %.1f -> %.1f deg; %.2f m/s lost; spun %s" % [
+			a, -_seg(lk, tl - 0.3, tl), sw, sw30, held, pr, lk.max_yacc, roll0, roll1, dv, lk.spun])
+		if a >= 0.75:
+			_check(sw30 >= 0.4 and sw30 <= 1.0, "full assist: the swing carries its momentum into the new slide (30 degrees one way to 30 the other in 0.4 to 1.0 s, not eased in)")
 		_check(sw >= 0.25 and sw <= 1.3 and held >= 15.0 and not lk.spun, "assist %.1f: the link swings it into the other drift with its weight (15 to 15 degrees in 0.25 to 1.3 s) and holds it" % a)
 		_check(pr >= 1.2 and pr <= 3.5 and lk.max_yacc <= 10.0, "assist %.1f: the swing is the tyres' (peak yaw rate 1.2 to 3.5 rad/s, yaw acceleration at most 10 rad/s²)" % a)
 		_check(roll0 * roll1 < 0.0, "assist %.1f: the body rolls over to the other side with it" % a)

@@ -35,17 +35,19 @@ extends RefCounted
 ## The drift assist (`assist`: 1 full, 0.5 light, 0 off) is a driver's hands and foot, never a hand on the car: it acts
 ## only through the front wheels' angle (on the same rack, no faster) and the throttle (0 .. 1 under the GAS button), as
 ## an expert sitting in the car would. Off: the hand is the steering (cmd x the span: in grip a span that grows with the
-## grip and shrinks with speed, counter-steering a slide up to the full lock) and GAS is full throttle. Full: once the car
-## slides the virtual hands steer it: the front wheels point where the front of the car is going (the counter-steer a
-## driver's hands let the wheel find) and either side of that to bring the slip angle to the one the player asks for
-## (`aim`: the hand off, AIM_HOLD with GAS held; the hand into the slide, more; hard the other way, the same on the other
-## side, which swings the car over; GAS off, none: it straightens). The virtual foot, while GAS is held, feathers the
-## throttle to keep the rear wheels spinning enough to hold that angle (more throttle, more angle): it lifts while the car
-## swings across from one side to the other and comes back in to catch it; on the grip it keeps the rear tyres under their
-## grip (traction control) unless the player has just thrown the car. Light: the same hands slower and weaker, with the
-## player's own hand added on top and the side always the one the car slides to (so the hand does more of the work), and
-## the foot only easing the throttle once the angle runs well past the aim. Nothing here turns the car but the tyres:
-## s.assist_mz (the yaw moment from anything but the tyres and the air) is always 0.
+## grip and shrinks with speed, counter-steering a slide up to the full lock) and GAS is full throttle. Full: once the
+## car slides the virtual hands steer it: the front wheels point where the front of the car is going (the counter-steer
+## a driver's hands let the wheel find) and either side of that to bring the slip angle to the one the player asks for
+## (`aim`: the hand off, AIM_HOLD with GAS held; the hand into the slide, more; hard the other way, the same on the
+## other side, which swings the car over; GAS off, none: it straightens); a car coming round into a slide the player
+## asked for (thrown in, or swung over) they let carry its momentum all the way (SWING_K), a slide nobody asked for they
+## ease in. The virtual foot, while GAS is held, feathers the throttle to keep the rear wheels spinning enough to hold
+## that angle (more throttle, more angle): it lifts while the car swings across from one side to the other and comes
+## back in to catch it; on the grip it keeps the rear tyres under their grip (traction control) unless the player has
+## just thrown the car. Light: the same hands slower and weaker, with the player's own hand added on top and the side
+## always the one the car slides to (so the hand does more of the work), and the foot only easing the throttle once the
+## angle runs well past the aim. Nothing here turns the car but the tyres: s.assist_mz (the yaw moment from anything but
+## the tyres and the air) is always 0.
 
 const G := 9.81
 const MIN_V := 4.0          # m/s: slower than this the game drives the car as an ordinary one (SteerModel)
@@ -64,7 +66,7 @@ const ROLL_K := 0.0050      # rad of roll per m/s² sideways for a 0.53 m high c
 const PITCH_K := 0.0032     # rad of pitch per m/s² along (1.8 deg per g)
 const ROLL_W := 10.0        # rad/s: the body's roll frequency on its springs (1.6 Hz) ...
 const PITCH_W := 9.0        # ... and pitch frequency (1.4 Hz)
-const SUSP_Z := 0.85        # their damping (a share of critical)
+const SUSP_Z := 0.6         # their damping (a share of critical: the body settles a beat after each swing, on its springs)
 const ROLL_F := 0.55        # the share of the sideways load transfer the front axle takes (its anti-roll bar)
 const GEOM := 0.35          # the share of the load transfer that goes through the links at once; the rest goes through the springs
 
@@ -138,6 +140,11 @@ const HAND_D := 0.35        # rad of front-wheel angle (on top of the counter-st
 const HAND_K := 4.0         # off at no more than the rate the tyres can stop in time (HAND_ACC rad/s², and no more than
 const HAND_ACC := 5.0       # HAND_RATE)
 const HAND_RATE := 3.5
+const SWING_K := 8.0        # while the car comes round into a slide the player asked for (swung over from the other side,
+const SWING_ACC := 9.0      # or thrown in, once the handbrake is let go) the hands let it come at these instead, until it
+                            # is there (SWING_AT of the aim, or SWING_T s): quick, so the car carries its momentum through
+const SWING_AT := 0.9       # a swing and into the slide instead of being eased the last few degrees (a catch, a knock,
+const SWING_T := 1.2        # a slide nobody asked for: the slower HAND_K, HAND_ACC)
 const FRONT_SLIP := 0.2     # rad: the hands keep the front tyres within this of where the front of the car is going (a
                             # little past their peak): more lock only turns their force backwards ...
 const FRONT_SLIP_CATCH := 0.12   # ... and within this catching a slide that grows (the rear tyres do the rest: what the
@@ -173,7 +180,7 @@ enum {K_M, K_A, K_B, K_TW, K_H, K_IZ, K_MU, K_FZF, K_FZR, K_PK, K_XPK, K_IDLE, K
 	K_LIMDROP, K_BRAKE, K_GRIP, K_NG, K_V1, K_V2, K_V3, K_V4, K_V5, K_V6, K_COUNT}
 # indices of the dynamic state in s._x
 enum {X_PHI, X_DPHI, X_TH, X_DTH, X_AX, X_AY, X_C, X_LOCK, X_SHIFT, X_THS, X_BRK, X_GOFF, X_KICK, X_HBT, X_VL, X_LIM,
-	X_SINCE, X_GASP, X_SLT, X_KT, X_GON, X_GONP, X_EVC, X_FI, X_TT, X_PLAN, X_PLT, X_COUNT}
+	X_SINCE, X_GASP, X_SLT, X_KT, X_GON, X_GONP, X_EVC, X_FI, X_TT, X_PLAN, X_PLT, X_SW, X_SWT, X_COUNT}
 
 
 ## Works out the car's constants (once, and again when its stats change in the run: boons, wear).
@@ -254,6 +261,7 @@ static func _setup(s: Dictionary, st: Dictionary, wheelbase: float, length: floa
 		x[X_SLT] = 9.0
 		x[X_FI] = 0.5
 		x[X_PLT] = 9.0
+		x[X_SWT] = 9.0
 		s._x = x
 
 
@@ -346,6 +354,7 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 		x[X_SHIFT] = 0.0
 		x[X_FI] = 0.5
 		x[X_PLAN] = 0.0
+		x[X_SW] = 0.0
 	# the pedals
 	x[X_BRK] = move_toward(x[X_BRK], 1.0 if brk else 0.0, dt / 0.08)
 	var handbrake := hb and v > 3.0
@@ -469,6 +478,14 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 				x[X_PLT] += h
 			if x[X_PLAN] != 0.0 and (x[X_PLT] > PLAN_T or (x[X_PLAN] == s_car and absf(bp) > WANT_HI)):
 				x[X_PLAN] = 0.0
+			# (the car coming round into a slide asked for, full: swung over from the other side, or just thrown in)
+			x[X_SWT] += h
+			if full and x[X_PLAN] != 0.0 and x[X_PLAN] == -s_car:
+				x[X_SW] = x[X_PLAN]
+				x[X_SWT] = 0.0
+			elif full and thrown_now and not handbrake and s_car != 0.0 and x[X_SW] == 0.0 and x[X_SWT] > 1.0:
+				x[X_SW] = s_car
+				x[X_SWT] = 0.0
 			if x[X_PLAN] != 0.0:
 				side = x[X_PLAN]
 				mag += AIM_INTO * clampf((absf(cmd) - HAND_SWAP) / (1.0 - HAND_SWAP), 0.0, 1.0) if side == s_car and cmd * side > 0.0 else 0.0
@@ -492,7 +509,11 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 				# angle turns slower or faster than the rate that brings it to the aim (the light hands, off the gas, only
 				# the first: the counter-steer a loose grip on the wheel lets it find)
 				var e := bs - aim
-				var rate := -signf(e) * minf(minf(HAND_K * absf(e), sqrt(2.0 * HAND_ACC * absf(e))), HAND_RATE)
+				if x[X_SW] != 0.0 and (x[X_SWT] > SWING_T or gas_s < 0.5 or (-signf(bs) == x[X_SW] and absf(bs) > absf(aim) * SWING_AT)):
+					x[X_SW] = 0.0
+				var hk := SWING_K if x[X_SW] != 0.0 else HAND_K
+				var ha := SWING_ACC if x[X_SW] != 0.0 else HAND_ACC
+				var rate := -signf(e) * minf(minf(hk * absf(e), sqrt(2.0 * ha * absf(e))), HAND_RATE)
 				var corr := HAND_D * (dbeta - rate) * (1.0 if full else lerpf(LIGHT_D, 1.0, dmode))
 				var fs := FRONT_SLIP
 				if corr * bs > 0.0:

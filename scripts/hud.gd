@@ -3364,7 +3364,7 @@ func _build_settings() -> void:
 		b.add_theme_font_size_override("font_size", 24)
 		pr.add_child(b)
 	_group(pc, "Drift tune")
-	_option_row(pc, "drift_assist", "Drift assist", "With the drift tune fitted. Full: it counter-steers for you, holds the angle on the gas and keeps the car from spinning. Light: about 70% of that help, so more of the catch is yours. Off: the car is all yours.")
+	_option_row(pc, "drift_assist", "Drift assist", "With the drift tune fitted. Full: a driver's hands and foot ride along: they counter-steer, feather the gas to hold the angle you ask for and catch a spin. Light: slower, weaker hands with yours on top, and the gas is yours until the angle runs well past. Off: the car is all yours.")
 
 	# --- display and audio
 	var pd: VBoxContainer = pages.display

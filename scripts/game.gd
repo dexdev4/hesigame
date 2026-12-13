@@ -3477,7 +3477,7 @@ func _drift_fit(on: bool, mid_run := false) -> void:
 	if on and not Save.setting("drift_tip") and tut.is_empty():
 		Save.data.settings.drift_tip = true
 		Save.persist()
-		hud.drift_tip("Tap HANDBRAKE%s to throw the tail out, hold GAS to keep the angle and steer to aim where the car goes. Link drifts left and right to climb the multiplier, and slide close past cars and the rail for a bonus." % (
+		hud.drift_tip("Tap HANDBRAKE%s to throw the tail out and hold GAS to keep it out. Steer into the slide for more angle, hard the other way to swing it over, and lift off the GAS to straighten. Link drifts left and right to climb the multiplier, and slide close past cars and the rail for a bonus." % (
 			"" if OS.has_feature("mobile") else " (or Space)"))
 	elif not on:
 		hud.drift_tip_hide()

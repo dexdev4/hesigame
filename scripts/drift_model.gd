@@ -18,12 +18,16 @@ extends RefCounted
 ## low revs peaks low) and its power is the car's own; six gears (one for an electric car) share the top speed, and the
 ## engine's spinning mass counts against the wheels in each. A clutch joins them: locked, engine and wheels turn as one;
 ## slipping, it passes at most CLUTCH_CAP of the engine's torque. The automatic box changes up near the redline (on the
-## road's speed, not on wheelspin), down when the revs sag, drops to the gear for the power when the car is thrown into a
-## drift, and holds its gear through one. The limiter cuts at the redline (hard or soft, from the car). **The handbrake
+## road's speed, not on wheelspin), down when the revs sag; thrown into a drift it takes the gear whose redline the road
+## speed is just under (ENTRY_X; for a power-over one with a little more headroom, POWER_X, so the wheels can flare past
+## the road), and it holds that gear through the drift (no change up while sliding or while a power-over is asked for),
+## so a held drift keeps its speed. The limiter cuts at the redline (hard or soft, from the car). **The handbrake
 ## (hb)** locks the rear wheels and takes the clutch out while it is pulled, so the engine revs free and never stalls,
 ## and drops it back 0.08 s after it is let go; back on the gas within KICK_WINDOW of lifting, with the wheel turned or
-## in a drift, is a **clutch kick** (the clutch out for KICK_T while the engine flares, then dropped; taps on the gas
-## running straight are not). **The footbrake (brk)** brakes all four wheels, more at the front.
+## in a drift, is a **clutch kick** (the clutch out for KICK_T while the engine flares, then dropped). A kick is an entry:
+## taps on the gas running straight are not one, nor are taps in a drift already past KICK_BETA (that is a phone's way of
+## working the gas, and it stays the gas), nor a second one within KICK_GAP. **The footbrake (brk)** brakes all four
+## wheels, more at the front.
 ##
 ## The drift assist (`assist`: 1 full, 0.5 light, 0 off; the counter-steer, the line and the yaw help below scale with
 ## its square root, so the light one does 71% of the full one's, the easing of the power and the traction control with
@@ -88,7 +92,9 @@ const CLUTCH_CAP := 1.6     # the clutch holds this many times the engine's peak
 const SHIFT_T := 0.14       # s a gear change takes (the clutch out, the revs matched, the clutch in)
 const UP_X := 0.97          # it changes up at this share of the redline ...
 const DOWN_X := 0.45        # ... and down below this
-const ENTRY_X := 0.95       # thrown into a drift, it picks the lowest gear that keeps the revs under this share
+const ENTRY_X := 0.95       # thrown into a drift, it picks the lowest gear that keeps the revs at the road speed under
+                            # this share of the redline ...
+const POWER_X := 0.88       # ... and for a power-over (the wheel hard over on the gas), under this share
 const LIM_HARD := 0.95      # a hard limiter cuts until the revs fall to this share (a soft one: LIM_SOFT)
 const LIM_SOFT := 0.975
 const THR_TAU := 0.1        # s: the throttle opens and shuts this quickly
@@ -96,13 +102,18 @@ const HB_FORCE := 1.2       # the handbrake's hold on the rear wheels, in g of t
 const BRAKE_REAR := 0.32    # the footbrake's share on the rear wheels
 const KICK_WINDOW := 0.3    # s: back on the gas this soon after a lift is a clutch kick ...
 const KICK_T := 0.12        # ... the clutch held out this long while the engine flares, then dropped ...
-const KICK_HAND := 0.4      # ... with the wheel turned at least this far (or in a drift)
+const KICK_HAND := 0.4      # ... with the wheel turned at least this far (or in a drift) ...
+const KICK_BETA := 0.2      # ... and the car not already well sideways (rad: 11 degrees; a re-press of the gas in a held
+                            # drift is the gas, not a kick) ...
+const KICK_GAP := 0.6       # ... and not within this long (s) of the last one
 const CLUTCH_OUT := 0.03    # s the clutch takes to come out ...
 const CLUTCH_IN := 0.08     # ... and to go back in
 
 # ---------------------------------------------------------------- the drift assist (scaled by assist 0 .. 1)
 const ANG_HI := 0.72        # rad (41 degrees): the angle it holds with GAS held (less as the gas is feathered, none off it)
-const THR_SLOW := 0.3       # s: how quickly the angle it asks for follows the gas (twice as quickly off it)
+const THR_SLOW := 0.3       # s: how quickly the angle it asks for follows the gas (twice as quickly off it) ...
+const THR_TAP := 0.8        # ... but over a lift shorter than TAP_T this share of THR_SLOW: a phone's gas tapped half
+const TAP_T := 0.15         # the time asks for about half the angle, and a real lift still lets it go at once
 const LINE_G := 0.8         # in a slide the hand steers the line: full travel asks for a turn of this share of the grip
 const LINE_P := 0.5         # rad of front-wheel angle for each rad/s the line turns short of the turn asked for ...
 const LINE_I := 2.0         # ... and its integral (1/s), so the front wheels find the angle that holds it
@@ -141,7 +152,7 @@ enum {K_M, K_A, K_B, K_TW, K_H, K_IZ, K_MU, K_FZF, K_FZR, K_PK, K_XPK, K_IDLE, K
 	K_LIMDROP, K_BRAKE, K_GRIP, K_NG, K_V1, K_V2, K_V3, K_V4, K_V5, K_V6, K_COUNT}
 # indices of the dynamic state in s._x
 enum {X_PHI, X_DPHI, X_TH, X_DTH, X_AX, X_AY, X_C, X_LOCK, X_SHIFT, X_SHIFT_TO, X_THS, X_BRK, X_GOFF, X_KICK, X_HBT, X_VL, X_LIM,
-	X_SINCE, X_GASP, X_D, X_DT, X_SIDE, X_FLIP, X_YI, X_LI, X_SLT, X_HL, X_HR, X_COUNT}
+	X_SINCE, X_GASP, X_D, X_DT, X_SIDE, X_FLIP, X_YI, X_LI, X_SLT, X_HL, X_HR, X_KT, X_COUNT}
 
 
 ## Works out the car's constants (once, and again when its stats change in the run: boons, wear).
@@ -219,6 +230,7 @@ static func _setup(s: Dictionary, st: Dictionary, wheelbase: float, length: floa
 		x[X_GOFF] = 9.0
 		x[X_VL] = -1.0
 		x[X_SINCE] = 9.0
+		x[X_KT] = 9.0
 		s._x = x
 
 
@@ -307,13 +319,16 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 		x[X_SHIFT] = 0.0
 	# the pedals: the throttle follows GAS over a tenth of a second; the angle the assist asks for follows it more slowly
 	thr += ((1.0 if gas else 0.0) - thr) * (1.0 - exp(-dt / THR_TAU))
-	x[X_THS] += ((1.0 if gas else 0.0) - x[X_THS]) * (1.0 - exp(-dt / (THR_SLOW if gas else THR_SLOW * 0.5)))
+	x[X_THS] += ((1.0 if gas else 0.0) - x[X_THS]) * (1.0 - exp(-dt / (THR_SLOW if gas else THR_SLOW * (THR_TAP if x[X_GOFF] < TAP_T else 0.5))))
 	x[X_BRK] = move_toward(x[X_BRK], 1.0 if brk else 0.0, dt / 0.08)
 	var handbrake := hb and v > 3.0
 	x[X_HBT] = 0.0 if handbrake else x[X_HBT] + dt
 	# the clutch kick: back on the gas within a moment of lifting, at speed: the clutch stays out while the engine flares, then drops
-	if gas and x[X_GASP] < 0.5 and x[X_GOFF] < KICK_WINDOW and v > 8.0 and (absf(cmd) > KICK_HAND or x[X_D] > 0.5):
+	x[X_KT] += dt
+	if gas and x[X_GASP] < 0.5 and x[X_GOFF] < KICK_WINDOW and v > 8.0 and (absf(cmd) > KICK_HAND or x[X_D] > 0.5) \
+			and absf(beta) < KICK_BETA and x[X_KT] > KICK_GAP:
 		x[X_KICK] = KICK_T
+		x[X_KT] = 0.0
 	x[X_GOFF] = 0.0 if gas else x[X_GOFF] + dt
 	x[X_GASP] = 1.0 if gas else 0.0
 	x[X_KICK] = maxf(x[X_KICK] - dt, 0.0)
@@ -321,6 +336,7 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 	# over once the car runs straight again. Its side is where the tail is going; a flick (the hand hard against the drift,
 	# off the gas or on the handbrake) asks for the other.
 	var absb0 := absf(beta)
+	var was_drift := x[X_D] > 0.5
 	var power_ask := absf(cmd) > 0.7 and gas   # (power-over: armed; a drift once the rear lets go)
 	# a feint: the hand hard one way, then within FEINT_T hard the other on the gas (the weight swinging back throws the tail)
 	x[X_HL] = 0.0 if cmd <= -0.5 else x[X_HL] + dt
@@ -349,16 +365,19 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 	var sliding := absb0 > 0.12 or x[X_HBT] < 0.5
 	x[X_SLT] = 0.0 if sliding else x[X_SLT] + dt
 	x[X_SINCE] += dt
-	var thrown := x[X_HBT] < 0.4 or (brk and absf(cmd) > 0.5) or (power_ask and v > 8.0)
+	# (thrown in: an entry, not a flick or a re-press in a drift already going)
+	var thrown := not was_drift and (x[X_HBT] < 0.4 or (brk and absf(cmd) > 0.5) or (power_ask and v > 8.0) or x[X_KICK] > 0.0)
 	if x[X_SHIFT] <= 0.0 and (x[X_SINCE] > 0.4 or thrown):
 		var to := gear
 		var xr0 := rpm / red
 		var vg0 := k[K_V1 + gear - 1]   # (it changes up on the road's speed, not on wheelspin: spinning, it bounces off the limiter)
 		if thrown:
-			to = mini(gear, _gear_for(k, maxf(u, 0.0), ng, ENTRY_X))   # (thrown in: down to the gear for the power)
+			# (thrown in: to the gear whose redline the road speed is just under; asked for a power-over, one with the
+			# revs low enough to flare the wheels well past the road speed)
+			to = _gear_for(k, v, ng, POWER_X if power_ask and x[X_HBT] > 0.4 and not brk else ENTRY_X)
 		if to == gear and x[X_SINCE] > 0.4:
-			if gear < ng and minf(wr, u * 1.1) / vg0 >= UP_X and gas and x[X_SLT] > 1.0:
-				to = gear + 1   # (not in a slide, nor just after one: the gear is held through a drift)
+			if gear < ng and minf(wr, u * 1.1) / vg0 >= UP_X and gas and x[X_SLT] > 1.0 and not drift and not power_ask:
+				to = gear + 1   # (not in a slide, nor just after one, nor asked for a power-over: the gear is held through a drift)
 			elif gear > 1 and xr0 < (0.3 if x[X_SLT] < 1.0 else DOWN_X) and wr / k[K_V1 + gear - 2] < 0.9:
 				to = gear - 1
 		if to != gear:
@@ -425,9 +444,12 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 			# the assist in a slide: the front wheels follow where the front of the car is going (the counter-steer), and the
 			# hand steers the line: the front wheels turn either side of the counter-steer until the line turns as asked
 			var e_line := cmd * w_line - wc
-			li = clampf(li + LINE_I * e_line * h * wl, -LINE_IMAX, LINE_IMAX)
 			var e_ang := beta - (bt if drift else 0.0)
-			want = lerpf(want, front_dir + ANGLE_STEER * e_ang + LINE_P * e_line + li, wl)
+			var w_a := front_dir + ANGLE_STEER * e_ang + LINE_P * e_line
+			var li_n := clampf(li + LINE_I * e_line * h * wl, -LINE_IMAX, LINE_IMAX)
+			if absf(w_a + li_n) <= LOCK or absf(w_a + li_n) < absf(w_a + li) or x[X_FLIP] > 0.0:
+				li = li_n   # (not winding up against the lock in a held drift: a hand turned back is answered at once)
+			want = lerpf(want, w_a + li, wl)
 		else:
 			li = move_toward(li, 0.0, h)
 		steer = move_toward(steer, clampf(want, -LOCK, LOCK), STEER_RATE * h)

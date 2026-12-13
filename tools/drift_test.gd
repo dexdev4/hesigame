@@ -222,6 +222,14 @@ func _initialize() -> void:
 		var t20 := _first(r, 20.0, -1.0)
 		print("  %s at 25 m/s: 20 degrees after %.2f s, mean %.0f deg from 2 to 3.5 s, spun %s" % [kind, t20, -_seg(r, 2.0, 3.5), r.spun])
 		_check(t20 > 0.0 and t20 <= 1.5 and -_seg(r, 2.0, 3.5) >= 15.0 and not r.spun, "a %s entry slides it 20 degrees within 1.5 s on the side steered for and holds it" % kind)
+	# (a power-over: the wheel hard over on full gas for 1 s; the box finds a gear with room for the wheels to flare)
+	var po := func(t: float, c: Car, _s: Dictionary) -> Array: return [0.8, true, false, false] if t < 1.0 else [_player(c), true, false, false]
+	var po_s := _run("bruiser", 20.0, 3.5, po)
+	var po_w := _run("pulse", 30.0, 3.5, po)
+	var po_st := _first(po_s, 20.0, -1.0)
+	print("  power-over: bruiser at 20 m/s 20 degrees after %.2f s (mean %.0f from 2 to 3.5 s); pulse at 30 m/s at most %.0f deg" % [po_st, -_seg(po_s, 2.0, 3.5), rad_to_deg(po_w.max_beta)])
+	_check(po_st > 0.0 and po_st <= 1.5 and -_seg(po_s, 2.0, 3.5) >= 15.0 and not po_s.spun and po_w.max_beta < deg_to_rad(20.0),
+		"the wheel hard over on full gas powers a strong car into a drift at 20 m/s, and not a weak one at 30 m/s")
 
 	print("== the gas sets the angle (full assist, the hand holding the line)")
 	var duty := {}
@@ -244,9 +252,12 @@ func _initialize() -> void:
 	for into in [0.35, -0.35]:   # (the drift slides the car with beta < 0: its nose right of its line, turning right; into it is +)
 		var hand: float = into
 		var r := _run("pulse", 28.0, 4.5, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array: return [_player(c) if t < 3.0 else hand, true, false, false]), {"t0": 3.0})
-		line[into] = {"turn": (r.course - r.course0) / 1.5, "angle": -_seg(r, 0.5, 1.5), "spun": r.spun}
-	print("  0.35 into the drift: the line turns %.1f deg/s at %.0f deg; 0.35 out: %.1f deg/s at %.0f deg" % [line[0.35].turn, line[0.35].angle, line[-0.35].turn, line[-0.35].angle])
-	_check(absf(float(line[0.35].turn) - float(line[-0.35].turn)) >= 8.0, "the hand turns the line (at least 8 deg/s between in and out)")
+		line[into] = {"turn": (r.course - r.course0) / 1.5, "angle": -_seg(r, 0.5, 1.5), "spun": r.spun, "v": _mean(r.v)}
+	# (what the tyres must give to turn the line: the turn times the speed; on full gas the drift holds its speed, so the
+	# same sideways pull is fewer degrees a second than in a drift that bleeds speed)
+	var pull := absf(deg_to_rad(float(line[0.35].turn) - float(line[-0.35].turn))) * 0.5 * (float(line[0.35].v) + float(line[-0.35].v))
+	print("  0.35 into the drift: the line turns %.1f deg/s at %.0f deg; 0.35 out: %.1f deg/s at %.0f deg; at %.1f m/s that is %.2f m/s² between them" % [line[0.35].turn, line[0.35].angle, line[-0.35].turn, line[-0.35].angle, line[0.35].v, pull])
+	_check(pull >= 2.4, "the hand turns the line (at least 2.4 m/s² of sideways pull between in and out: 8 deg/s at 17 m/s)")
 	_check(line[0.35].angle >= 15.0 and line[-0.35].angle >= 15.0 and absf(float(line[0.35].angle) - float(line[-0.35].angle)) <= 12.0, "...while it keeps drifting at much the same angle")
 
 	print("== flicks and recovery")
@@ -314,6 +325,17 @@ func _initialize() -> void:
 	print("  a held drift: gears %s, %d changes, on the limiter %.0f%% of the time, wheels flaring %.0f%%" % [str(sd.gears.keys()), sd.changes, sd.lim / sd.time * 100.0, sd.flare / sd.time * 100.0])
 	_check(sd.changes == 0 and sd.gears.size() == 1, "the gear is held through a drift")
 	_check(sd.lim / sd.time >= 0.05 or sd.flare / sd.time >= 0.05, "the revs bounce off the limiter or flare with wheelspin in a drift")
+	print("  ... its speed %.1f m/s after the entry, %.1f m/s 9 s later" % [float(sd.v[0]), sd.v_end])
+	_check(sd.v_end >= 0.9 * float(sd.v[0]), "a held drift on full gas keeps its speed (the gear has the power to hold it)")
+	# (a phone's gas in a held drift: tapped on and off at 5 Hz, on 70% of the time; that is the gas, not a clutch kick, and
+	# the gear stays put. A kick still comes if the angle falls below KICK_BETA: that is a re-kick, an entry again)
+	var seen := {"cl": 1.0}
+	var tp := _run("pulse", 28.0, 7.0, _thrown(func(t: float, c: Car, s: Dictionary) -> Array:
+		if t > 2.0:
+			seen.cl = minf(seen.cl, float(s.clutch))
+		return [_player(c), t < 2.0 or fmod(t, 0.2) < 0.14, false, false]), {"t0": 1.0})
+	print("  gas tapped at 5 Hz (70%% on) in a held drift: the clutch at least %.2f, %d gear changes, mean %.0f deg" % [seen.cl, tp.changes, -_seg(tp, 3.0, 6.0)])
+	_check(seen.cl > 0.5 and tp.changes == 0 and -_seg(tp, 3.0, 6.0) >= 15.0, "gas taps in a held drift neither kick the clutch nor change gear, and it keeps drifting")
 	var hb := _run("pulse", 25.0, 1.0, func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.6, true, false, t < 0.5])
 	print("  the handbrake: the clutch down to %.2f, revs %.0f..%.0f" % [hb.clutch_hb, hb.rpm_min, hb.rpm_max])
 	_check(hb.clutch_hb < 0.1 and hb.rpm_min > hb.idle * 0.9, "the handbrake takes the clutch out (the engine revs free, it never stalls)")

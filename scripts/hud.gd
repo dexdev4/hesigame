@@ -3364,7 +3364,7 @@ func _build_settings() -> void:
 		b.add_theme_font_size_override("font_size", 24)
 		pr.add_child(b)
 	_group(pc, "Drift tune")
-	_option_row(pc, "drift_assist", "Drift assist", "With the drift tune fitted. Full: a driver's hands and foot ride along: they counter-steer and feather the gas to hold about 30 degrees (more with your hand into the slide), swing the car over when you steer hard the other way, and straighten it when you lift. Light: slower, weaker hands under yours that only hold the slide the car is in: swinging it over is your hand, a lift and a dab of the handbrake, and the gas is yours until the angle runs well past. Off: no help: the wheel and the gas are all yours, and so is catching a spin.")
+	_option_row(pc, "drift_assist", "Drift assist", "With the drift tune fitted. Full: a driver's hands and foot ride along: they counter-steer and feather the gas to hold about 30 degrees (more with your hand into the slide), swing the car over when you steer hard the other way (or by themselves, before an arc runs into the rail), and straighten it when you lift. A slide you did not throw it into (a quick lane change, a knock) they catch. Light: slower, weaker hands under yours that only hold the slide you threw it into: swinging it over is your hand, a lift and a dab of the handbrake, and the gas is yours until the angle runs well past. Off: no help: the wheel and the gas are all yours, and so is catching a spin.")
 
 	# --- display and audio
 	var pd: VBoxContainer = pages.display

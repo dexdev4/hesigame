@@ -464,6 +464,39 @@ func _in_game() -> void:
 	check(off_table.is_empty(), "tools/drift_test.gd's table of the axles is every car's model's%s" % ("" if off_table.is_empty() else " (not %s)" % ", ".join(off_table)))
 	var cg_d: float = _game._cg_ahead()
 	check(cg_d > ax.x + 0.35 * ax.y and cg_d < ax.x + 0.65 * ax.y, "it turns about its centre of mass, %.2f m ahead of the rear bumper (between the axles)" % cg_d)
+	# (what the game does to the drift car in a frame, worked by hand: the game stands still meanwhile)
+	var pl = _game.player
+	var keep: Array = [pl.x, pl.z, pl.yaw, pl.course, pl.yaw_rate, pl.v, _game._drifting]
+	_game._drifting = true
+	pl.yaw = 0.3
+	pl.course = 0.6
+	var cg0: Vector2 = _game._cg_of()
+	_game._bend_player(0.02, true)
+	var cg_moved: float = cg0.distance_to(_game._cg_of())
+	check(cg_moved < 0.000001 and absf(pl.yaw - 0.28) < 0.000001 and absf(pl.course - 0.58) < 0.000001,
+		"the road's bend turns the drift car's heading and course about its centre of mass (which moves %.6f m)" % cg_moved)
+	# (a blow in a slide: the body the blow works on moves as a rigid body does, its middle and every point of it with the
+	# centre of mass's velocity and the car's turn about it: the tail swinging out at the yaw rate times its distance)
+	pl.v = 25.0
+	pl.yaw_rate = 2.5
+	var bod = _game._body_of(pl)
+	var cgp: Vector2 = _game._cg_of()
+	var v_cg: Vector2 = Vector2(sin(pl.course), cos(pl.course)) * pl.v
+	var r_mid: Vector2 = bod.pos - cgp
+	var r_rb: Vector2 = Vector2(pl.x, pl.z) - cgp
+	var want_mid: Vector2 = v_cg + pl.yaw_rate * Vector2(r_mid.y, -r_mid.x)
+	var want_rb: Vector2 = v_cg + pl.yaw_rate * Vector2(r_rb.y, -r_rb.x)
+	var rb_err: float = bod.point_vel(Vector2(pl.x, pl.z)).distance_to(want_rb)
+	print("    a blow at 25 m/s turning at 2.5 rad/s: the rear bumper moves %.2f m/s across the course (the centre of mass %.2f m ahead of it), off by %.5f" % [
+		absf((want_rb - v_cg).length()), r_rb.length(), rb_err])
+	check(bod.vel.distance_to(want_mid) < 0.0001 and rb_err < 0.0001, "a blow in a slide meets the drift car's body as a rigid body: each point at the centre of mass's velocity plus the turn about it")
+	pl.x = keep[0]
+	pl.z = keep[1]
+	pl.yaw = keep[2]
+	pl.course = keep[3]
+	pl.yaw_rate = keep[4]
+	pl.v = keep[5]
+	_game._drifting = keep[6]
 
 	print("== scoring in the game")
 	_game.process_mode = Node.PROCESS_MODE_DISABLED   # (the game stands still while the test works its drift by hand)
@@ -723,6 +756,61 @@ func _in_game() -> void:
 	hud.drift_lost()
 	check(hb_seen and hb_ang > deg_to_rad(10.0), "a finger on it at speed pulls the drift car's handbrake and the tail comes out (%.0f deg)" % rad_to_deg(hb_ang))
 
+	print("== the full assist looks down the road")
+	# (a player's drift at the full assist, no test driver: thrown in to the right with the handbrake from left of the
+	# middle at 25 m/s, then hands off on the gas, on a clear road. The arc would carry it across into the right rail:
+	# before it does, the hands swing the car over, and the next arc turns it back)
+	var was_at2: bool = _game.autotest
+	var was_as: String = _game._test_assist
+	_game._test_assist = "full"
+	_game.autotest = false
+	run.invuln = 99.0
+	for i in range(_game.traffic.size() - 1, -1, -1):
+		var tc = _game.traffic[i]
+		if tc.z > pp.z - 60.0 and tc.z < pp.z + 300.0:
+			_game._retire(tc)
+			_game.traffic.remove_at(i)
+	pp.v = 25.0
+	pp.x = -2.0
+	pp.yaw = 0.0
+	pp.course = 0.0
+	pp.yaw_rate = 0.0
+	_game.target_x = pp.x
+	_game._drift_s = {}
+	_game.key_gas = true
+	_game.key_right = true
+	_game.touches[78] = {"role": "handbrake"}
+	_game._refresh_inputs()
+	var cg_far := 0.0
+	var rg_sides := {}
+	var t_rg: float = _game.t
+	var thrown_in := true
+	var until_rg := Time.get_ticks_msec() + 20000
+	while Time.get_ticks_msec() < until_rg and _game.t - t_rg < 5.0:
+		await get_tree().process_frame
+		if thrown_in and _game.t - t_rg > 0.3:
+			thrown_in = false
+			_game.touches.erase(78)
+			_game.key_right = false
+			_game._refresh_inputs()
+		var a_rg := DriftModel.angle(pp)
+		if absf(a_rg) > 0.3:
+			rg_sides[signf(a_rg)] = true
+		cg_far = maxf(cg_far, absf(_game._cg_of().x))
+	_game.key_gas = was_keys[0]
+	_game.key_right = was_keys[1]
+	_game.touches.clear()
+	_game._refresh_inputs()
+	_game.autotest = was_at2
+	_game._test_assist = was_as
+	pp.yaw = pp.course
+	pp.yaw_rate = 0.0
+	_game._drift_s = {}
+	_game.run.ds.lose()
+	hud.drift_lost()
+	print("    thrown in towards the right rail, then hands off on the gas: the centre of mass at most %.2f m from the middle of the road (the rail at %.1f); slid both ways: %s" % [cg_far, Data.RAIL, rg_sides.size() == 2])
+	check(rg_sides.size() == 2 and cg_far < 6.6, "a drift held hands off at the full assist is swung over before its arc carries the car into the rail")
+
 	print("== the engine follows the drift car's drivetrain (the test driver drives, in drifts)")
 	run.invuln = 99.0
 	_game.godmode = true
@@ -866,6 +954,48 @@ func _in_game() -> void:
 	check(p.x == live[0] and p.yaw == live[1] and p.course == live[2] and p.yaw_rate == live[3], "after it the car is as it was, its drift angle too (%.1f deg)" % rad_to_deg(DriftModel.angle(p)))
 	_game._resume()
 	await wait(0.3)
+
+	print("== spun round at a crawl")
+	# (sliding backwards at 6 m/s: below MIN_V the drift car stops on its brakes, is turned to face down the road and
+	# handed to the ordinary steering, never snapping round in a frame)
+	run.invuln = 99.0
+	p.v = 6.0
+	p.yaw = 2.6
+	p.course = 0.3
+	p.yaw_rate = 1.0
+	var spin_rate := 0.0
+	var yaw_was: float = p.yaw
+	var tt_was: float = _game.t
+	var handed := -1.0
+	var t_spin: float = _game.t
+	var until_s := Time.get_ticks_msec() + 15000
+	while Time.get_ticks_msec() < until_s:
+		await get_tree().process_frame
+		var h: float = _game.t - tt_was
+		if h > 0.0:
+			spin_rate = maxf(spin_rate, absf(wrapf(p.yaw - yaw_was, -PI, PI)) / h)
+		yaw_was = p.yaw
+		tt_was = _game.t
+		if not _game._drifting:
+			handed = _game.t - t_spin
+			break
+	print("    handed to the ordinary steering after %.2f s, facing %.1f deg off the road; the body turned at most %.1f rad/s" % [handed, rad_to_deg(p.yaw), spin_rate])
+	check(handed > 0.0 and absf(p.yaw) <= 0.7 and absf(p.course) <= 0.7 and spin_rate < 6.0,
+		"spun round at a crawl, the car stops and turns to face down the road before the ordinary steering takes it (at most %.1f rad/s, no snap)" % spin_rate)
+	# (and drives off again, the test driver on the gas: the drift car and the ordinary steering do not take turns at
+	# MIN_V, the car never getting going)
+	_game.autotest = true
+	_game._drift_drive = true
+	var t_off: float = _game.t
+	var off_in := -1.0
+	var until_o := Time.get_ticks_msec() + 20000
+	while Time.get_ticks_msec() < until_o and _game.t - t_off < 10.0:
+		await get_tree().process_frame
+		if p.v > 10.0:
+			off_in = _game.t - t_off
+			break
+	print("    and away again: past 10 m/s %.1f s after the hand-over" % off_in)
+	check(off_in > 0.0 and off_in < 4.0, "then it drives off again (past 10 m/s in %.1f s)" % off_in)
 
 	print("== the tune taken off, and won from a boss")
 	# (a real slide going on as it is taken off: the test driver drifting, whose ordinary steering (when the tune is

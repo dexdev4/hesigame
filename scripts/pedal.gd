@@ -70,6 +70,13 @@ func _draw() -> void:
 	var label: String = {"gas": "GAS", "brake": "BRAKE", "handbrake": "HANDBRAKE"}[kind]
 	var fs := 18
 	var tw := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	if kind == "handbrake":
+		# (it stands up over the road, not at the foot of the screen: a dark plate under its name, and an outline, so it
+		# reads over a bright road, the sky or the smoke)
+		_rounded(Rect2((s.x - tw) / 2.0 - 9.0, s.y + 4.0, tw + 18.0, 25.0), 9, Color(0.06, 0.07, 0.08, 0.78))
+		draw_string_outline(f, Vector2((s.x - tw) / 2.0, s.y + 22), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
+		draw_string(f, Vector2((s.x - tw) / 2.0, s.y + 22), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color("#f5b52e") if pressed else Color("#e4ece6"))
+		return
 	draw_string(f, Vector2((s.x - tw) / 2.0, s.y + 22), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color("#b5c4ba"))
 
 

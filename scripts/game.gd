@@ -2786,7 +2786,11 @@ func _update_player(dt: float) -> void:
 	var brk := (in_brake if live else ap_brake) if not autotest else ap_brake
 	var vr: float = player.v / st.top
 	# the drift tune: the car is a rear-drive drift car (DriftModel), which works out its own speed from the pedals
-	var drifting := run != null and run.drift and live and (not autotest or _drift_drive) and player.v >= DriftModel.MIN_V
+	if _dr_off > 0.0:
+		# the drift tune just taken off mid-slide (Settings › Dev): the drift car still drives, off the gas, until it has
+		# straightened (or DR_OFF has run out), so the ordinary steering takes over a car pointing where it goes
+		_dr_off = 0.0 if run == null or run.drift or absf(DriftModel.angle(player)) < 0.035 else _dr_off - dt
+	var drifting := run != null and (run.drift or _dr_off > 0.0) and live and (not autotest or _drift_drive) and player.v >= DriftModel.MIN_V
 	_drifting = drifting
 	var a := 0.0
 	if gas and not drifting:
@@ -2960,6 +2964,8 @@ func _drive_manual(dt: float, brk: bool, vr: float, cmd: float) -> void:
 ## the nose goes into its turn rate (the tyres and the assist take it from there).
 var _drift_s := {}
 var _drifting := false      # (the drift tune is driving the car this frame: _update_player)
+const DR_OFF := 1.5         # s: the most the drift car goes on driving once the tune is taken off mid-slide
+var _dr_off := 0.0          # (s of that left: _drift_fit, _update_player)
 var _drift_drive := false   # --drift-drive: the test driver drives the drift tune itself (_drift_autopilot), with drifts
 
 
@@ -2996,6 +3002,14 @@ func _drive_drift(dt: float, gas: bool, brk: bool) -> void:
 		player.yaw_rate += _yaw_kick
 		_yaw_kick = 0.0
 	_drift_used = _drift_assist()
+	if not run.drift:
+		# (the tune taken off mid-slide: off the gas and the handbrake, with the full assist, the car straightens itself;
+		# the test driver lets go of the wheel too)
+		gas = false
+		hb = false
+		_drift_used = 1.0
+		if autotest:
+			cmd = 0.0
 	DriftModel.drive(player, dt, st, player.l * 0.6, cmd, gas, brk, hb, _drift_used, _drift_s)
 	player.braking = brk and not bool(_drift_s.handbrake)
 	_feel_load = lerpf(_feel_load, clampf(float(_drift_s.slide) + absf(float(_drift_s.lat)) / maxf(float(st.grip), 1.0) * 0.5, 0.0, 1.3), minf(1.0, dt * 14.0))
@@ -3016,6 +3030,7 @@ func _drive_drift(dt: float, gas: bool, brk: bool) -> void:
 ## or when it has slowed right down.
 ## [steering, gas, footbrake, handbrake]
 const DD_X := 3.6       # m: it slides no further out than this
+const DD_RELINK := DriftModel.FLICK_GAP + 0.1   # s: with the full assist it flicks again no sooner than the model takes one
 var _dd_ph := 0         # 0 on the grip, 1 sliding, 2 straightening
 var _dd_t := 0.0        # s in the present phase (sliding: since the last throw or flick)
 var _dd_all := 0.0      # s since the first throw of these linked slides
@@ -3079,7 +3094,7 @@ func _drift_autopilot(dt: float) -> Array:
 			# (in: the handbrake with the wheel turned; linked: a touch of it with the wheel the other way)
 			return [_dd_side * (0.6 if _dd_flick else 0.8), true, false, true]
 		var out := (player.x - tx) * _dd_side   # (how far it has slid past its line the way this slide curves)
-		if _dd_t > 0.8 and (out > 0.8 or player.course * _dd_side > 0.1 or _dd_t > 2.0):
+		if _dd_t > (DD_RELINK if _dd_flick and _drift_used >= 0.75 else 0.8) and (out > 0.8 or player.course * _dd_side > 0.1 or _dd_t > 2.0):
 			_dd_side = -_dd_side
 			_dd_flick = true
 			_dd_t = 0.0
@@ -3208,8 +3223,7 @@ func _make_drift_smoke() -> CPUParticles3D:
 	var m := QuadMesh.new()
 	m.size = Vector2(3.0, 3.0)
 	p.mesh = m
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = _puff_texture()
+	var mat := StandardMaterial3D.new()   # (its puff texture is made when the tune is first fitted: _dsm_texture)
 	mat.vertex_color_use_as_albedo = true
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -3225,6 +3239,18 @@ func _make_drift_smoke() -> CPUParticles3D:
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # (a quad's shadow is a square: smoke casts none)
 	add_child(p)
 	return p
+
+
+## The smoke's puff texture, made the first time it is needed (the tune fitted, or a replay of it played), so that a
+## run without the tune never spends the 2.5 ms on it.
+var _dsm_tex := false
+
+
+func _dsm_texture() -> void:
+	if _dsm_tex:
+		return
+	_dsm_tex = true
+	(dsmoke.material_override as StandardMaterial3D).albedo_texture = _puff_texture()
 
 
 ## A soft, lumpy puff (64 x 64, made once): a round fall-off broken up by a little noise, lighter at the top.
@@ -3275,6 +3301,8 @@ func _drift_smoke(dens: float) -> void:
 	dsmoke.direction = vel.normalized()
 	dsmoke.initial_velocity_min = vel.length() * 0.95
 	dsmoke.initial_velocity_max = vel.length() * 1.05
+	if not _dsm_tex:
+		_dsm_texture()
 	dsmoke.emitting = true
 
 
@@ -3300,6 +3328,8 @@ func _drift_score(dt: float) -> void:
 			_drift_bank(ds.bank())
 		return
 	var ev := ds.step(dt, player.v, DriftModel.angle(player))
+	if float(ev.spun) >= 0.0:
+		_drift_lost(float(ev.spun), "SPUN OUT")
 	if ds.sliding:
 		# how close the car's outline (turned the way it points) is to the rail on either side
 		var reach := HitShape.of(player.shape_id).x_reach(player.yaw)
@@ -3332,15 +3362,19 @@ func _drift_bank(r: Dictionary) -> void:
 
 ## A hit or a crash in a drift: the chain is lost.
 func _drift_lose() -> void:
-	var lost := run.ds.lose()
+	_drift_lost(run.ds.lose(), "DRIFT LOST")
+
+
+## A chain lost (in a hit or a crash, or the car spun round: `word`), with what it would have banked (base points).
+func _drift_lost(lost: float, word: String) -> void:
 	if lost < 1.0:
-		hud.drift_lost()   # (a drift only just begun: nothing to say it lost)
+		hud.drift_lost(word)   # (a drift only just begun: nothing to say it lost)
 		return
-	_notify("DRIFT LOST", "bad")
-	hud.drift_lost()
+	_notify(word, "bad")
+	hud.drift_lost(word)
 	_vib(40)
 	if autotest:
-		print("[autotest] drift lost: %d base points" % roundi(lost))
+		print("[autotest] drift lost: %d base points (%s)" % [roundi(lost), word])
 
 
 ## A near miss, a razor pass, a truck skim or a close cut while drifting: its points, half as much again as on the grip,
@@ -3361,14 +3395,21 @@ func _drift_prox(base: float, label: String, combo: int) -> void:
 ## The drift tune fitted (at the start of a run with it, won from a boss, or Settings › Dev › Drift mode mid-run) or
 ## taken off (a drift going on is banked first): the drift car's state afresh, the handbrake button and the gear on
 ## the HUD, and the first time it is ever fitted, the how-to.
-func _drift_fit(on: bool) -> void:
+func _drift_fit(on: bool, mid_run := false) -> void:
 	if run == null:
 		return
 	if not on and run.ds.live():
 		_drift_bank(run.ds.bank())
+	# (taken off mid-run with the car sliding: the drift car hands over once it has straightened, _update_player; put
+	# back on before that, it carries on as it was)
+	var slide := mid_run and _drifting and absf(DriftModel.angle(player)) > 0.05 and player.v >= DriftModel.MIN_V
+	if not ((not on and slide) or (on and _dr_off > 0.0)):
+		_drift_s = _drift_state()
+	_dr_off = DR_OFF if not on and slide else 0.0
 	run.drift = on
-	_drift_s = _drift_state()
 	_drifting = false
+	if on:
+		_dsm_texture()
 	hud.set_drift(on)
 	_refresh_inputs()
 	if on and not Save.setting("drift_tip") and tut.is_empty():
@@ -6384,7 +6425,7 @@ func _on_act(action: String, arg: String) -> void:
 					if arg == "dev_drift" and run:  # (at once, in the run going on too; a drift tune won from a boss stays)
 						var want := bool(Save.setting("dev_drift")) or run.taken.has("drift") or _test_drift
 						if want != run.drift:
-							_drift_fit(want)
+							_drift_fit(want, true)
 			Save.persist()
 			hud.render_settings()
 		"dev":

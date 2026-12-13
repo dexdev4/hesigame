@@ -962,7 +962,7 @@ func set_play_visible(on: bool) -> void:
 func role_at(pos: Vector2) -> String:
 	if not play_layer.visible or on_tut_card(pos):
 		return "ui"
-	if _tip != null and _tip.visible and _tip.get_global_rect().has_point(pos):
+	if _tip != null and _tip.visible and (_tip.get_meta("ok") as Control).get_global_rect().grow(6.0).has_point(pos):
 		return "ui"
 	if gas.hit_rect().has_point(pos):
 		return "gas"
@@ -1452,13 +1452,30 @@ func banner(title: String, sub := "", kind := "info") -> void:
 		var dp: Control = _dr.panel
 		y0 = maxf(y0, dp.position.y + dp.size.y + 8.0)   # (under the drift counter, which stands in the same corner)
 	var y := y0 + slot * (sz.y + 6.0)
-	p.position = Vector2(vp.x, y)
+	# (it stops at the right edge; where the drift tune's handbrake button is there, it stops beside it instead and fades
+	# in and out there, so it never passes over the button)
+	var x_end := vp.x - sz.x
+	var x_from := vp.x
+	var x_out := vp.x + 8.0
+	if handbrake.visible:
+		var hr := handbrake.get_global_rect().grow(8.0)
+		hr.position -= play_layer.get_global_rect().position
+		if Rect2(Vector2(x_end, y), sz).intersects(hr):
+			x_end = hr.position.x - sz.x
+			x_from = x_end + 40.0
+			x_out = x_from
+			p.modulate.a = 0.0
+	p.position = Vector2(x_from, y)
 	_bands.append(p)
 	var hold := 1.7 + 0.03 * (title.length() + sub.length()) + (0.8 if kind == "alert" else 0.0)
 	var tw := p.create_tween()
-	tw.tween_property(p, "position:x", vp.x - sz.x, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(p, "position:x", x_end, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if p.modulate.a < 0.5:
+		tw.parallel().tween_property(p, "modulate:a", 1.0, 0.2)
 	tw.tween_interval(hold)
-	tw.tween_property(p, "position:x", vp.x + 8.0, 0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.tween_property(p, "position:x", x_out, 0.24).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	if x_out == x_from:
+		tw.parallel().tween_property(p, "modulate:a", 0.0, 0.2)
 	tw.tween_callback(func() -> void:
 		_bands.erase(p)
 		p.queue_free())
@@ -4489,14 +4506,14 @@ func drift_kiss() -> void:
 			_set_font_color(_dr.pts, AMBER))
 
 
-## The chain was lost (a hit, a crash): DRIFT LOST in red for a moment.
-func drift_lost() -> void:
+## The chain was lost (a hit, a crash: DRIFT LOST; a spin: SPUN OUT), in red for a moment.
+func drift_lost(word := "DRIFT LOST") -> void:
 	var p: Control = _dr.panel
 	if _dr_mode == "":
 		return
 	_dr_mode = "lost"
 	_dr_key = []
-	_dr.cap.text = "DRIFT LOST"
+	_dr.cap.text = word
 	_set_font_color(_dr.cap, TAIL)
 	_set_font_color(_dr.pts, Color(LINE, 0.45))
 	(_dr.style as StyleBoxFlat).border_color = TAIL
@@ -4536,8 +4553,9 @@ func set_drift(on: bool) -> void:
 	layout_pedals()
 
 
-## The drift tune's how-to, the first time it is fitted: a sign at the top like the tutorial's, for a few seconds (a tap
-## puts it away), with the handbrake button pulsing meanwhile.
+## The drift tune's how-to, the first time it is fitted: a sign at the top like the tutorial's (in landscape at the top
+## left, off the road ahead), for a few seconds, with the handbrake button pulsing meanwhile. GOT IT puts it away; a
+## finger anywhere else on it steers as it would without it (role_at).
 func drift_tip(text: String) -> void:
 	if _tip == null:
 		_tip = PanelContainer.new()
@@ -4548,10 +4566,9 @@ func drift_tip(text: String) -> void:
 		sb.expand_margin_top = 0
 		sb.expand_margin_bottom = 0
 		_tip.add_theme_stylebox_override("panel", sb)
-		_tip.anchor_left = 0.5
-		_tip.anchor_right = 0.5
-		_tip.mouse_filter = Control.MOUSE_FILTER_STOP
+		_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var v := VBoxContainer.new()
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		v.add_theme_constant_override("separation", 6)
 		_tip.add_child(v)
 		var eb := _eyebrow("Drift tune · how to drift")
@@ -4563,13 +4580,17 @@ func drift_tip(text: String) -> void:
 		ok.add_theme_font_size_override("font_size", 22)
 		ok.custom_minimum_size.y = 50
 		v.add_child(ok)
+		_tip.set_meta("ok", ok)
 		root.add_child(_tip)
 		root.move_child(_tip, play_layer.get_index() + 1)
 	var vp := get_viewport().get_visible_rect().size
-	var w := minf(vp.x - 40.0, 600.0)
-	_tip.offset_left = -w / 2.0
-	_tip.offset_right = w / 2.0
-	_tip.offset_top = (92.0 if vp.y > vp.x else 84.0) + _top_inset() + (60.0 if vp.y > vp.x else 0.0)
+	var tall := vp.y > vp.x
+	var w := minf(vp.x - 40.0, 600.0) if tall else minf(vp.x * 0.36, 480.0)
+	_tip.anchor_left = 0.5 if tall else 0.0
+	_tip.anchor_right = _tip.anchor_left
+	_tip.offset_left = -w / 2.0 if tall else 24.0
+	_tip.offset_right = _tip.offset_left + w
+	_tip.offset_top = (152.0 if tall else 84.0) + _top_inset()
 	_tip.offset_bottom = _tip.offset_top   # (as tall as what is in it)
 	var tl := _tip.get_meta("text") as Label
 	tl.custom_minimum_size.x = w - 32.0    # (so the text wraps to the card's width from the first frame)

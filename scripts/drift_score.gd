@@ -8,7 +8,9 @@ extends RefCounted
 ## less than GAP of running straight are one chain; a change of side in it (a transition) is a link. The chain has a
 ## multiplier that climbs in steps, x1 to x5 (`mult`): good sliding fills the meter to the next step (`fill`), over
 ## STEP_T seconds for each step, a link adds FLIP_STEP of a step and a pass close by (a proximity bonus) PROX_STEP. A
-## light kiss of the rail halves the chain and takes a step off; a hit loses it all (lose()). When the car has run
+## light kiss of the rail halves the chain and takes a step off; a hit loses it all (lose()), and so does a spin (the car
+## swung past SPUN: it is not drifting any more, it is going round; nothing more is scored until it runs straight, and
+## the sign of the angle turning over at the back is not a transition). When the car has run
 ## straight for GAP, or slowed under SPEED_MIN for that long, the chain ends and is banked: its points times its
 ## multiplier, with a grade word (bank()). The game puts that into the run's score (_add_score) with the drift tune's
 ## x100, and its money by the points without it, as every other score is.
@@ -34,6 +36,7 @@ const RAIL_RATE := 6.0       # base points a second sliding along the rail at a 
 const RAIL_NEAR := 1.2       # m: closer to the rail than this, sliding, is a proximity bonus
 const KISS_CUT := 0.5        # a light kiss of the rail keeps this share of the chain's points ...
 const KISS_GAP := 0.6        # ... and counts once in this long (a scrape along the rail is one kiss)
+const SPUN := 1.92           # rad (110 degrees): swung past this the car has spun, and the chain is lost
 # the grade words by what a chain banks (its points times its multiplier, base points)
 const GRADES := [[1000.0, "LEGENDARY DRIFT"], [450.0, "EPIC DRIFT"], [200.0, "GREAT DRIFT"], [75.0, "GOOD DRIFT"], [0.0, "DRIFT"]]
 
@@ -51,6 +54,7 @@ var kisses := 0       # light kisses of the rail in it
 var rail := 0.0       # how close it is sliding along the rail now (0 none .. 1 a hair's breadth), for the HUD
 var sliding := false  # it slid in the last step
 var _kiss_t := 9.0
+var _spun := false    # spun out: nothing is scored until the car runs straight again
 
 
 ## True while a chain is going on (sliding, or in the GAP after a slide).
@@ -81,16 +85,23 @@ static func rate(v: float, ang: float) -> float:
 
 
 ## One step of `dt` seconds with the car at speed `v` and drift angle `beta` (rad, + sliding to its right). Returns what
-## happened: {"up": the multiplier stepped up, "flip": a transition, "bank": a banked chain (bank()) or empty}.
+## happened: {"up": the multiplier stepped up, "flip": a transition, "bank": a banked chain (bank()) or empty, "spun":
+## the chain was lost in a spin (what it would have banked, base points; -1 if not)}.
 func step(dt: float, v: float, beta: float) -> Dictionary:
-	var ev := {"up": false, "flip": false, "bank": {}}
+	var ev := {"up": false, "flip": false, "bank": {}, "spun": -1.0}
 	_kiss_t += dt
 	var ang := absf(beta)
-	var q := quality(v, ang)
+	if ang > SPUN and not _spun:
+		_spun = true
+		if live():
+			ev.spun = lose()
+	elif _spun and ang < ANGLE_MIN:
+		_spun = false
+	var q := 0.0 if _spun else quality(v, ang)
 	sliding = q > 0.0
 	if sliding:
 		var s := 1 if beta > 0.0 else -1
-		if t > 0.0 and side != 0 and s != side:
+		if t > 0.0 and side != 0 and s != side and ang < PI * 0.5:
 			links += 1
 			ev.flip = true
 			_fill(FLIP_STEP, ev)

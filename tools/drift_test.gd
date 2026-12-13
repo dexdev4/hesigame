@@ -200,6 +200,96 @@ func _initialize() -> void:
 	print("  gas taps every 0.1 s at 28 m/s: biggest slide %.2f deg" % rad_to_deg(taps.max_beta))
 	_check(taps.max_beta < deg_to_rad(3.0), "taps on the gas without the wheel turned are not a clutch kick (it stays on the grip)")
 
+	print("== a phone's hands and feet that do not ask for a drift (full assist)")
+	# (lane changes on a phone's steering buttons, the game's ramp: 7/s in, 14/s back; right, a pause, left, on the gas)
+	var lane_peak := 0.0
+	var lane_worst := ""
+	for id in ["kestrel", "bruiser", "halcyon", "kingpin"]:
+		for v0 in [20.0, 27.0, 35.0]:
+			for pat in [[0.12, 0.15, 0.12], [0.2, 0.2, 0.15], [0.3, 0.1, 0.2], [0.12, 0.6, 0.12]]:
+				var btn := {"v": 0.0}
+				var lr := _run(id, v0, 3.5, func(t: float, _c: Car, _s: Dictionary) -> Array:
+					var want := 0.0
+					if t > 0.5 and t < 0.5 + pat[0]:
+						want = 1.0
+					elif t > 0.5 + pat[0] + pat[1] and t < 0.5 + pat[0] + pat[1] + pat[2]:
+						want = -1.0
+					btn.v = move_toward(btn.v, want, (7.0 if want != 0.0 else 14.0) / 60.0)
+					return [btn.v, true, false, false])
+				if lr.max_beta > lane_peak:
+					lane_peak = lr.max_beta
+					lane_worst = "%s at %.0f m/s, %s" % [id, v0, str(pat)]
+	print("  48 lane changes on the buttons on the gas: the biggest slide %.1f deg (%s)" % [rad_to_deg(lane_peak), lane_worst])
+	_check(lane_peak < deg_to_rad(10.0), "lane changes on a phone's buttons on the gas stay on the grip (no feint, no power-over)")
+	# (coasting to lose speed, then a swerve one way and back with the gas pressed again as it comes back: not a feint)
+	var cs := _run("pulse", 28.0, 4.0, func(t: float, _c: Car, _s: Dictionary) -> Array:
+		if t < 2.5:
+			return [-1.0 if t > 2.2 else 0.0, false, false, false]
+		return [1.0 if t < 2.8 else 0.0, true, false, false])
+	print("  a coast of 2.5 s, then the hand hard one way and back with the gas: biggest slide %.1f deg" % rad_to_deg(cs.max_beta))
+	_check(cs.max_beta < deg_to_rad(10.0), "a swerve back on the gas after a long coast is not a feint")
+	# (braking round traffic with the wheel turned, then the gas with the wheel straight; and a dab of the brake in a turn
+	# taken on the gas: neither is a braking entry)
+	var bs := _run("pulse", 27.0, 4.0, func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.8, false, true, false] if t < 0.5 else [0.0, true, false, false])
+	var bdab := _run("pulse", 27.0, 4.0, func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.8 if t < 1.2 else 0.0, true, t > 0.4 and t < 0.5, false])
+	print("  braking with the wheel turned, then the gas with it straight: %.1f deg; a 0.1 s dab of the brake in a turn on the gas: %.1f deg" % [rad_to_deg(bs.max_beta), rad_to_deg(bdab.max_beta)])
+	_check(bs.max_beta < deg_to_rad(10.0) and bdab.max_beta < deg_to_rad(10.0), "braking round traffic, or a dab of the brake in a turn, is not a braking entry")
+	# (a bend taken on the grip, the gas tapped to hold the speed as a phone's pedal does; then the gas held with a little
+	# wheel: nothing left over from the bend throws the car)
+	var gc := _run("pulse", 30.0, 6.0, func(t: float, c: Car, _s: Dictionary) -> Array:
+		if t < 4.0:
+			return [0.6, c.v < 30.0, false, false]
+		return [0.2, true, false, false])
+	print("  a bend on the grip with the gas tapped, then the gas held: biggest slide %.1f deg" % rad_to_deg(gc.max_beta))
+	_check(gc.max_beta < deg_to_rad(8.0), "gas taps through a bend on the grip are not a drift, and nothing is left over to throw it later")
+	# (a drift braked right down on the footbrake, then pulled away from on the gas with the wheel at 0.2; below MIN_V the
+	# game drives the car as an ordinary one and does not call drive(), as here)
+	var crawl := 0.0
+	for id in ["kingpin", "static"]:
+		var crow := _car(id)
+		var cst := CarStats.compute(crow)
+		var ccar := Car.new()
+		ccar.v = 20.0
+		var cs_s := DriftModel.state(cst, crow)
+		var ct := 0.0
+		var slow := false
+		while ct < 9.0:
+			var cin := [0.75, true, false, true] if ct < 0.35 else ([_player(ccar), true, false, false] if ct < 1.5 else [0.0, false, true, false])
+			slow = slow or (ct >= 1.5 and ccar.v < 6.0)
+			if slow:
+				cin = [0.2, true, false, false]
+			if ccar.v < DriftModel.MIN_V:
+				ccar.course = ccar.yaw
+				ccar.yaw_rate = 0.0
+				ccar.v += (3.0 if cin[1] else -8.0) / 60.0
+			else:
+				DriftModel.drive(ccar, 1.0 / 60.0, cst, ccar.l * 0.6, cin[0], cin[1], cin[2], cin[3], 1.0, cs_s)
+			if slow:
+				crawl = maxf(crawl, absf(DriftModel.angle(ccar)))
+			ct += 1.0 / 60.0
+	print("  a drift braked down to 6 m/s, then pulling away with the wheel at 0.2 (kingpin, static): biggest slide %.1f deg" % rad_to_deg(crawl))
+	_check(crawl < deg_to_rad(10.0), "a drift braked right down is over: pulling away does not throw it again")
+	# (the hand chasing the line from lock to lock in a drift, the gas tapped: flicks, but not one every swing)
+	var pd := _run("pulse", 22.0, 7.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array:
+		if t < 2.0:
+			return [_player(c), true, false, false]
+		return [1.0 if fmod(t - 2.0, 1.6) < 0.8 else -1.0, fmod(t, 0.2) < 0.1, false, false]), {"t0": 2.0})
+	var sides := 0
+	var last_side := 0.0
+	var t_side := -9.0
+	var gap := 99.0
+	var bb0: Array = pd.beta
+	for i in bb0.size():
+		var b := float(bb0[i])
+		if absf(b) > 15.0 and signf(b) != last_side:
+			if last_side != 0.0:
+				sides += 1
+				gap = minf(gap, float(i) / 60.0 - t_side)
+			last_side = signf(b)
+			t_side = float(i) / 60.0
+	print("  the hand lock to lock every 0.8 s for 5 s in a drift, the gas tapped at 5 Hz: %d changes of side past 15 degrees, at least %.2f s apart" % [sides, gap])
+	_check(gap >= 1.1, "a hand rocking from lock to lock does not swing the car from side to side every time (a flick at most every 1.3 s)")
+
 	print("== entries (full assist, then the hand holding the line)")
 	var entries := {
 		"handbrake": func(t: float, c: Car, _s: Dictionary) -> Array: return [0.75, true, false, true] if t < 0.35 else [_player(c), true, false, false],
@@ -242,6 +332,14 @@ func _initialize() -> void:
 	print("  angle at 100%% gas %.0f deg, tapped at 50%% %.0f, off %.0f" % [duty[1.0], duty[0.5], duty[0.0]])
 	_check(duty[1.0] > duty[0.5] + 8.0 and duty[0.5] >= 15.0, "more gas, more angle (and it still drifts at half)")
 	_check(duty[0.0] < 5.0, "off the gas the drift ends")
+	# (with the light assist too: the gas tapped half the time keeps the drift going, each tap after a real lift a kick)
+	var lt := {}
+	for id in ["pulse", "kestrel", "bruiser"]:
+		var r := _run(id, 28.0, 7.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array:
+			return [_player(c), t < 3.0 or fmod(t, 0.2) < 0.1, false, false]), {"a": 0.5})
+		lt[id] = -_seg(r, 5.0, 7.0)
+	print("  light assist, the gas tapped at 50%%: %s deg" % [lt.values().map(func(a): return "%.0f" % a)])
+	_check(lt.values().all(func(a): return a >= 10.0), "and with the light assist the gas tapped half the time still holds a drift (at least 10 deg)")
 	var lift := _run("pulse", 28.0, 5.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array: return [_player(c), t < 3.0, false, false]))
 	var half := _first({"beta": lift.beta.map(func(b): return -absf(float(b)))}, -0.5 * absf(_seg(lift, 2.8, 3.0)), 1.0, 3.0) - 3.0
 	print("  a lift from %.0f deg: halved after %.2f s" % [absf(_seg(lift, 2.8, 3.0)), half])
@@ -327,6 +425,9 @@ func _initialize() -> void:
 	_check(sd.lim / sd.time >= 0.05 or sd.flare / sd.time >= 0.05, "the revs bounce off the limiter or flare with wheelspin in a drift")
 	print("  ... its speed %.1f m/s after the entry, %.1f m/s 9 s later" % [float(sd.v[0]), sd.v_end])
 	_check(sd.v_end >= 0.9 * float(sd.v[0]), "a held drift on full gas keeps its speed (the gear has the power to hold it)")
+	var sde := _run("static", 27.0, 10.35, _thrown(pl), {"t0": 1.5})
+	print("  ... the electric car: %.1f m/s after the entry, %.1f m/s 9 s later" % [float(sde.v[0]), sde.v_end])
+	_check(sde.v_end <= 1.2 * float(sde.v[0]) and sde.v_end >= 0.9 * float(sde.v[0]), "an electric car's held drift keeps its speed too (its motor capped where a held gear would be)")
 	# (a phone's gas in a held drift: tapped on and off at 5 Hz, on 70% of the time; that is the gas, not a clutch kick, and
 	# the gear stays put. A kick still comes if the angle falls below KICK_BETA: that is a re-kick, an entry again)
 	var seen := {"cl": 1.0}

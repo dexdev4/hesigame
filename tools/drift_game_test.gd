@@ -619,9 +619,10 @@ func _in_game() -> void:
 	var calm := 9.0
 	var hb_was := false
 	var t_was: float = _game.t
+	var fast := 0        # (frames turning faster than 1.5 rad/s: it drives on till it has swung the car round hard a few times)
 	# (only frames recorded from here on: the last one before was recorded before the car was straightened above)
 	var rec_from: float = _game.replay.frames[-1].t if not _game.replay.frames.is_empty() else -1.0
-	while Time.get_ticks_msec() < until and (drifted < 60 or frames < 600 or flips < 2 or hb_in < 1):
+	while Time.get_ticks_msec() < until and (drifted < 60 or frames < 600 or flips < 2 or hb_in < 1 or fast < 12):
 		await get_tree().process_frame
 		if not _game.replay.frames.is_empty() and float(_game.replay.frames[-1].t) > rec_from and not rec.has(_game.replay.frames[-1].t):
 			rec[_game.replay.frames[-1].t] = [p.x, p.z, p.yaw, cg_of(p)]
@@ -636,6 +637,8 @@ func _in_game() -> void:
 			if hb_now and not hb_was and absf(ang) < 0.1 and side == 0.0:
 				hb_in += 1
 			hb_was = hb_now
+			if absf(p.yaw_rate) > 1.5:
+				fast += 1
 			if absf(ang) > 0.3:
 				if side != 0.0 and signf(ang) != side:
 					flips += 1
@@ -648,7 +651,8 @@ func _in_game() -> void:
 			if _game.sound.gear == int(s.gear):
 				same_gear += 1
 			gears[int(s.gear)] = true
-			rpm_err = maxf(rpm_err, absf(_game.sound.rpm - float(s.rpm)) / float(s.redline)) if not bool(s.limiter) else rpm_err
+			# (from the 10th frame: the first ones still carry the revs of the test's last section in the sound)
+			rpm_err = maxf(rpm_err, absf(_game.sound.rpm - float(s.rpm)) / float(s.redline)) if not bool(s.limiter) and frames > 10 else rpm_err
 			if _game.dsmoke.emitting:
 				smoke_on += 1
 			if absf(DriftModel.angle(p)) > 0.3:

@@ -3061,35 +3061,37 @@ func _cg_of() -> Vector2:
 	return Vector2(player.x + sin(player.yaw) * d, player.z + cos(player.yaw) * d)
 
 
-## The test driver with the drift tune (--drift-drive): it weaves down the road in linked drifts. When the road ahead is
-## clear it throws the car into a slide with the handbrake and holds it on the gas; a slide curves the way the nose
-## points, so once it has carried the car 0.8 m past its line (or turned it out, or after 2 s) it flicks the car over
-## to the other side with a touch of the handbrake, and so on for about five seconds; then it lifts, lets the car
-## straighten and drives on the grip before the next one. It steers the line, not the wheels: the hand asks the course
-## to turn back towards its line (in a slide the assist takes the hand as a turn of the line). It picks the lane with the
-## most room ahead (as the ordinary test driver does), slides no further out than the line between the two lanes on a
-## side (a car at 40 degrees is about 4.4 m wide), and gives a slide up when it heads for a rail, when traffic is close
-## or when it has slowed right down.
+## The test driver with the drift tune (--drift-drive): it drives as a player does, with the hand (hard over, or a
+## little either way) and the three pedals only, and the assist the settings give the car. On a clear stretch it throws
+## the car into a slide with the handbrake and the wheel hard over, then lets go of the wheel and stays on the gas: the
+## assist holds the slide. A slide carries the car across the road the way it turns, so it swings the car over before it
+## gets too far: once the path, run on DD_LEAD s, is DD_PAST m past its line, it puts the hand hard the other way and
+## lifts for a moment (with the light assist or none, a touch of the handbrake as well). It gives the slides up when a
+## run of them has lasted long enough, when the path heads for a rail, when traffic is close or when it has slowed right
+## down: it lifts and lets the car straighten, then drives on the grip before the next. Its line is the lane with the most
+## room ahead (picked as the ordinary test driver picks it), kept within DD_X of the middle of the road while it slides.
 ## [steering, gas, footbrake, handbrake]
-const DD_X := 3.6       # m: it slides no further out than this
-const DD_RELINK := DriftModel.FLICK_GAP + 0.1   # s: with the full assist it flicks again no sooner than the model takes one
-var _dd_ph := 0         # 0 on the grip, 1 sliding, 2 straightening
-var _dd_t := 0.0        # s in the present phase (sliding: since the last throw or flick)
+const DD_X := 1.8       # m: its line while sliding is no further out than this (the slides swing 3 to 4 m either side of it)
+const DD_LEAD := 1.0    # s: it looks this far along the path for when to swing over (a swing turns the path round in about that)
+const DD_PAST := 0.5    # m: ... and swings over once that is this far past the line
+const DD_RUN := 9.0     # s: a run of linked slides
+var _dd_ph := 0         # 0 on the grip, 1 throwing it in, 2 holding the slide, 3 swinging over, 4 straightening
+var _dd_t := 0.0        # s in the present phase
 var _dd_all := 0.0      # s since the first throw of these linked slides
-var _dd_flick := false  # (the present slide began with a flick)
-var _dd_side := 1.0     # the way the hand threw the present slide (its nose points, and its line curves, that way)
+var _dd_side := 1.0     # the way the present slide turns (+ right); on the grip, the way the next one will
+var _dd_gas := true
+var _dd_calm := 1.0     # s the car has run straight
 var _dd_look := 0.0
 var _dd_lane := 1
-var _dd_room := 300.0   # m ahead in the chosen lane
-var _dd_wide := 300.0   # m ahead in the 6.4 m a slide down the chosen line takes
-var _dd_gas := true
-var _dd_calm := 0.0     # s the car has run straight
+var _dd_room := 300.0   # m clear ahead in the chosen lane
+var _dd_wide := 300.0   # m clear ahead in the width a slide about the line sweeps
 
 
 func _drift_autopilot(dt: float) -> Array:
 	_dd_t += dt
 	_dd_all += dt
-	var px := _cg_of().x   # (it steers the car's path: where its centre of mass goes, not its tail swinging out)
+	var c := _cg_of()   # (it steers the car's path: where its centre of mass goes, not its tail swinging out)
+	var px := c.x
 	_dd_look -= dt
 	if _dd_look <= 0.0:
 		_dd_look = 0.3
@@ -3099,9 +3101,9 @@ func _drift_autopilot(dt: float) -> Array:
 			if l < 0 or l > 3:
 				continue
 			var d := 300.0
-			for c in traffic:
-				if absf(c.x - Data.LANES[l]) < 2.3 and c.z + c.l > player.z - (0.0 if l == cur else 5.0) and c.z < player.z + d:
-					d = maxf(-5.0, c.z - player.z)
+			for o in traffic:
+				if absf(o.x - Data.LANES[l]) < 2.3 and o.z + o.l > player.z - (0.0 if l == cur else 5.0) and o.z < player.z + d:
+					d = maxf(-5.0, o.z - player.z)
 			if l != cur:
 				d -= 10.0
 			if d > best_d:
@@ -3109,60 +3111,73 @@ func _drift_autopilot(dt: float) -> Array:
 				_dd_lane = l
 		_dd_room = best_d
 		_dd_wide = 300.0
-		for c in traffic:
-			if absf(c.x - clampf(Data.LANES[_dd_lane], -DD_X, DD_X)) < 3.2 and c.z + c.l > player.z - 3.0:
-				_dd_wide = minf(_dd_wide, maxf(-5.0, c.z - player.z))
+		for o in traffic:
+			if absf(o.x - clampf(Data.LANES[_dd_lane], -DD_X, DD_X)) < 3.3 and o.z + o.l > c.y - 4.0:
+				_dd_wide = minf(_dd_wide, maxf(-5.0, o.z - c.y))
 	var v := player.v
 	var ang := DriftModel.angle(player)
-	var sliding := _dd_ph == 1
-	_dd_calm = 0.0 if absf(ang) > 0.05 else _dd_calm + dt   # (straight this long: the slide is over for the assist too)
-	# the line: down the chosen lane (sliding, kept within DD_X of the middle)
-	var tx: float = Data.LANES[_dd_lane]
-	var txd := clampf(tx, -DD_X, DD_X)
-	if sliding:
-		tx = txd
-	# the course that brings it back to that line in a few seconds, and the hand that turns the course towards it
-	# (on the grip the hand's full travel is a turn of 1.6 of the tyres' grip; in a slide, of 0.8)
-	var want_c := clampf(-0.6 / maxf(v, 8.0) * (px - tx), -0.2, 0.2)
-	var turn := 1.3 * (want_c - player.course)
-	var hand := turn * maxf(v, 10.0) / ((0.8 if sliding or absf(ang) > 0.12 else 1.6) * float(st.grip))
+	var sliding := _dd_ph >= 1 and _dd_ph <= 3
+	_dd_calm = 0.0 if absf(ang) > 0.05 else _dd_calm + dt   # (straight this long: the slide is over)
+	# the line: down the chosen lane, kept within DD_X of the middle for the slides
+	var tl: float = Data.LANES[_dd_lane]
+	var tx := clampf(tl, -DD_X, DD_X)
+	var vx := v * sin(player.course)   # (the centre of mass's speed across the road)
 	var brake := _dd_room < 10.0 + v * 0.8
-	var x_ahead := px + v * sin(player.course) * 0.5   # (where it will be in half a second)
-	var clear := _dd_wide > (12.0 if sliding else 20.0) + v * 0.8 and not brake
-	if sliding and (absf(x_ahead) > 5.0 or not clear or v < 16.0 or (_dd_all > 4.5 and absf(px - tx) < 1.0) or _dd_all > 6.0):
-		_dd_ph = 2   # (heading for a rail or traffic, slowed right down, or enough: it lets the slide go)
+	var clear := _dd_wide > (10.0 if sliding else 14.0) + v * (0.8 if sliding else 1.0) and not brake
+	if sliding and (not clear or v < 15.0 or v > 33.0 or (_dd_all > DD_RUN and _dd_ph == 2) or _dd_all > DD_RUN + 3.0 or (_dd_ph >= 2 and absf(px + vx * 0.6) > 6.0 and px * vx > 0.0)):
+		_dd_ph = 4   # (traffic, slowed right down, enough, or heading for a rail even as it swings over: it lets the slide go)
 		_dd_t = 0.0
 	if _dd_ph == 1:
-		if _dd_t < (0.1 if _dd_flick else 0.3):
-			# (in: the handbrake with the wheel turned; linked: a touch of it with the wheel the other way)
-			return [_dd_side * (0.6 if _dd_flick else 0.8), true, false, true]
-		var out := (px - tx) * _dd_side   # (how far it has slid past its line the way this slide curves)
-		if _dd_t > (DD_RELINK if _dd_flick and _drift_used >= 0.75 else 0.8) and (out > 0.8 or player.course * _dd_side > 0.1 or _dd_t > 2.0):
-			_dd_side = -_dd_side
-			_dd_flick = true
-			_dd_t = 0.0
-			return [_dd_side * 0.6, true, false, true]
-		return [clampf(hand, -0.95, 0.95), true, false, false]
+		# (in: the handbrake with the wheel hard over, on the gas)
+		if _dd_t < 0.35:
+			return [_dd_side, true, false, _dd_t < 0.3]
+		_dd_ph = 2
+		_dd_t = 0.0
 	if _dd_ph == 2:
+		# (held: hands off the wheel, on the gas; then, once the slide has come round this way, over to the other side
+		# before it carries the car past its line; a slide that did not come round is thrown in again)
+		var past := (px + vx * DD_LEAD - tx) * _dd_side
+		var round := -ang * _dd_side > 0.25 or _dd_t > 1.2
+		if _dd_t > 0.9 and absf(ang) < 0.14:
+			_dd_side = signf(tx - px) if absf(tx - px) > 0.4 else -_dd_side
+			_dd_ph = 1
+			_dd_t = 0.0
+		elif round and (past > DD_PAST or player.course * _dd_side > 0.2 or _dd_t > 3.0):
+			_dd_side = -_dd_side
+			_dd_ph = 3
+			_dd_t = 0.0
+		else:
+			return [0.0, true, false, false]
+	if _dd_ph == 1:
+		return [_dd_side, true, false, true]
+	if _dd_ph == 3:
+		# (over: the hand hard the other way and a lift; with less assist a longer lift and a touch of the handbrake)
+		var light := _drift_used < 0.75
+		if _dd_t < (0.6 if light else 0.45):
+			return [_dd_side, _dd_t > (0.35 if light else 0.2), false, light and _dd_t < 0.15]
+		_dd_ph = 2
+		_dd_t = 0.0
+		return [0.0, true, false, false]
+	# on the grip: the course that brings it back to its line in a few seconds, and the hand that turns it so (its full
+	# travel is a turn of 1.6 of the tyres' grip), under 0.6 (more, on the gas, is a power-over)
+	var to := tx - _dd_side * 1.2 if clear else tl   # (it starts a slide from a little to the side it will cross from)
+	var want_c := clampf(-0.6 / maxf(v, 8.0) * (px - to), -0.2, 0.2)
+	var hand := clampf(1.3 * (want_c - player.course) * maxf(v, 10.0) / (1.6 * float(st.grip)), -0.6, 0.6)
+	if _dd_ph == 4:
 		if _dd_calm > 0.3:
 			_dd_ph = 0
 			_dd_t = 0.0
-		return [clampf(hand, -0.6, 0.6), false, brake, false]
-	# on the grip: the hand under 0.7 on the gas (more is a power-over), and the gas only once a slide is over (the
-	# assist holds a slide on the gas)
-	if _dd_t > 1.0 and v > 26.0 and clear and absf(px - txd) < 1.0 and absf(player.course) < 0.08 and _dd_calm > 0.3:
+		return [hand, false, brake, false]
+	if _dd_t > 1.0 and v > 24.0 and clear and absf(px - to) < 0.6 and absf(player.course) < 0.06 and _dd_calm > 0.3:
 		_dd_ph = 1
 		_dd_t = 0.0
 		_dd_all = 0.0
-		_dd_flick = false
-		# (a slide curves its way: towards the line if it is off it, else the other way from last time)
-		_dd_side = signf(txd - px) if absf(txd - px) > 0.4 else -_dd_side
-		return [_dd_side * 0.8, true, false, true]
+		return [_dd_side, true, false, true]
 	if v > 30.0 or brake or _dd_calm < 0.3:
 		_dd_gas = false
 	elif v < 28.0:
 		_dd_gas = true   # (between the two it keeps its foot as it was)
-	return [clampf(hand, -0.6, 0.6), _dd_gas, brake, false]
+	return [hand, _dd_gas, brake, false]
 
 
 ## The drift tune's sliding tyres: black marks on the road from the rear wheels, smoke off them and their squeal,

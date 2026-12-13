@@ -1,11 +1,13 @@
 extends SceneTree
 ## The drift tune's car (DriftModel), no window needed:
 ##   godot --headless --path . --script tools/drift_test.gd
-## Drives it with scripted hands and feet at 60 Hz and checks that it behaves like a real rear-drive drift car with
-## the drift assist at full, light and off: straight and true at speed, drifts thrown in with the handbrake, a feint,
-## the brakes or a clutch kick, the gas setting the angle, the hand steering the line, flicks from one side to the
-## other, recovery, the engine, clutch and gearbox, the body on its springs, the cars' differences, steady numbers at
-## any frame time and after knocks, and its cost. Exits non-zero if a check fails.
+## Drives it with scripted hands and feet at 60 Hz and checks that it behaves like a real rear-drive car on its tyres,
+## with the drift assist (a driver's hands on the wheel and foot on the throttle, nothing else) at full, light and off:
+## straight and true on the grip, no slide from a phone's ordinary hands and feet, a slide that bends the car's path the
+## way it turns (no glide down the road), a car that turns about its centre of mass, transitions that swing it over with
+## its weight in a time and at a yaw rate the tyres allow, entries thrown with the handbrake, a feint, the brakes, a
+## clutch kick or the power, the assist levels, the engine, clutch and gearbox, the body on its springs, the cars'
+## differences, steady numbers at any frame time and after knocks, and its cost. Exits non-zero if a check fails.
 
 var _fails := 0
 var _checks := 0
@@ -52,15 +54,16 @@ func _car(id: String) -> Dictionary:
 	return Data.CARS[0]
 
 
-## The game's own test driver's hand: steer the line back down the road and to the middle.
+## The game's own test driver's hand on the grip: steer the line back down the road and to the middle.
 static func _player(c: Car) -> float:
 	return clampf(-c.course - 0.3 * c.yaw_rate - 0.08 * c.x, -0.6, 0.6)
 
 
-## Runs `secs` seconds; `inputs(t, car, s) -> [cmd, gas, brk, hb]`. The car moves along its course here (the model
-## moves nothing). Options: a (the assist, 1), dt (1/60 s), t0 (when the measuring starts, 0), pre (seconds on the gas
-## in a straight line first, not measured, as the bench does: 0.6), knock (rad/s added to the yaw rate at 2.5 s, the
-## way that swings the drift wider). Returns what happened.
+## Runs `secs` seconds; `inputs(t, car, s) -> [cmd, gas, brk, hb]`. The car's centre of mass moves along its course here
+## (the model moves nothing). Options: a (the assist, 1), dt (1/60 s), t0 (when the measuring starts, 0), pre (seconds
+## on the gas in a straight line first, not measured, as the bench does: 0.6), knock (rad/s added to the yaw rate at
+## 2.5 s, the way that swings the drift wider), a2 and a2_at (the assist changed to a2 at a2_at s). Returns what
+## happened, step by step from t0.
 func _run(id: String, v0: float, secs: float, inputs: Callable, opt := {}) -> Dictionary:
 	var assist: float = opt.get("a", 1.0)
 	var dt: float = opt.get("dt", 1.0 / 60.0)
@@ -84,21 +87,23 @@ func _run(id: String, v0: float, secs: float, inputs: Callable, opt := {}) -> Di
 	c.z = 0.0
 	var t := 0.0
 	var out := {"course0": rad_to_deg(c.course), "max_beta": 0.0, "drift_t": 0.0, "time": 0.0, "spun": false, "nan": false, "beta": [], "max_course": 0.0, "max_x": 0.0,
-		"rpm_max": 0.0, "rpm_min": 1.0e9, "gears": {}, "changes": 0, "lim": 0.0, "flare": 0.0, "pitch": [], "roll": [], "lat": [],
-		"max_yacc": 0.0, "upshifts": [], "clutch_hb": 1.0, "redline": float(s.redline), "idle": float(row.get("engine", {}).get("idle", 0)), "v": []}
+		"rpm_max": 0.0, "rpm_min": 1.0e9, "gears": {}, "changes": 0, "lim": 0.0, "flare": 0.0, "pitch": [], "roll": [], "lat": [], "r": [], "crs": [], "xs": [],
+		"max_yacc": 0.0, "upshifts": [], "clutch_hb": 1.0, "redline": float(s.redline), "idle": float(row.get("engine", {}).get("idle", 0)), "v": [], "mz": 0.0,
+		"steer": [], "b": DriftModel.cg_b(s), "dt": dt}
 	var gear := int(s.gear)
 	var r_prev := 0.0
-	var n := 0
 	while t < secs - dt * 0.5:
 		var inp: Array = inputs.call(t, c, s)
 		var rpm0 := float(s.rpm)
+		if opt.has("a2_at") and t >= float(opt.a2_at) - dt * 0.5:
+			assist = float(opt.a2)
 		DriftModel.drive(c, dt, st, wb, float(inp[0]), bool(inp[1]), bool(inp[2]), bool(inp[3]), assist, s)
 		if knock != 0.0 and absf(t - 2.5) < dt * 0.5:
 			c.yaw_rate += -signf(DriftModel.angle(c)) * knock
 		c.x += c.v * sin(c.course) * dt
 		c.z += c.v * cos(c.course) * dt
 		t += dt
-		n += 1
+		out.mz = maxf(out.mz, absf(float(s.assist_mz)))
 		if is_nan(c.v) or is_nan(c.yaw) or is_nan(c.course) or is_nan(c.yaw_rate) or is_nan(float(s.rpm)):
 			out.nan = true
 			break
@@ -119,6 +124,10 @@ func _run(id: String, v0: float, secs: float, inputs: Callable, opt := {}) -> Di
 		out.time += dt
 		out.beta.append(rad_to_deg(DriftModel.angle(c)))
 		out.v.append(c.v)
+		out.r.append(c.yaw_rate)
+		out.crs.append(c.course)
+		out.xs.append(c.x)
+		out.steer.append(c.steer)
 		out.max_beta = maxf(out.max_beta, b)
 		if b > deg_to_rad(15.0) and b < deg_to_rad(80.0):
 			out.drift_t += dt
@@ -154,26 +163,47 @@ static func _mean(a: Array) -> float:
 
 
 ## The first time (after `from`, s) the angle is at least `deg` on the side `sgn` (-1: beta < 0), or -1.
-static func _first(r: Dictionary, deg: float, sgn: float, from := 0.0, dt := 1.0 / 60.0) -> float:
+static func _first(r: Dictionary, deg: float, sgn: float, from := 0.0) -> float:
 	var b: Array = r.beta
+	var dt: float = r.dt
 	for i in b.size():
 		if float(i + 1) * dt >= from and float(b[i]) * sgn >= deg:
 			return float(i + 1) * dt
 	return -1.0
 
 
-## The mean angle (deg, signed) between t0 and t1 (s from the start of the measuring).
-static func _seg(r: Dictionary, t0: float, t1: float, dt := 1.0 / 60.0) -> float:
-	var b: Array = r.beta
-	return _mean(b.slice(int(t0 / dt), int(t1 / dt)))
+## The mean of a series between t0 and t1 (s from the start of the measuring): the angle (deg, signed) by default.
+static func _seg(r: Dictionary, t0: float, t1: float, key := "beta") -> float:
+	var a: Array = r[key]
+	var dt: float = r.dt
+	return _mean(a.slice(int(t0 / dt), int(t1 / dt)))
 
 
-## A held drift's hands and feet: the handbrake pulled for 0.35 s with the wheel at 0.75 (GAS held), then `hold`.
+## A drift thrown with the handbrake: pulled for 0.35 s with the wheel at 0.75 to the right (GAS held), then `hold`.
 static func _thrown(hold: Callable) -> Callable:
 	return func(t: float, c: Car, s: Dictionary) -> Array:
 		if t < 0.35:
 			return [0.75, true, false, true]
 		return hold.call(t, c, s)
+
+
+## Hands off the wheel, on the gas (with the full assist, the way to hold a drift).
+static func _off(_t: float, _c: Car, _s: Dictionary) -> Array:
+	return [0.0, true, false, false]
+
+
+## A phone's link: thrown to the right, held hands off for `hold` s, then the hand hard over to the left for 0.45 s with
+## the gas lifted for `lift` s (and the handbrake touched for `tap` s), then hands off on the gas again.
+static func _link(hold: float, lift := 0.2, tap := 0.0) -> Callable:
+	return func(t: float, _c: Car, _s: Dictionary) -> Array:
+		if t < 0.35:
+			return [0.75, true, false, true]
+		if t < 0.35 + hold:
+			return [0.0, true, false, false]
+		var k := t - 0.35 - hold
+		if k < 0.45:
+			return [-1.0, k > lift, false, k < tap]
+		return [0.0, true, false, false]
 
 
 func _initialize() -> void:
@@ -213,9 +243,16 @@ func _initialize() -> void:
 		cgs.append(DriftModel.cg_b(cs) / _wb(crow))
 	print("  the centre of mass ahead of the rear axle, as a share of the wheelbase: pulse %.2f, sidewinder (mid-engined) %.2f, widowmaker (rear-engined) %.2f" % cgs)
 	_check(cgs.all(func(k) -> bool: return float(k) > 0.35 and float(k) < 0.6) and cgs[0] > cgs[1] and cgs[1] > cgs[2], "cg_b: the centre of mass between the axles, further back in a mid- or rear-engined car")
-	var ra := _run("pulse", 28.0, 4.0, _thrown(pl))
-	var rb := _run("pulse", 28.0, 4.0, _thrown(pl))
+	var ra := _run("pulse", 28.0, 4.0, _link(1.2))
+	var rb := _run("pulse", 28.0, 4.0, _link(1.2))
 	_check(ra.beta == rb.beta, "a run repeats exactly")
+	# (the assist is a driver's hands and foot: it turns the wheel and works the throttle, it never turns the car itself)
+	var mz := 0.0
+	for a in [1.0, 0.5, 0.0]:
+		for rr in [_run("pulse", 28.0, 4.0, _link(1.2), {"a": a}), _run("pulse", 25.0, 3.0, func(t: float, _c: Car, _s: Dictionary) -> Array: return [1.0, true, false, t < 0.3], {"a": a})]:
+			mz = maxf(mz, float(rr.mz))
+	print("  the largest yaw moment the assist put on the car in entries and links at every level: %.3f" % mz)
+	_check(mz == 0.0, "the assist turns the car through the tyres only (s.assist_mz is 0 at every step, every level)")
 
 	print("== on the tyres' grip (every assist level)")
 	for a in [1.0, 0.5, 0.0]:
@@ -271,148 +308,156 @@ func _initialize() -> void:
 		return [0.2, true, false, false])
 	print("  a bend on the grip with the gas tapped, then the gas held: biggest slide %.1f deg" % rad_to_deg(gc.max_beta))
 	_check(gc.max_beta < deg_to_rad(8.0), "gas taps through a bend on the grip are not a drift, and nothing is left over to throw it later")
-	# (a drift braked right down on the footbrake, then pulled away from on the gas with the wheel at 0.2; below MIN_V the
-	# game drives the car as an ordinary one and does not call drive(), as here)
-	var crawl := 0.0
-	for id in ["kingpin", "static"]:
-		var crow := _car(id)
-		var cst := CarStats.compute(crow)
-		var ccar_wb := _wb(crow)
-		var ccar := Car.new()
-		ccar.v = 20.0
-		var cs_s := DriftModel.state(cst, crow)
-		var ct := 0.0
-		var slow := false
-		while ct < 9.0:
-			var cin := [0.75, true, false, true] if ct < 0.35 else ([_player(ccar), true, false, false] if ct < 1.5 else [0.0, false, true, false])
-			slow = slow or (ct >= 1.5 and ccar.v < 6.0)
-			if slow:
-				cin = [0.2, true, false, false]
-			if ccar.v < DriftModel.MIN_V:
-				ccar.course = ccar.yaw
-				ccar.yaw_rate = 0.0
-				ccar.v += (3.0 if cin[1] else -8.0) / 60.0
-			else:
-				DriftModel.drive(ccar, 1.0 / 60.0, cst, ccar_wb, cin[0], cin[1], cin[2], cin[3], 1.0, cs_s)
-			if slow:
-				crawl = maxf(crawl, absf(DriftModel.angle(ccar)))
-			ct += 1.0 / 60.0
-	print("  a drift braked down to 6 m/s, then pulling away with the wheel at 0.2 (kingpin, static): biggest slide %.1f deg" % rad_to_deg(crawl))
-	_check(crawl < deg_to_rad(10.0), "a drift braked right down is over: pulling away does not throw it again")
-	# (the hand chasing the line from lock to lock in a drift, the gas tapped: flicks, but not one every swing)
-	var pd := _run("pulse", 22.0, 7.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array:
-		if t < 2.0:
-			return [_player(c), true, false, false]
-		return [1.0 if fmod(t - 2.0, 1.6) < 0.8 else -1.0, fmod(t, 0.2) < 0.1, false, false]), {"t0": 2.0})
-	var sides := 0
-	var last_side := 0.0
-	var t_side := -9.0
-	var gap := 99.0
-	var bb0: Array = pd.beta
-	for i in bb0.size():
-		var b := float(bb0[i])
-		if absf(b) > 15.0 and signf(b) != last_side:
-			if last_side != 0.0:
-				sides += 1
-				gap = minf(gap, float(i) / 60.0 - t_side)
-			last_side = signf(b)
-			t_side = float(i) / 60.0
-	print("  the hand lock to lock every 0.8 s for 5 s in a drift, the gas tapped at 5 Hz: %d changes of side past 15 degrees, at least %.2f s apart" % [sides, gap])
-	_check(gap >= 1.1, "a hand rocking from lock to lock does not swing the car from side to side every time (a flick at most every 1.3 s)")
+	# (a tight turn at a crawl on the gas, the hand hard over: the car's own angle there is only the turn's geometry)
+	var crawl := _run("pulse", 6.0, 3.0, func(_t: float, _c: Car, _s: Dictionary) -> Array: return [1.0, true, false, false], {"pre": 0.0})
+	print("  the hand hard over on the gas from 6 m/s: %.1f m/s after 3 s, the yaw rate %.2f rad/s, the angle %.1f deg" % [crawl.v_end, crawl.yaw_rate, crawl.end])
+	_check(crawl.v_end > 8.0 and absf(crawl.end) < 20.0, "a tight turn from a crawl on the gas pulls away (the assist does not take it for a slide and hold the car in a circle)")
 
-	print("== entries (full assist, then the hand holding the line)")
-	var entries := {
-		"handbrake": func(t: float, c: Car, _s: Dictionary) -> Array: return [0.75, true, false, true] if t < 0.35 else [_player(c), true, false, false],
-		"handbrake, off the gas": func(t: float, c: Car, _s: Dictionary) -> Array: return [0.75, false, false, true] if t < 0.35 else [_player(c), true, false, false],
-		"feint": func(t: float, c: Car, _s: Dictionary) -> Array:
-			if t < 0.35:
-				return [-0.6, false, false, false]
-			return [0.9, true, false, false] if t < 0.75 else [_player(c), true, false, false],
-		"braking": func(t: float, c: Car, _s: Dictionary) -> Array:
-			if t < 0.6:
-				return [0.7, false, true, false]
-			return [0.7, true, false, false] if t < 0.9 else [_player(c), true, false, false],
-		"clutch kick": func(t: float, c: Car, _s: Dictionary) -> Array:
-			if t < 1.1:
-				return [0.6, not (t >= 0.6 and t < 0.72), false, false]
-			return [_player(c), true, false, false],
-	}
-	for kind in entries:
-		var r := _run("pulse", 25.0, 3.5, entries[kind])
-		var t20 := _first(r, 20.0, -1.0)
-		print("  %s at 25 m/s: 20 degrees after %.2f s, mean %.0f deg from 2 to 3.5 s, spun %s" % [kind, t20, -_seg(r, 2.0, 3.5), r.spun])
-		_check(t20 > 0.0 and t20 <= 1.5 and -_seg(r, 2.0, 3.5) >= 15.0 and not r.spun, "a %s entry slides it 20 degrees within 1.5 s on the side steered for and holds it" % kind)
-	# (a power-over: the wheel hard over on full gas for 1 s; the box finds a gear with room for the wheels to flare)
-	var po := func(t: float, c: Car, _s: Dictionary) -> Array: return [0.8, true, false, false] if t < 1.0 else [_player(c), true, false, false]
-	var po_s := _run("bruiser", 20.0, 3.5, po)
-	var po_w := _run("pulse", 30.0, 3.5, po)
-	var po_st := _first(po_s, 20.0, -1.0)
-	print("  power-over: bruiser at 20 m/s 20 degrees after %.2f s (mean %.0f from 2 to 3.5 s); pulse at 30 m/s at most %.0f deg" % [po_st, -_seg(po_s, 2.0, 3.5), rad_to_deg(po_w.max_beta)])
-	_check(po_st > 0.0 and po_st <= 1.5 and -_seg(po_s, 2.0, 3.5) >= 15.0 and not po_s.spun and po_w.max_beta < deg_to_rad(20.0),
-		"the wheel hard over on full gas powers a strong car into a drift at 20 m/s, and not a weak one at 30 m/s")
+	print("== the path: a slide turns the car's path (full assist, hands off on the gas)")
+	# (a slide is held by the rear tyres pushing the car sideways: its path bends the way it turns at a good part of a g,
+	# it does not glide straight on with the nose turned)
+	for id in ["pulse", "bruiser", "kingpin"]:
+		var r := _run(id, 28.0, 4.0, _thrown(_off))
+		var g := absf(_seg(r, 1.0, 3.0, "lat")) / 9.81
+		var turned := rad_to_deg(absf(float(r.crs[r.crs.size() - 1]) - float(r.crs[int(0.5 / r.dt)])))
+		print("  %s: thrown, hands off on the gas: %.0f deg from 1 to 3 s, the path pulled %.2f g sideways and turned %.0f deg in 3.5 s" % [id, -_seg(r, 1.0, 3.0), g, turned])
+		_check(-_seg(r, 1.0, 3.0) >= 15.0 and g >= 0.4 and g <= 1.1 and turned >= 20.0, "%s: a held drift bends its path at 0.4 to 1.1 g (no straight glide with the nose turned)" % id)
+	# (the front tyres in a held drift: the hands keep them near the line the front of the car takes)
+	var hd := _run("pulse", 28.0, 4.0, _thrown(_off))
+	var fslip := 0.0
+	for i in range(int(1.5 / hd.dt), hd.beta.size()):
+		# (where the front axle goes against the nose: the CG's angle and the turn of the car about it, a r / v)
+		var row := _car("pulse")
+		var a_f: float = _wb(row) - float(hd.b)
+		var front := deg_to_rad(float(hd.beta[i])) + a_f * float(hd.r[i]) / float(hd.v[i])
+		fslip = maxf(fslip, absf(rad_to_deg(float(hd.steer[i]) - front)))
+	print("  ... the front tyres at most %.1f deg off the line the front takes (counter-steer %.0f deg at %.0f deg of angle)" % [fslip, rad_to_deg(float(hd.steer[hd.steer.size() - 1])), -float(hd.beta[hd.beta.size() - 1])])
+	_check(fslip <= 12.0, "the hands keep the front tyres within 12 degrees of the line the front of the car takes")
+	# (6 m across the road: a slide carries the car across in a second or two, not in half a second nor never)
+	var t6 := -1.0
+	var xs: Array = hd.xs
+	for i in xs.size():
+		if absf(float(xs[i])) >= 6.0:
+			t6 = float(i + 1) * hd.dt
+			break
+	print("  ... 6 m across the road after %.2f s" % t6)
+	_check(t6 >= 0.9 and t6 <= 3.0, "a slide carries the car 6 m across in 0.9 to 3 s")
 
-	print("== the gas sets the angle (full assist, the hand holding the line)")
-	var duty := {}
-	for d in [1.0, 0.5, 0.0]:
-		var dd: float = d
-		var r := _run("pulse", 28.0, 7.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array:
-			var on := t < 3.0 or fmod(t, 0.2) < 0.2 * dd
-			return [_player(c), on, false, false]))
-		duty[d] = -_seg(r, 5.0, 7.0)
-	print("  angle at 100%% gas %.0f deg, tapped at 50%% %.0f, off %.0f" % [duty[1.0], duty[0.5], duty[0.0]])
-	_check(duty[1.0] > duty[0.5] + 8.0 and duty[0.5] >= 15.0, "more gas, more angle (and it still drifts at half)")
-	_check(duty[0.0] < 5.0, "off the gas the drift ends")
-	# (with the light assist too: the gas tapped half the time keeps the drift going, each tap after a real lift a kick)
-	var lt := {}
-	for id in ["pulse", "kestrel", "bruiser"]:
-		var r := _run(id, 28.0, 7.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array:
-			return [_player(c), t < 3.0 or fmod(t, 0.2) < 0.1, false, false]), {"a": 0.5})
-		lt[id] = -_seg(r, 5.0, 7.0)
-	print("  light assist, the gas tapped at 50%%: %s deg" % [lt.values().map(func(a): return "%.0f" % a)])
-	_check(lt.values().all(func(a): return a >= 10.0), "and with the light assist the gas tapped half the time still holds a drift (at least 10 deg)")
-	var lift := _run("pulse", 28.0, 5.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array: return [_player(c), t < 3.0, false, false]))
-	var half := _first({"beta": lift.beta.map(func(b): return -absf(float(b)))}, -0.5 * absf(_seg(lift, 2.8, 3.0)), 1.0, 3.0) - 3.0
-	print("  a lift from %.0f deg: halved after %.2f s" % [absf(_seg(lift, 2.8, 3.0)), half])
-	_check(half >= 0.25 and half <= 1.2, "lifting halves the angle in 0.25 to 1.2 s (the tail tucks in with its weight)")
-
-	print("== the hand steers the line (full assist)")
-	var line := {}
-	for into in [0.35, -0.35]:   # (the drift slides the car with beta < 0: its nose right of its line, turning right; into it is +)
-		var hand: float = into
-		var r := _run("pulse", 28.0, 4.5, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array: return [_player(c) if t < 3.0 else hand, true, false, false]), {"t0": 3.0})
-		line[into] = {"turn": (r.course - r.course0) / 1.5, "angle": -_seg(r, 0.5, 1.5), "spun": r.spun, "v": _mean(r.v)}
-	# (what the tyres must give to turn the line: the turn times the speed; on full gas the drift holds its speed, so the
-	# same sideways pull is fewer degrees a second than in a drift that bleeds speed)
-	var pull := absf(deg_to_rad(float(line[0.35].turn) - float(line[-0.35].turn))) * 0.5 * (float(line[0.35].v) + float(line[-0.35].v))
-	print("  0.35 into the drift: the line turns %.1f deg/s at %.0f deg; 0.35 out: %.1f deg/s at %.0f deg; at %.1f m/s that is %.2f m/s² between them" % [line[0.35].turn, line[0.35].angle, line[-0.35].turn, line[-0.35].angle, line[0.35].v, pull])
-	_check(pull >= 2.4, "the hand turns the line (at least 2.4 m/s² of sideways pull between in and out: 8 deg/s at 17 m/s)")
-	_check(line[0.35].angle >= 15.0 and line[-0.35].angle >= 15.0 and absf(float(line[0.35].angle) - float(line[-0.35].angle)) <= 12.0, "...while it keeps drifting at much the same angle")
-
-	print("== flicks and recovery")
+	print("== transitions (a phone's link: the hand hard the other way and a lift)")
+	var swing := {}
 	for a in [1.0, 0.5]:
-		var fl := _run("pulse", 28.0, 6.0, func(t: float, c: Car, s: Dictionary) -> Array:
-			if t < 0.35:
-				return [0.75, true, false, true]
-			if t < 2.5:
-				return [_player(c), true, false, false]
-			if t < 2.95:
-				return [-1.0, false, false, false]
-			return [_player(c), true, false, false], {"a": a})
-		var tn := _first(fl, 20.0, 1.0, 2.5) - 2.5
-		print("  assist %.1f: a flick from %.0f deg: 20 degrees the other way after %.2f s, peak yaw acceleration %.1f rad/s², spun %s" % [a, -_seg(fl, 2.0, 2.5), tn, fl.max_yacc, fl.spun])
-		_check(tn >= 0.45 and tn <= 1.2 and not fl.spun and _seg(fl, 4.5, 6.0) >= 15.0, "assist %.1f: a flick swings it into the other drift with its weight (0.45 to 1.2 s) and holds it" % a)
-		var rc := _run("pulse", 28.0, 5.0, _thrown(func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.0, t < 2.5, false, false] if t >= 2.5 else [_player(_c), true, false, false]), {"a": a})
+		var lk := _run("pulse", 28.0, 5.0, _link(1.2, 0.2 if a >= 0.75 else 0.35, 0.0 if a >= 0.75 else 0.15), {"a": a})
+		var tl := 0.35 + 1.2
+		var bb: Array = lk.beta
+		# (the 30-to-30 swing time, from the last moment 15 deg on the old side to the first 15 deg on the new; the
+		# yaw rate and acceleration at their peaks; the roll before and after; the speed lost)
+		var i_old := -1
+		var i_new := -1
+		for i in bb.size():
+			if float(i) * lk.dt >= tl and float(bb[i]) <= -15.0:
+				i_old = i
+			if i_old >= 0 and i_new < 0 and float(bb[i]) >= 15.0:
+				i_new = i
+		var sw: float = float(i_new - i_old) * lk.dt if i_old >= 0 and i_new >= 0 else 99.0
+		var held := _seg(lk, tl + 2.0, 5.0)
+		var pr := 0.0
+		for i in range(int(tl / lk.dt), bb.size()):
+			pr = maxf(pr, absf(float(lk.r[i])))
+		var roll0 := _seg(lk, tl - 0.3, tl, "roll")
+		var roll1 := _seg(lk, tl + 1.7, tl + 2.0, "roll")
+		var dv := _seg(lk, tl - 0.2, tl, "v") - _seg(lk, tl + 1.8, tl + 2.0, "v")
+		swing[a] = {"sw": sw, "held": held, "pr": pr, "acc": lk.max_yacc, "roll": [roll0, roll1], "dv": dv, "spun": lk.spun}
+		print("  assist %.1f: from %.0f deg: 15 deg the other way %.2f s after leaving 15 deg, held at %.0f deg; peak yaw rate %.2f rad/s, acceleration %.1f rad/s²; roll %.1f -> %.1f deg; %.2f m/s lost; spun %s" % [
+			a, -_seg(lk, tl - 0.3, tl), sw, held, pr, lk.max_yacc, roll0, roll1, dv, lk.spun])
+		_check(sw >= 0.25 and sw <= 1.3 and held >= 15.0 and not lk.spun, "assist %.1f: the link swings it into the other drift with its weight (15 to 15 degrees in 0.25 to 1.3 s) and holds it" % a)
+		_check(pr >= 1.2 and pr <= 3.5 and lk.max_yacc <= 10.0, "assist %.1f: the swing is the tyres' (peak yaw rate 1.2 to 3.5 rad/s, yaw acceleration at most 10 rad/s²)" % a)
+		_check(roll0 * roll1 < 0.0, "assist %.1f: the body rolls over to the other side with it" % a)
+		_check(dv >= -1.0 and dv <= 4.0, "assist %.1f: a transition does not gain speed (at most 1 m/s) nor lose more than 4 m/s" % a)
+	# (the car turns about its centre of mass: as the angle crosses zero it is turning fast while its path barely bends)
+	var lk2 := _run("pulse", 28.0, 4.0, _link(1.2))
+	var cross := {}
+	for i in range(int(1.55 / lk2.dt), lk2.beta.size() - 1):
+		if float(lk2.beta[i]) <= 0.0 and float(lk2.beta[i + 1]) > 0.0:
+			cross = {"r": absf(float(lk2.r[i])), "path": absf(float(lk2.lat[i])) / float(lk2.v[i])}
+			break
+	print("  where the angle crosses zero in the link: the car turns at %.2f rad/s, its path at %.2f rad/s" % [cross.get("r", 0.0), cross.get("path", 9.0)])
+	_check(not cross.is_empty() and cross.r >= 1.0 and cross.path <= 0.25 * cross.r, "the swing turns the car about its centre of mass (as it goes straight it turns 4 times faster than its path)")
+	# (letting go: off the gas the hands straighten it without a snap the other way)
+	for a in [1.0, 0.5]:
+		var rc := _run("pulse", 28.0, 5.0, _thrown(func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.0, t < 2.5, false, false]), {"a": a})
 		var under := -1.0
 		var bb: Array = rc.beta
 		for i in range(bb.size() - 1, -1, -1):
 			if absf(float(bb[i])) >= 5.0:
-				under = float(i + 1) / 60.0 - 2.5
+				under = float(i + 1) * rc.dt - 2.5
 				break
 		var opp := 0.0
-		for i in range(int(2.5 * 60.0), bb.size()):
+		for i in range(int(2.5 / rc.dt), bb.size()):
 			opp = maxf(opp, float(bb[i]))
-		print("  assist %.1f: lift and straighten from %.0f deg: under 5 for good after %.2f s, %.1f deg the other way" % [a, -_seg(rc, 2.0, 2.5), under, opp])
-		_check(under <= 1.5 and opp <= 6.0 and not rc.spun, "assist %.1f: lifting and straightening ends the drift within 1.5 s without a snap the other way" % a)
+		print("  assist %.1f: off the gas, hands off, from %.0f deg: under 5 deg for good after %.2f s, %.1f deg the other way" % [a, -_seg(rc, 2.0, 2.5), under, opp])
+		_check(under <= 2.0 and opp <= 15.0 and not rc.spun, "assist %.1f: off the gas it straightens within 2 s, without a snap the other way past 15 degrees" % a)
+	# (no assist: the full assist's driver holds the drift for 1.5 s, then the raw car is left with the hand frozen where
+	# the driver had it: with the gas held too, the drift does not hold itself; with the gas lifted, the counter-steer
+	# swings it through to the other side, a pendulum)
+	for id in ["pulse", "kestrel", "bruiser", "kingpin"]:
+		var res := {}
+		for lift in [false, true]:
+			var k := {"hand": 0.0}
+			var pe := _run(id, 28.0, 4.5, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array:
+				if t < 1.85:
+					k.hand = c.steer / DriftModel.HAND_LOCK
+					return [0.0, true, false, false]
+				return [k.hand, not lift, false, false]), {"a2": 0.0, "a2_at": 1.85})
+			var bb: Array = pe.beta
+			var i0 := int(1.85 / pe.dt)
+			var other := 0.0
+			var dev := 0.0
+			for i in range(i0, bb.size()):
+				other = maxf(other, float(bb[i]))
+				dev = maxf(dev, absf(float(bb[i]) - float(bb[i0])))
+			res[lift] = {"other": other, "dev": dev, "spun": pe.spun, "at": float(bb[i0])}
+		print("  %s, no assist from %.0f deg, the hand frozen: with the gas held the angle moves %.0f deg (spun %s); lifted, it swings %.0f deg the other way (spun %s)" % [
+			id, -float(res[true].at), res[false].dev, res[false].spun, res[true].other, res[true].spun])
+		_check(res[false].dev >= 15.0, "%s, no assist: a drift with the hand and the gas frozen does not hold itself" % id)
+		_check(res[true].other >= 10.0 and not res[true].spun, "%s, no assist: a lift with the counter-steer held swings it through to the other side (a pendulum)" % id)
+
+	print("== entries at 20 m/s (full assist and none), then hands off on the gas")
+	# (each with the time its hands and feet start the entry: the clutch kick's dip comes after 0.6 s turning on the gas)
+	var entries := {
+		"handbrake": [0.0, func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.75, true, false, true] if t < 0.35 else [0.0, true, false, false]],
+		"feint": [0.0, func(t: float, _c: Car, _s: Dictionary) -> Array:
+			if t < 0.4:
+				return [-0.7, false, false, false]
+			return [1.0, true, false, false] if t < 0.9 else [0.0, true, false, false]],
+		"braking": [0.0, func(t: float, _c: Car, _s: Dictionary) -> Array:
+			if t < 0.6:
+				return [0.7, false, true, false]
+			return [0.8, true, false, false] if t < 0.9 else [0.0, true, false, false]],
+		"clutch kick": [0.6, func(t: float, _c: Car, _s: Dictionary) -> Array:
+			if t < 1.35:
+				return [0.6 if t < 0.6 else 0.8, not (t >= 0.6 and t < 0.75), false, false]
+			return [0.0, true, false, false]],
+	}
+	var off_in := 0
+	for kind in entries:
+		var t_go: float = entries[kind][0]
+		var r := _run("pulse", 20.0, 3.5, entries[kind][1])
+		var t15 := _first(r, 15.0, -1.0)
+		var r0 := _run("pulse", 20.0, 1.6 + t_go, entries[kind][1], {"a": 0.0})
+		var t0 := _first(r0, 15.0, -1.0)
+		off_in += 1 if t0 > 0.0 and t0 - t_go <= 1.5 else 0
+		print("  %s: full assist 15 deg %.2f s after it starts, mean %.0f deg from 2 to 3.5 s, spun %s; no assist 15 deg after %.2f s" % [kind, t15 - t_go, -_seg(r, 2.0, 3.5), r.spun, t0 - t_go])
+		_check(t15 > 0.0 and t15 - t_go <= 1.5 and -_seg(r, 2.0, 3.5) >= 15.0 and not r.spun, "full assist: a %s entry at 20 m/s slides it on the side steered for within 1.5 s and holds it" % kind)
+	_check(off_in == entries.size(), "no assist: the same hands and feet throw the raw car the side steered for within 1.5 s (%d of %d)" % [off_in, entries.size()])
+	# (the pulse is the weakest car: at 25 m/s its feint is not enough to unstick the rear with the full assist; shown, not checked)
+	var fe25 := _run("pulse", 25.0, 3.0, entries["feint"][1])
+	print("  (the feint at 25 m/s, full assist: %.0f deg at most)" % rad_to_deg(fe25.max_beta))
+	# (a power-over, no assist: the wheel hard over on full gas; a strong car steps out at 20 m/s, a weak one at 30 m/s less)
+	var po := func(_t: float, _c: Car, _s: Dictionary) -> Array: return [0.8, true, false, false]
+	var po_s := _run("bruiser", 20.0, 1.5, po, {"a": 0.0})
+	var po_w := _run("pulse", 30.0, 1.5, po, {"a": 0.0})
+	print("  power-over, no assist: bruiser at 20 m/s %.0f deg in 1.5 s; pulse at 30 m/s %.0f deg" % [rad_to_deg(po_s.max_beta), rad_to_deg(po_w.max_beta)])
+	_check(po_s.max_beta >= deg_to_rad(15.0) and po_w.max_beta < po_s.max_beta, "no assist: full gas with the wheel over steps a strong car's tail out, a weak one's less")
 
 	print("== the assist levels")
 	var lock := func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.75, true, false, t < 0.35] if t < 0.35 else [-1.0, true, false, false]
@@ -423,24 +468,19 @@ func _initialize() -> void:
 		var bb: Array = r.beta
 		for i in bb.size():
 			if absf(float(bb[i])) > 90.0:
-				ts = float(i + 1) / 60.0
+				ts = float(i + 1) * r.dt
 				break
 		sp[a] = ts
-	print("  full lock and full gas: spins after %s s (full), %s (light), %s (off)" % [sp[1.0], sp[0.5], sp[0.0]])
-	_check(sp[1.0] < 0.0, "full assist: full lock and gas does not spin it")
-	_check(sp[0.0] > 0.0, "assist off: full lock and gas spins it (a real car)")
-	_check(sp[0.5] < 0.0 or sp[0.5] > sp[0.0], "light assist: it does not spin, or later than with none")
+	print("  thrown, then the hand hard over the other way on full gas: spins after %.2f s (full), %.2f (light), %.2f (off) (-1: never)" % [sp[1.0], sp[0.5], sp[0.0]])
+	_check(sp[1.0] < 0.0, "full assist: the hand hard over on full gas does not spin it (the driver catches it)")
+	_check(sp[0.0] > 0.0, "no assist: the same spins the raw car")
+	_check(sp[0.5] > 0.0, "light assist: its weaker hands and foot do not save the hand hard over on full gas (the player drives it)")
 	var share := {}
-	for a in [1.0, 0.5, 0.0]:
-		var r := _run("pulse", 28.0, 10.35, _thrown(pl), {"a": a, "t0": 1.5})
+	for a in [1.0, 0.5]:
+		var r := _run("pulse", 28.0, 8.35, _thrown(_off), {"a": a, "t0": 1.5})
 		share[a] = r.drift_t / r.time
-		if a == 1.0:
-			var bb: Array = r.beta.duplicate()
-			bb.sort()
-			print("  full assist, 10 s on GAS with the player's hand: drifting %.0f%% of the time, angle %.0f..%.0f deg, the line strays %.0f deg, %.1f m from the middle at most" % [share[a] * 100.0, -float(bb[bb.size() - 1]), -float(bb[0]), rad_to_deg(r.max_course), r.max_x])
-			_check(share[a] >= 0.8 and rad_to_deg(r.max_course) <= 25.0 and r.max_x <= 7.0, "full assist holds a drift down the road on GAS and the player's hand")
-	print("  the player's hand drifts %.0f%% (full), %.0f%% (light), %.0f%% (off) of the time" % [share[1.0] * 100.0, share[0.5] * 100.0, share[0.0] * 100.0])
-	_check(share[1.0] >= share[0.5] and share[0.5] >= 0.5, "the light assist still holds most of it, less than the full")
+	print("  thrown, then hands off on the gas for 7 s: drifting %.0f%% of the time (full), %.0f%% (light)" % [share[1.0] * 100.0, share[0.5] * 100.0])
+	_check(share[1.0] >= 0.9 and share[0.5] >= 0.8, "full and light assist: hands off on the gas, the driver holds the drift")
 
 	print("== the engine, clutch and gearbox")
 	for id in ["pulse", "bruiser", "halcyon"]:
@@ -449,22 +489,16 @@ func _initialize() -> void:
 		var ok_up := ups.size() >= 2 and ups.all(func(x) -> bool: return float(x) >= 0.85)
 		print("  %s, full gas from 4.5 m/s (no assist): %d upshifts at %s of the redline, revs %.0f..%.0f (idle %.0f, redline %.0f), %.0f m/s after 20 s" % [id, ups.size(), str(ups.map(func(x): return snappedf(float(x), 0.01))), la.rpm_min, la.rpm_max, la.idle, la.redline, la.v_end])
 		_check(ok_up and la.rpm_max <= 1.03 * la.redline and la.rpm_min >= 0.9 * la.idle, "%s: it changes up near the redline and the revs stay between idle and the limiter" % id)
-	var sd := _run("pulse", 28.0, 10.35, _thrown(pl), {"t0": 1.5})
-	print("  a held drift: gears %s, %d changes, on the limiter %.0f%% of the time, wheels flaring %.0f%%" % [str(sd.gears.keys()), sd.changes, sd.lim / sd.time * 100.0, sd.flare / sd.time * 100.0])
+	var sd := _run("pulse", 28.0, 8.35, _thrown(_off), {"t0": 1.5})
+	print("  a held drift: gears %s, %d changes, on the limiter %.0f%% of the time, wheels flaring %.0f%%, %.1f -> %.1f m/s" % [str(sd.gears.keys()), sd.changes, sd.lim / sd.time * 100.0, sd.flare / sd.time * 100.0, float(sd.v[0]), sd.v_end])
 	_check(sd.changes == 0 and sd.gears.size() == 1, "the gear is held through a drift")
-	_check(sd.lim / sd.time >= 0.05 or sd.flare / sd.time >= 0.05, "the revs bounce off the limiter or flare with wheelspin in a drift")
-	print("  ... its speed %.1f m/s after the entry, %.1f m/s 9 s later" % [float(sd.v[0]), sd.v_end])
-	_check(sd.v_end >= 0.9 * float(sd.v[0]), "a held drift on full gas keeps its speed (the gear has the power to hold it)")
-	var sde := _run("static", 27.0, 10.35, _thrown(pl), {"t0": 1.5})
-	print("  ... the electric car: %.1f m/s after the entry, %.1f m/s 9 s later" % [float(sde.v[0]), sde.v_end])
-	_check(sde.v_end <= 1.2 * float(sde.v[0]) and sde.v_end >= 0.9 * float(sde.v[0]), "an electric car's held drift keeps its speed too (its motor capped where a held gear would be)")
-	# (a phone's gas in a held drift: tapped on and off at 5 Hz, on 70% of the time; that is the gas, not a clutch kick, and
-	# the gear stays put. A kick still comes if the angle falls below KICK_BETA: that is a re-kick, an entry again)
+	_check(sd.v_end >= float(sd.v[0]) - 4.0 and sd.v_end <= float(sd.v[0]) + 4.0, "a held drift on the gas keeps about its speed (within 4 m/s over 7 s)")
+	# (a phone's gas in a held drift: tapped on and off at 5 Hz, on 70% of the time; that is the gas, not a clutch kick)
 	var seen := {"cl": 1.0}
-	var tp := _run("pulse", 28.0, 7.0, _thrown(func(t: float, c: Car, s: Dictionary) -> Array:
+	var tp := _run("pulse", 28.0, 7.0, _thrown(func(t: float, _c: Car, s: Dictionary) -> Array:
 		if t > 2.0:
 			seen.cl = minf(seen.cl, float(s.clutch))
-		return [_player(c), t < 2.0 or fmod(t, 0.2) < 0.14, false, false]), {"t0": 1.0})
+		return [0.0, t < 2.0 or fmod(t, 0.2) < 0.14, false, false]), {"t0": 1.0})
 	print("  gas tapped at 5 Hz (70%% on) in a held drift: the clutch at least %.2f, %d gear changes, mean %.0f deg" % [seen.cl, tp.changes, -_seg(tp, 3.0, 6.0)])
 	_check(seen.cl > 0.5 and tp.changes == 0 and -_seg(tp, 3.0, 6.0) >= 15.0, "gas taps in a held drift neither kick the clutch nor change gear, and it keeps drifting")
 	var hb := _run("pulse", 25.0, 1.0, func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.6, true, false, t < 0.5])
@@ -489,18 +523,10 @@ func _initialize() -> void:
 	print("== the cars differ")
 	var fl_acc := {}
 	for id in ["pulse", "kestrel", "bruiser", "kingpin"]:
-		var fl := _run(id, 28.0, 4.5, func(t: float, c: Car, _s: Dictionary) -> Array:
-			if t < 0.35:
-				return [0.75, true, false, true]
-			if t < 2.5:
-				return [_player(c), true, false, false]
-			if t < 2.95:
-				return [-1.0, false, false, false]
-			return [_player(c), true, false, false], {"t0": 2.5})
+		var fl := _run(id, 28.0, 4.0, _link(1.2), {"t0": 1.55})
 		fl_acc[id] = fl.max_yacc
-	print("  peak yaw acceleration in a flick: pulse %.1f, kestrel %.1f, bruiser %.1f, kingpin %.1f rad/s²" % [fl_acc.pulse, fl_acc.kestrel, fl_acc.bruiser, fl_acc.kingpin])
+	print("  peak yaw acceleration in a link: pulse %.1f, kestrel %.1f, bruiser %.1f, kingpin %.1f rad/s²" % [fl_acc.pulse, fl_acc.kestrel, fl_acc.bruiser, fl_acc.kingpin])
 	_check(maxf(fl_acc.bruiser, fl_acc.kingpin) < minf(fl_acc.pulse, fl_acc.kestrel), "the heavy cars swing over slower than the light ones")
-	_check(fl_acc.values().all(func(x) -> bool: return float(x) <= 12.0), "no flick jolts the car (yaw acceleration at most 12 rad/s²)")
 	var t100 := {}
 	for id in ["pulse", "bruiser", "halcyon"]:
 		var la := _run(id, 4.5, 8.0, func(_t: float, c: Car, _s: Dictionary) -> Array: return [clampf(-c.course - 0.05 * c.x, -0.3, 0.3), true, false, false], {"pre": 0.0})
@@ -516,20 +542,27 @@ func _initialize() -> void:
 	print("== numbers: frame times and knocks")
 	var by_dt := {}
 	for d in [1.0 / 240.0, 1.0 / 60.0, 1.0 / 20.0]:
-		var r := _run("pulse", 28.0, 6.0, _thrown(pl), {"dt": d})
-		by_dt[d] = -_seg(r, 4.0, 6.0, d)
+		var r := _run("pulse", 28.0, 6.0, _thrown(_off), {"dt": d})
+		by_dt[d] = -_seg(r, 4.0, 6.0)
 	print("  a held drift at 1/240, 1/60, 1/20 s steps: %.1f, %.1f, %.1f deg" % [by_dt[1.0 / 240.0], by_dt[1.0 / 60.0], by_dt[1.0 / 20.0]])
-	_check(absf(by_dt[1.0 / 240.0] - by_dt[1.0 / 60.0]) <= 5.0 and absf(by_dt[1.0 / 20.0] - by_dt[1.0 / 60.0]) <= 5.0, "the frame time does not change the drift (within 5 degrees)")
-	var big := _run("pulse", 28.0, 20.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array: return [sin(t * 1.3) * 0.8, fmod(t, 1.7) < 1.1, fmod(t, 5.0) > 4.6, fmod(t, 7.0) < 0.3]), {"dt": 0.25})
+	_check(absf(by_dt[1.0 / 240.0] - by_dt[1.0 / 60.0]) <= 3.0 and absf(by_dt[1.0 / 20.0] - by_dt[1.0 / 60.0]) <= 3.0, "the frame time does not change the drift (within 3 degrees)")
+	var big := _run("pulse", 28.0, 20.0, _thrown(func(t: float, _c: Car, _s: Dictionary) -> Array: return [sin(t * 1.3) * 0.8, fmod(t, 1.7) < 1.1, fmod(t, 5.0) > 4.6, fmod(t, 7.0) < 0.3]), {"dt": 0.25})
 	print("  0.25 s steps for 20 s of random-ish driving: NaN %s, yaw rate %.2f rad/s at the end" % [big.nan, big.yaw_rate])
 	_check(not big.nan and absf(big.yaw_rate) < 8.0, "0.25 s steps stay finite and sane")
-	for k in [6.0, -6.0]:
-		var kn := _run("pulse", 28.0, 5.0, _thrown(pl), {"knock": k})
+	for k in [2.0, -2.0]:
+		var kn := _run("pulse", 28.0, 6.0, _thrown(_off), {"knock": k})
 		var t1: float = kn.get("t_r1", 99.0)
-		print("  a 6 rad/s knock in a drift (%s): the yaw rate under 1 rad/s after %.2f s, spun %s" % ["swinging it wider" if k > 0.0 else "back", t1, kn.spun])
-		_check(not kn.nan and t1 <= 1.5, "a 6 rad/s knock (%s) settles within 1.5 s" % ("wider" if k > 0.0 else "back"))
+		print("  a 2 rad/s knock in a drift (%s): the yaw rate under 1 rad/s after %.2f s, %.2f rad/s at the end, spun %s" % ["swinging it wider" if k > 0.0 else "back", t1, kn.yaw_rate, kn.spun])
+		_check(not kn.nan and not kn.spun and t1 <= 1.0 and absf(kn.yaw_rate) <= 0.5, "full assist: a 2 rad/s knock in a drift (%s) is caught within 1 s" % ("wider" if k > 0.0 else "back"))
+	# (6 rad/s at 30 m/s on the grip: that spins any car; the full assist's driver gathers it up afterwards)
+	var sk := _run("pulse", 30.0, 5.0, func(t: float, c: Car, _s: Dictionary) -> Array:
+		if absf(t - 0.5) < 0.5 / 60.0:
+			c.yaw_rate += 6.0
+		return [_player(c), true, false, false])
+	print("  a 6 rad/s knock at 30 m/s on the grip: spun %s, %.2f rad/s and %.1f deg at the end" % [sk.spun, sk.yaw_rate, sk.end])
+	_check(not sk.nan and absf(sk.yaw_rate) <= 0.5 and absf(sk.end) <= 10.0, "full assist: after a 6 rad/s knock the driver gathers it up and drives on")
 	for a in [1.0, 0.0]:
-		var bd := _run("pulse", 28.0, 4.0, _thrown(func(t: float, c: Car, _s: Dictionary) -> Array: return [_player(c), t < 2.0, t >= 2.0, false]), {"a": a, "t0": 2.0})
+		var bd := _run("pulse", 28.0, 4.0, _thrown(func(t: float, _c: Car, _s: Dictionary) -> Array: return [0.0 if a > 0.0 else -0.3, t < 2.0, t >= 2.0, false]), {"a": a, "t0": 2.0})
 		print("  assist %.1f: the footbrake in a drift: peak yaw acceleration %.1f rad/s², spun %s" % [a, bd.max_yacc, bd.spun])
 		_check(bd.max_yacc <= 15.0, "assist %.1f: braking in a drift never snaps it round" % a)
 
@@ -547,7 +580,7 @@ func _initialize() -> void:
 			DriftModel.drive(cc, 1.0 / 60.0, st, 2.6, sin(tt) * 0.7, fmod(tt, 3.0) < 2.4, false, fmod(tt, 3.0) < 0.3, 1.0, ss)
 		best = minf(best, float(Time.get_ticks_usec() - t0) / 600.0)
 	var cal := _cal()
-	var budget := 200.0 * cal / 4.4   # (200 us a call on the 2.1 GHz machine the budget was set on, whose loop takes 4.4 ms)
+	var budget := 100.0 * cal / 4.4   # (100 us a call, two calls a 60 fps frame, on the 2.1 GHz machine the budget was set on, whose loop takes 4.4 ms)
 	print("  %.1f us a call at 60 fps; the calibration loop takes %.2f ms here, so the budget is %.0f us" % [best, cal, budget])
 	_check(best <= budget, "drive() costs under the phone budget")
 

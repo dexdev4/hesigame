@@ -3006,10 +3006,10 @@ func _drift_state() -> Dictionary:
 	return DriftModel.state(st, Data.car_by_id(Save.data.selected))
 
 
-## The drift assist the model gets: Settings › Controls › Drift assist (full 1, light 0.5, off 0), or --drift-assist.
+## The drift assist the model gets: Settings › Controls › Drift assist (light 0.5, the default; full 1; off 0), or --drift-assist.
 func _drift_assist() -> float:
 	var a: String = _test_assist if _test_assist != "" else String(Save.setting("drift_assist"))
-	return {"full": 1.0, "light": 0.5, "off": 0.0}.get(a, 1.0)
+	return {"full": 1.0, "light": 0.5, "off": 0.0}.get(a, 0.5)
 
 
 var _dd_pedals := [false, false, false]   # (the test driver's gas, footbrake and handbrake, shown on the pedals)
@@ -3685,8 +3685,13 @@ func _drift_fit(on: bool, mid_run := false) -> void:
 	if on and not Save.setting("drift_tip") and tut.is_empty():
 		Save.data.settings.drift_tip = true
 		Save.persist()
-		hud.drift_tip("Steer and tap HANDBRAKE%s to throw the tail out, and hold GAS to keep it out. Steer into the slide for more angle, or hard the other way to swing it over into a slide the other way: that LINK scores and climbs the multiplier. Lift off the GAS to straighten. Slide close past cars and the rail for a bonus." % (
-			"" if OS.has_feature("mobile") else " (or Space)"))
+		# (how a slide swings over depends on the assist: the full assist's hands do it when yours turn hard the other way;
+		# with light or none it is the driver's own: the hand over, a quick lift and a dab of the handbrake)
+		var swing := "or hard the other way to swing it over into a slide the other way" if _drift_assist() >= 0.75 else \
+				"or swing it over into a slide the other way: steer hard the other way, lift off the GAS for a moment and dab HANDBRAKE"
+		hud.drift_tip("Steer and tap HANDBRAKE%s to throw the tail out, and hold GAS to keep it out. Steer into the slide for more angle, %s: that LINK scores and climbs the multiplier. Lift off the GAS to straighten. Slide close past cars and the rail for a bonus.%s" % [
+			"" if OS.has_feature("mobile") else " (or Space)", swing,
+			" The drift assist is off: catching a spin is all yours." if _drift_assist() == 0.0 else ""])
 	elif not on:
 		hud.drift_tip_hide()
 
@@ -6717,7 +6722,7 @@ func _on_act(action: String, arg: String) -> void:
 					Save.data.settings.gfx = levels[(levels.find(Save.setting("gfx")) + 1) % levels.size()]
 					_apply_gfx()
 				"drift_assist":
-					var da := ["full", "light", "off"]
+					var da := ["light", "full", "off"]
 					Save.data.settings.drift_assist = da[(da.find(Save.setting("drift_assist")) + 1) % da.size()]
 				_:
 					Save.data.settings[arg] = not Save.setting(arg)

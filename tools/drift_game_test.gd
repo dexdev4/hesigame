@@ -432,20 +432,40 @@ func _in_game() -> void:
 	check(hud._gear.visible, "and it comes back with the speedometer")
 
 	print("== the drift assist (Settings › Controls)")
-	check(Save.setting("drift_assist") == "full", "full by default")
+	check(Save.setting("drift_assist") == "light", "light by default")
 	_game.key_gas = true
 	_game._refresh_inputs()
 	for a in [["full", 1.0], ["light", 0.5], ["off", 0.0]]:
 		Save.data.settings.drift_assist = a[0]
 		await wait(0.25)
 		check(_game._drifting and _game._drift_used == a[1], "%s: the drift car gets %.1f" % [a[0], a[1]])
-	Save.data.settings.drift_assist = "full"
+	Save.data.settings.drift_assist = "light"
 	_game._on_act("toggle", "drift_assist")
 	var c1: String = Save.setting("drift_assist")
 	_game._on_act("toggle", "drift_assist")
 	var c2: String = Save.setting("drift_assist")
 	_game._on_act("toggle", "drift_assist")
-	check(c1 == "light" and c2 == "off" and Save.setting("drift_assist") == "full", "the button steps full, light, off and round again")
+	check(c1 == "full" and c2 == "off" and Save.setting("drift_assist") == "light", "the button steps light, full, off and round again")
+	# (a save from before light was the default: full, which every save then held, moves to light once; a choice made
+	# since, or light or off, stays)
+	var keep_save: Dictionary = Save.data.duplicate(true)
+	var had := FileAccess.file_exists(Save.PATH)
+	var was_file := FileAccess.get_file_as_string(Save.PATH) if had else ""
+	var assist_moved := []
+	for saved in [{"drift_assist": "full"}, {"drift_assist": "full", "drift_assist_ver": 1}, {"drift_assist": "off"}, {}]:
+		var f := FileAccess.open(Save.PATH, FileAccess.WRITE)
+		f.store_string(JSON.stringify({"cash": 5, "settings": saved}))
+		f.close()
+		Save.load_data()
+		assist_moved.append("%s/%d" % [Save.setting("drift_assist"), int(Save.setting("drift_assist_ver"))])
+	if had:
+		var f := FileAccess.open(Save.PATH, FileAccess.WRITE)
+		f.store_string(was_file)
+		f.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(Save.PATH))
+	Save.data = keep_save
+	check(assist_moved == ["light/1", "full/1", "off/1", "light/1"], "an old save on full moves to light once; full chosen since, off, or no setting stay as they are (%s)" % [assist_moved])
 	_game.key_gas = false
 	_game._refresh_inputs()
 

@@ -207,6 +207,21 @@ static func _link(hold: float, lift := 0.2, tap := 0.0) -> Callable:
 		return [0.0, true, false, false]
 
 
+## A settled drift (thrown to the right with the handbrake, hands off on the gas), then at 2 s the hand the other way by
+## `m` for `d` s, GAS held all along: at once (a swipe or the stick) or eased in at 7/s and out at 14/s (the game's steering
+## buttons). Then hands off again.
+static func _away(m: float, d: float, ramp := false) -> Callable:
+	var st := {"h": 0.0}
+	return func(t: float, _c: Car, _s: Dictionary) -> Array:
+		if t < 0.35:
+			return [0.75, true, false, true]
+		if t < 2.0:
+			return [0.0, true, false, false]
+		var want := -m if t < 2.0 + d else 0.0
+		st.h = move_toward(float(st.h), want, (7.0 if want != 0.0 else 14.0) / 60.0) if ramp else want
+		return [float(st.h), true, false, false]
+
+
 func _initialize() -> void:
 	var t_start := Time.get_ticks_msec()
 	var pl := func(_t: float, c: Car, _s: Dictionary) -> Array: return [_player(c), true, false, false]
@@ -496,6 +511,32 @@ func _initialize() -> void:
 			id, -float(res[true].at), res[false].dev, res[false].spun, res[true].other, res[true].spun])
 		_check(res[false].dev >= 15.0, "%s, no assist: a drift with the hand and the gas frozen does not hold itself" % id)
 		_check(res[true].other >= 10.0 and not res[true].spun, "%s, no assist: a lift with the counter-steer held swings it through to the other side (a pendulum)" % id)
+
+	print("== how much hand a swing over takes (full assist): a deliberate turn to the other lock, held")
+	# (a real driver swings a car over by turning the wheel right through to the other lock; a correction the other way,
+	# or a flick of the finger, only opens the counter-steer: the slide narrows and comes back)
+	var away_ok := true
+	var away_bad := ""
+	for id in ["pulse", "kestrel", "bruiser", "kingpin"]:
+		var held0: Dictionary = _run(id, 28.0, 4.5, _away(0.0, 0.0))
+		var small: Dictionary = _run(id, 28.0, 4.5, _away(0.5, 1.5))
+		var big: Dictionary = _run(id, 28.0, 4.5, _away(0.8, 1.0))
+		var flick: Dictionary = _run(id, 28.0, 4.5, _away(1.0, 0.12))
+		var tap: Dictionary = _run(id, 28.0, 4.5, _away(1.0, 0.25, true))
+		var lock: Dictionary = _run(id, 28.0, 4.5, _away(1.0, 0.35))
+		var press: Dictionary = _run(id, 28.0, 4.5, _away(1.0, 0.5, true))
+		var sb: Array = small.beta
+		var narrow := 0.0
+		for i in sb.size():
+			if float(i) * float(small.dt) > 2.6 and float(i) * float(small.dt) < 3.4:
+				narrow = maxf(narrow, float(sb[i]))
+		print("  %s: settled %.0f deg; the hand 0.5 the other way for 1.5 s: %.0f deg at its narrowest, %.0f after; 0.8 for 1 s: %.0f; full lock flicked 0.12 s: %.0f; a 0.25 s tap of the button: %.0f; full lock 0.35 s: %.0f; the button held 0.5 s: %.0f" % [
+			id, held0.end, narrow, small.end, big.end, flick.end, tap.end, lock.end, press.end])
+		var stays := func(r: Dictionary) -> bool: return float(r.end) < -15.0
+		if not (stays.call(small) and stays.call(big) and stays.call(flick) and stays.call(tap) and float(lock.end) > 15.0 and float(press.end) > 15.0 and narrow > float(held0.end) + 4.0):
+			away_ok = false
+			away_bad += " " + id
+	_check(away_ok, "a correction the other way (0.5 or 0.8 held), a flick of full lock or a short tap of the button only narrows the slide; full lock held 0.35 s, or the button held 0.5 s, swings the car over into a slide the other way, carried through once the hand lets go" + ("" if away_ok else " (not:%s)" % away_bad))
 
 	print("== entries at 20 m/s (full assist and none), then hands off on the gas")
 	# (each with the time its hands and feet start the entry: the clutch kick's dip comes after 0.6 s turning on the gas)

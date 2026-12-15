@@ -39,8 +39,9 @@ extends RefCounted
 ## grip and shrinks with speed, down to SPAN_MIN at top speed, counter-steering a slide up to the full lock) and GAS is
 ## full throttle. Full: once the car slides the virtual hands steer it: the front wheels point where the front of the car
 ## is going (the counter-steer a driver's hands let the wheel find) and either side of that to bring the slip angle to
-## the one the player asks for (`aim`: the hand off, AIM_HOLD with GAS held; the hand into the slide, more; hard the
-## other way, the same on the other side, which swings the car over; GAS off, none: it straightens); a car coming round
+## the one the player asks for (`aim`: the hand off, AIM_HOLD with GAS held; the hand into the slide, more; the hand the
+## other way, less (the counter-steer opened); turned right through to the other lock and held there (SWAP_HAND for
+## SWAP_HOLD), the same on the other side, which swings the car over; GAS off, none: it straightens); a car coming round
 ## into a slide the player asked for (thrown in, or swung over) they let carry its momentum all the way (SWING_K), a
 ## slide nobody asked for they ease in. A slide is asked for while it goes on from a throw (the handbrake, a clutch kick,
 ## a power-over: X_ASK remembers it for ASK_HOLD after the slide drops under ASK_SLIDE); a slide that just happens (a
@@ -131,9 +132,13 @@ const CLUTCH_IN := 0.08     # ... and to go back in
 const AIM_HOLD := 0.6       # rad (34 degrees): the slip angle the hands and foot hold with GAS held and the hand off ...
 const AIM_INTO := 0.18      # ... this much more with the hand hard into the slide ...
 const AIM_TRIM := 0.2       # ... and either side of AIM_HOLD by this much for the hand's first half of travel (analog)
-const HAND_SWAP := 0.75     # the hand past this the other way: the same angle on the other side (a transition) ...
-const PLAN_T := 1.0         # ... which the driver goes on with for up to this long (s) after the hand lets go, until the
-                            # car is over (a tap of the button is enough to ask for it)
+const HAND_SWAP := 0.75     # the hand past this into the slide: more angle (AIM_INTO); hard over on a throw (X_TT)
+const SWAP_HAND := 0.85     # the hand turned the other way past this (near the other lock) ...
+const SWAP_HOLD := 0.2      # ... and held there this long (s): the same angle on the other side (a transition). A driver
+                            # swings a car over by turning the wheel right through to the other lock, not by a correction
+                            # or a flick of the finger: less, or shorter, only opens the counter-steer and narrows the slide
+const PLAN_T := 1.0         # s: once asked for, the driver goes on with the swing for up to this long after the hand lets
+                            # go, until the car is over (its momentum carries it through)
 const SLIDE_LO := 0.05      # rad: the hands take the wheel from the player as the slip angle grows from this ...
 const SLIDE_HI := 0.14      # ... to this
 const WANT_LO := 0.14       # rad: a slide the hand is not steering into is held only once past this ...
@@ -196,7 +201,7 @@ enum {K_M, K_A, K_B, K_TW, K_H, K_IZ, K_MU, K_FZF, K_FZR, K_PK, K_XPK, K_IDLE, K
 	K_LIMDROP, K_BRAKE, K_GRIP, K_NG, K_V1, K_V2, K_V3, K_V4, K_V5, K_V6, K_COUNT}
 # indices of the dynamic state in s._x
 enum {X_PHI, X_DPHI, X_TH, X_DTH, X_AX, X_AY, X_C, X_LOCK, X_SHIFT, X_THS, X_BRK, X_GOFF, X_KICK, X_HBT, X_VL, X_LIM,
-	X_SINCE, X_GASP, X_SLT, X_KT, X_GON, X_GONP, X_EVC, X_FI, X_TT, X_PLAN, X_PLT, X_SW, X_SWT, X_ASK, X_COUNT}
+	X_SINCE, X_GASP, X_SLT, X_KT, X_GON, X_GONP, X_EVC, X_FI, X_TT, X_PLAN, X_PLT, X_SW, X_SWT, X_ASK, X_SWH, X_COUNT}
 
 
 ## Works out the car's constants (once, and again when its stats change in the run: boons, wear).
@@ -378,6 +383,7 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 		x[X_FI] = 0.5
 		x[X_PLAN] = 0.0
 		x[X_SW] = 0.0
+		x[X_SWH] = 0.0
 	# the pedals
 	x[X_BRK] = move_toward(x[X_BRK], 1.0 if brk else 0.0, dt / 0.08)
 	var handbrake := hb and v > 3.0
@@ -501,15 +507,18 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 			else:
 				x[X_ASK] += h
 			var asked := x[X_ASK] < ASK_HOLD
-			# the driver's plan: the hand hard over asks for a slide that way (into this one: more angle; the other way:
-			# swing over), and the driver carries it through for PLAN_T once the hand lets go, or till the car is there
-			if full and asked and absf(cmd) > HAND_SWAP:
+			# the driver's plan: the hand hard over into this slide asks for more angle (or, the car running straight, a
+			# slide that way); turned through to the other lock and held there (SWAP_HAND for SWAP_HOLD) it asks to swing
+			# the car over. The driver carries a plan through for PLAN_T once the hand lets go, or till the car is there.
+			# The hand the other way short of that only opens the counter-steer: the slide narrows (AIM_TRIM, below)
+			x[X_SWH] = x[X_SWH] + h if full and asked and s_car != 0.0 and cmd * s_car < -SWAP_HAND else 0.0
+			if full and asked and ((absf(cmd) > HAND_SWAP and cmd * s_car >= 0.0) or x[X_SWH] >= SWAP_HOLD):
 				x[X_PLAN] = signf(cmd)
 				x[X_PLT] = 0.0
 			else:
 				x[X_PLT] += h
-			if x[X_PLAN] != 0.0 and (not asked or x[X_PLT] > PLAN_T or (x[X_PLAN] == s_car and absf(bp) > WANT_HI)):
-				x[X_PLAN] = 0.0
+			if x[X_PLAN] != 0.0 and (not asked or x[X_PLT] > PLAN_T or (x[X_PLAN] == s_car and absf(bp) > WANT_HI and absf(bs) > WANT_LO and bs * x[X_PLAN] < 0.0)):
+				x[X_PLAN] = 0.0   # (over: the car slides the new way, not only heading that way)
 			if not asked:
 				x[X_SW] = 0.0
 			# (the car coming round into a slide asked for, full: swung over from the other side, or just thrown in)
@@ -520,11 +529,17 @@ static func drive(p: Object, dt: float, st: Dictionary, wheelbase: float, cmd: f
 			elif full and thrown_now and not handbrake and s_car != 0.0 and x[X_SW] == 0.0 and x[X_SWT] > 1.0:
 				x[X_SW] = s_car
 				x[X_SWT] = 0.0
+			if full and x[X_PLAN] != 0.0 and x[X_SW] == x[X_PLAN] and cmd * x[X_PLAN] < 1.0:
+				# (the hand let go mid-swing: the driver carries the turn through, the wheel held over the new way, until the
+				# car is over; through the crossing, where the car runs straight, that turn is what swings it on)
+				var o2 := smoothstep(0.06, 0.30, absf(bs)) if x[X_PLAN] * bs > 0.0 else 0.0
+				want = x[X_PLAN] * lerpf(span, HAND_LOCK, o2)
 			if x[X_PLAN] != 0.0:
 				side = x[X_PLAN]
-				mag += AIM_INTO * clampf((absf(cmd) - HAND_SWAP) / (1.0 - HAND_SWAP), 0.0, 1.0) if side == s_car and cmd * side > 0.0 else 0.0
+				mag += AIM_INTO * clampf((absf(cmd) - HAND_SWAP) / (1.0 - HAND_SWAP), 0.0, 1.0) if side == s_car and cmd * side > 0.0 and x[X_SW] == 0.0 else 0.0   # (more angle once the swing has landed)
 			elif full and s_car != 0.0:
-				mag += AIM_TRIM * cmd * s_car / HAND_SWAP
+				mag += AIM_TRIM * clampf(cmd * s_car / HAND_SWAP, -1.0, 1.0)   # (the counter-steer opened all the way short of a swing:
+				                                                                # the slide narrows to AIM_HOLD - AIM_TRIM, never out of it)
 			elif s_car == 0.0 and absf(cmd) > 0.3:
 				side = signf(cmd)
 			# wanted: a slide asked for, past WANT_LO .. WANT_HI (either side: the other side swung to out of it), one just

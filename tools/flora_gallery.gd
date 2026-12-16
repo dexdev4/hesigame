@@ -41,7 +41,7 @@ func _ready() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.9
+	env.ambient_light_sky_contribution = 0.9 * 0.88   # (0.9 until Godot 4.8: a computer's, as in the game, see SKY_FILL_ARRAYS in game.gd)
 	env.ambient_light_energy = 0.75
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.05

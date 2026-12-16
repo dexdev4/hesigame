@@ -8,7 +8,8 @@ render_mode unshaded, cull_back;
 // made of tiny dots, as a real LED panel is. From far off the dots and the segments blur into a glow of the board's
 // colour that is still bright, so a sign can be seen from a long way and read from nearer.
 
-uniform vec4 lit_color : source_color = vec4(1.0, 0.6, 0.06, 1.0);
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec4 lit_color : source_color = vec4(1.0, 0.7977, 0.2717, 1.0);
 uniform float level = 2.4;                 // how bright a lit segment is (above 1 is HDR)
 uniform vec4 cells_a = vec4(10.0);         // the figure in cells 0 to 3: 0..9, anything else is a blank cell
 uniform float cell_b = 10.0;               // ...and in cell 4

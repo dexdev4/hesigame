@@ -7,7 +7,8 @@ shader_type spatial;
 // the vertex shader (no per-pixel discard, which some GPUs handle badly).
 // cut_a / cut_b: world z ranges (near, far); only the right-hand side (x > 4).
 
-uniform vec4 albedo : source_color = vec4(0.7, 0.7, 0.7, 1.0);
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec4 albedo : source_color = vec4(0.8543, 0.8543, 0.8543, 1.0);
 uniform float roughness : hint_range(0.0, 1.0) = 0.6;
 uniform float metallic : hint_range(0.0, 1.0) = 0.0;
 uniform float glow = 0.0;

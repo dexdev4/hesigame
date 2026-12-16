@@ -5,9 +5,10 @@ shader_type spatial;
 // snow on the high tops where the country has it, the side facing the sun lighter, and haze that thickens downwards.
 render_mode unshaded, fog_disabled, cull_disabled;
 
-uniform vec3 base_col : source_color = vec3(0.42, 0.47, 0.55);
-uniform vec3 top_col : source_color = vec3(0.6, 0.63, 0.68);
-uniform vec3 haze_col : source_color = vec3(0.85, 0.82, 0.76);
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec3 base_col : source_color = vec3(0.68, 0.7152, 0.7674);
+uniform vec3 top_col : source_color = vec3(0.7977, 0.8153, 0.8434);
+uniform vec3 haze_col : source_color = vec3(0.9309, 0.9163, 0.886);
 uniform float haze = 0.55;
 uniform float max_h = 240.0;
 uniform float snow = 0.0;          // how far down the snow comes (0 none .. 1 most of the way)

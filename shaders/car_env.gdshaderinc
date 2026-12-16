@@ -5,10 +5,11 @@
 // hazy horizon, a dark band of trees and barriers just below it, then the
 // grey road. Colours match the sky set up in game.gd.
 
-uniform vec3 env_zenith : source_color = vec3(0.16, 0.33, 0.58);
-uniform vec3 env_horizon : source_color = vec3(0.93, 0.9, 0.84);
-uniform vec3 env_treeline : source_color = vec3(0.07, 0.085, 0.06);
-uniform vec3 env_road : source_color = vec3(0.25, 0.26, 0.28);
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec3 env_zenith : source_color = vec3(0.4366, 0.6097, 0.7858);
+uniform vec3 env_horizon : source_color = vec3(0.9686, 0.9547, 0.9261);
+uniform vec3 env_treeline : source_color = vec3(0.2934, 0.3227, 0.2717);
+uniform vec3 env_road : source_color = vec3(0.5371, 0.5469, 0.5657);
 uniform vec3 env_sun_dir = vec3(-0.545, 0.53, 0.65);  // towards the sun (game.gd's DirectionalLight)
 
 // 1 while the garage is showing (set by garage_scene.gd), 0 on the road: then everything glossy reflects the workshop.

@@ -8,11 +8,12 @@ render_mode cull_disabled;
 // jumps when it wraps. Fine detail fades with the size of a pixel on the ground, so it never shimmers.
 
 uniform float scroll = 0.0;
-uniform vec3 grass_a : source_color = vec3(0.32, 0.45, 0.17);
-uniform vec3 grass_b : source_color = vec3(0.28, 0.4, 0.15);
-uniform vec3 field : source_color = vec3(0.56, 0.5, 0.26);
-uniform vec3 dirt : source_color = vec3(0.42, 0.37, 0.28);
-uniform vec3 accent : source_color = vec3(0.42, 0.32, 0.2);   // the country's second colour: ploughed soil, scrub, moss, dune grass, bare ground
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec3 grass_a : source_color = vec3(0.6012, 0.7014, 0.4492);
+uniform vec3 grass_b : source_color = vec3(0.5657, 0.6652, 0.4236);
+uniform vec3 field : source_color = vec3(0.7736, 0.7354, 0.5469);
+uniform vec3 dirt : source_color = vec3(0.68, 0.6422, 0.5657);
+uniform vec3 accent : source_color = vec3(0.68, 0.6012, 0.4845);   // the country's second colour: ploughed soil, scrub, moss, dune grass, bare ground
 uniform int style = 0;
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;   // (the sky's noise: clumps of grass up close)
 uniform float edge_r = 9.6;     // outer edge of our shoulder (world x)

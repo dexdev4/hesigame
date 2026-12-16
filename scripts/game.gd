@@ -318,6 +318,10 @@ var _probe := {}  # first-run frame-rate check that picks the graphics level
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
+	# the paint, glass and sea light the sun and lamps themselves (shaders/light_43.gdshaderinc): with Lambert's diffuse
+	# where the engine uses it for everything else (on phones), as Godot 4.3 had them
+	RenderingServer.global_shader_parameter_set("lit_lambert", 1.0 if ProjectSettings.get_setting_with_override(
+			"rendering/shading/overrides/force_lambert_over_burley") else 0.0)
 	_deal_rng.randomize()
 	Input.use_accumulated_input = false  # touches reach the steering as they happen, not once a frame
 	autotest = args.has("--autotest")
@@ -687,6 +691,32 @@ func _build_showroom() -> void:
 			m.set_brake(true)
 
 
+## The share of the sky's light let into the scene (0.9 on Godot 4.3) is 0.9 times this, which depends on how the sky's
+## light is worked out (see _sky_fill): Godot 4.6 rewrote the sky's reflection maps, and by the light a grey ground and
+## box get from the game's sky alone (in linear light), against 4.3 at 0.9:
+## - where the maps are kept as texture arrays (computers: rendering/reflections/sky_reflections/texture_array_reflections),
+##   the sky's light comes out 14 to 19% stronger, at either size of map: 0.88 takes it back (on a test ground and box under
+##   the game's sky the sunlit parts come out 1.5 to 2.2 steps of 255 darker than on 4.3 and the shade 2.4 to 5.7 lighter);
+## - where they are a single texture with its mipmaps (phones, where that setting is off by default on 4.3 and 4.8 alike),
+##   it comes out as on 4.3 with the 256 map of High graphics (within a step), while with the 128 map of Medium and Low
+##   4.3 gave 1.17 to 1.18 times as much: there the last, roughest mipmap holds only 2 by 2 texels for the whole sky in
+##   4.8 (4.3 kept 1 by 1 on each of a cube's six faces). 1.17 brings it most of the way back (the share cannot go above
+##   1, so it is 0.9 times 1.11 at the most).
+## (Not `ambient_light_energy`: it scales only the ambient colour's share of the light, not the sky's.)
+const SKY_FILL_ARRAYS := 0.88
+const SKY_FILL_MIPMAPS_LOW := 1.17
+
+
+## The fill for this device and the radiance map's size (256 on High graphics, 128 otherwise): see SKY_FILL_ARRAYS.
+## (The Compatibility renderer, which a phone with no Vulkan 1.1 falls back to, keeps the cube maps 4.3 had: none there.)
+static func _sky_fill(map_256: bool) -> float:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return 1.0
+	if ProjectSettings.get_setting_with_override("rendering/reflections/sky_reflections/texture_array_reflections"):
+		return SKY_FILL_ARRAYS
+	return 1.0 if map_256 else SKY_FILL_MIPMAPS_LOW
+
+
 func _build_environment() -> void:
 	# Late-afternoon light: a low warm sun, a deep blue sky fading to a hazy
 	# horizon, ACES tone mapping with a mild grade, and haze that takes its
@@ -705,7 +735,7 @@ func _build_environment() -> void:
 	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL   # (the reflections of a changed sky are worked out over a few frames, not all in one)
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.9
+	env.ambient_light_sky_contribution = minf(0.9 * _sky_fill(false), 1.0)   # (set again for the graphics: _apply_gfx)
 	env.ambient_light_energy = 0.75
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
@@ -789,6 +819,7 @@ func _apply_gfx() -> void:
 	_env.glow_enabled = not low and not _test_noglow
 	_env.glow_bloom = 0.03 if high else 0.0
 	_sky.radiance_size = Sky.RADIANCE_SIZE_256 if high else Sky.RADIANCE_SIZE_128
+	_env.ambient_light_sky_contribution = minf(0.9 * _sky_fill(high), 1.0)
 	_post.visible = not low
 	_post.material = _post_mat if high else _vig_mat
 	scenery.set_detail(high)

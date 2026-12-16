@@ -2062,9 +2062,9 @@ static func _car_kit(id: String, style := {}, lq := false) -> Dictionary:
 ## they brighten under braking; the outer ends of the lamps double as the
 ## indicators. The cabin, wheels and interior come from the profile as usual.
 ## A PackedVector3Array from `n` vector3s of raw little-endian floats, without going through them one at a time in script
-## (which cost as much as everything else in reading a car's mesh from its file; Godot 4.3 has no
-## PackedByteArray.to_vector3_array): the bytes of a variant that is a packed vector3 array are its type (36) and its
-## length, then the floats.
+## (which cost as much as everything else in reading a car's mesh from its file; Godot 4.3, which this was written for, had
+## no PackedByteArray.to_vector3_array, and the same array comes out of both): the bytes of a variant that is a packed vector3
+## array are its type (36) and its length, then the floats.
 static func _vec3s(raw: PackedByteArray, n: int) -> PackedVector3Array:
 	var bytes := PackedByteArray()
 	bytes.resize(8)
@@ -6676,8 +6676,9 @@ func _inner_shell(liner: Color) -> MeshInstance3D:
 		_inner_shader = Shader.new()
 		_inner_shader.code = """shader_type spatial;
 render_mode cull_front, unshaded;
-uniform vec3 roof : source_color = vec3(0.25);
-uniform vec3 wall : source_color = vec3(0.12);
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec3 roof : source_color = vec3(0.5371, 0.5371, 0.5371);
+uniform vec3 wall : source_color = vec3(0.3811, 0.3811, 0.3811);
 uniform float dim = 1.0;
 uniform vec3 wc[3];
 uniform vec3 wn[3];
@@ -7046,7 +7047,9 @@ static func _lightbar_lens() -> Material:
 		m.vertex_color_use_as_albedo = true
 		m.vertex_color_is_srgb = true
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.roughness = 0.08
+		# (0.08 until Godot 4.8: a material like this one is lit by the engine itself, which on most phones works in 16-bit
+		# floats, and a smoother highlight overflows them, showing as black specks: see shaders/light_43.gdshaderinc)
+		m.roughness = 0.089
 		m.metallic_specular = 0.5
 		m.cull_mode = BaseMaterial3D.CULL_BACK
 		_mats[key] = m

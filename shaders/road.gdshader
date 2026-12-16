@@ -8,10 +8,11 @@ uniform float scroll = 0.0;        // player distance modulo PERIOD
 uniform float center_x = 0.0;      // carriageway centre line (world x)
 uniform float road_half = 7.2;
 uniform float median_side = -1.0;  // which side of this carriageway the median is on (-1: left of its centre, +1: right): its edge line is yellow
-uniform vec3 asphalt : source_color = vec3(0.15, 0.155, 0.165);
-uniform vec3 shoulder : source_color = vec3(0.3, 0.3, 0.31);
-uniform vec3 paint : source_color = vec3(0.91, 0.89, 0.83);
-uniform vec3 paint_yellow : source_color = vec3(0.95, 0.74, 0.14);
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec3 asphalt : source_color = vec3(0.4236, 0.4302, 0.443);
+uniform vec3 shoulder : source_color = vec3(0.5838, 0.5838, 0.5926);
+uniform vec3 paint : source_color = vec3(0.9593, 0.95, 0.9212);
+uniform vec3 paint_yellow : source_color = vec3(0.9777, 0.8756, 0.41);
 uniform float stud_glow = 0.5;  // road studs shine brighter at night
 uniform float detail = 1.0;        // 1: asphalt grain bends the light (High graphics)
 

@@ -9,16 +9,17 @@ render_mode use_debanding;
 
 global uniform float road_heading;
 
-uniform vec3 top_col : source_color = vec3(0.17, 0.36, 0.59);
-uniform vec3 hor_col : source_color = vec3(0.85, 0.82, 0.76);
-uniform vec3 ground_col : source_color = vec3(0.23, 0.29, 0.17);
-uniform vec3 glow_col : source_color = vec3(1.0, 0.94, 0.85);   // the light round the sun (the sun's colour)
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec3 top_col : source_color = vec3(0.4492, 0.6343, 0.7918);
+uniform vec3 hor_col : source_color = vec3(0.9309, 0.9163, 0.886);
+uniform vec3 ground_col : source_color = vec3(0.5169, 0.5749, 0.4492);
+uniform vec3 glow_col : source_color = vec3(1.0, 0.9731, 0.9309);   // the light round the sun (the sun's colour)
 uniform float energy = 1.0;
 uniform float night = 0.0;         // 0 by day .. 1 at night (the light is the moon's)
 uniform float cover = 0.45;        // how much of the sky the clouds cover
 uniform vec2 wind = vec2(0.0);     // how far the clouds have drifted
-uniform vec3 cloud_lit : source_color = vec3(1.0, 0.98, 0.95);
-uniform vec3 cloud_shade : source_color = vec3(0.58, 0.63, 0.72);
+uniform vec3 cloud_lit : source_color = vec3(1.0, 0.9912, 0.9777);
+uniform vec3 cloud_shade : source_color = vec3(0.7858, 0.8153, 0.865);
 uniform float sun_disc = 1.0;      // (0 hides the sun's disc: the garage and menus)
 uniform sampler2D noise : filter_linear_mipmap_anisotropic, repeat_enable;   // (anisotropic: towards the horizon the layer is seen edge on, and plain mipmaps smear it into streaks)
 uniform float star_k = 0.0;

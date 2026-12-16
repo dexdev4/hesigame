@@ -1,14 +1,17 @@
 shader_type spatial;
 render_mode blend_mix, specular_schlick_ggx;
 #include "res://shaders/bend.gdshaderinc"
+#include "res://shaders/light_43.gdshaderinc"
 // The sea off the coast road: turquoise shallows turning deep blue away from the shore, slow swells that tilt the surface
 // (so the sun glints on it and it mirrors the sky), crests further out and foam where it meets the sand. Worked out from
 // the world position; the plane stays put while the road scrolls past.
 
-uniform vec3 shallow : source_color = vec3(0.17, 0.55, 0.6);
-uniform vec3 deep : source_color = vec3(0.03, 0.2, 0.38);
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec3 shallow : source_color = vec3(0.4492, 0.7674, 0.7977);
+uniform vec3 deep : source_color = vec3(0.1897, 0.4845, 0.65);
 uniform float shore_x = -130.0;   // where the water starts, on the left of the road (world x)
 uniform float time_s = 0.0;
+const float SEA_SPECULAR = 0.7;
 
 varying vec3 wp;
 
@@ -43,7 +46,14 @@ void fragment() {
 	float crest = smoothstep(0.8, 1.0, vnoise(q * 0.07 + vec2(t * 0.5, -t * 0.35))) * smoothstep(10.0, 70.0, shore);
 	ALBEDO = mix(c, vec3(0.92, 0.96, 0.97), clamp(foam + crest * 0.3, 0.0, 1.0));
 	ROUGHNESS = mix(0.06, 0.55, clamp(foam + crest * 0.3, 0.0, 1.0));
-	SPECULAR = 0.7;
+	SPECULAR = SEA_SPECULAR;
 	METALLIC = 0.0;
 	ALPHA = smoothstep(-0.6, 1.6, shore);              // the edge melts into the sand: no hard line
+}
+
+// The sun and the lamps, as Godot 4.3 worked them out, in full precision (see light_43.gdshaderinc).
+void light() {
+	DIFFUSE_LIGHT += lit43_diffuse(NORMAL, LIGHT, VIEW, ROUGHNESS, METALLIC, LIGHT_COLOR * ATTENUATION);
+	SPECULAR_LIGHT += lit43_specular(NORMAL, LIGHT, VIEW, ROUGHNESS, METALLIC, mix(vec3(0.16 * SEA_SPECULAR * SEA_SPECULAR), ALBEDO, METALLIC),
+			0.0, 0.0, NORMAL, LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT);
 }

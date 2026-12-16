@@ -494,10 +494,10 @@ static func _shift(p: PackedVector2Array, dx: float) -> PackedVector2Array:
 
 ## The flat groove round a shape: its outline grown by `halo`, its holes shrunk, drawn flat at the panel.
 static func _plate(st: SurfaceTool, shape: Dictionary, halo: float) -> void:
-	var outs: Array = Geometry2D.offset_polygon(shape.outer, halo, Geometry2D.JOIN_ROUND)
+	var outs: Array = _grow(shape.outer, halo)
 	var holes: Array = []
 	for h in shape.holes:
-		for q in Geometry2D.offset_polygon(h, -halo, Geometry2D.JOIN_ROUND):
+		for q in _grow(h, -halo):
 			holes.append(q)
 	for op in outs:
 		var outer: PackedVector2Array = op
@@ -511,6 +511,24 @@ static func _plate(st: SurfaceTool, shape: Dictionary, halo: float) -> void:
 			var up := Vector3(0, 0, 1)
 			for t in range(0, idx.size(), 3):
 				_tri(st, Vector3(p[idx[t]].x, p[idx[t]].y, 0.0), Vector3(p[idx[t + 1]].x, p[idx[t + 1]].y, 0.0), Vector3(p[idx[t + 2]].x, p[idx[t + 2]].y, 0.0), up, up, up)
+
+
+## The outline `p` moved out by `d` (in, if d is negative), its corners rounded: Geometry2D.offset_polygon with round joins.
+## Godot 4.8 rounds them to within a quarter of one of its units (4.3 worked that out from the size of the offset), and a groove
+## a few millimetres wide would come out with its corners cut off square: so the outline is offset at a scale where `d` is
+## ARC_UNITS units, which rounds the corners to within 1/560 of `d` (as finely as Godot 4.3 drew them), and scaled back.
+const ARC_UNITS := 140.0
+
+static func _grow(p: PackedVector2Array, d: float) -> Array:
+	if d == 0.0:
+		return [p]
+	var k := ARC_UNITS / absf(d)
+	var up := Transform2D.IDENTITY.scaled(Vector2(k, k))
+	var down := Transform2D.IDENTITY.scaled(Vector2(1.0 / k, 1.0 / k))
+	var out: Array = []
+	for q in Geometry2D.offset_polygon(up * p, d * k, Geometry2D.JOIN_ROUND):
+		out.append(down * (q as PackedVector2Array))
+	return out
 
 
 ## The arrays of what the SurfaceTool holds, with the panel's bow put in (z += bow * (x - mid)^2, the normals leaning with it).

@@ -73,6 +73,7 @@ func _ready() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("#07080a")
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED   # (4.8 reflects a plain background as if it were the sky; 4.3 reflected nothing here)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#a3aab4")
 	env.ambient_light_energy = 0.95

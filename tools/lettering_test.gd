@@ -5,7 +5,8 @@ extends Node
 ## haulier and every fixed number plate: that its typeface has every character, that its mesh is sound (triangles, no gaps
 ## in the numbers, a sane size), what it costs (triangles, against a budget, and how long it takes to build: it is built
 ## before a run, see Game._warm_up_list), that it is built once and kept, that it sits on the tail (TailFrames still fits the
-## body's own triangles, so the letters neither hang in the air nor sink into the panel) and clear of the tail lamps.
+## body's own triangles, so the letters neither hang in the air nor sink into the panel) and clear of the tail lamps; and that
+## the groove round the letters has round corners (Lettering._grow: Geometry2D alone cuts them off square at this size).
 ## Exits with a non-zero code if a check fails.
 
 const TRI_BUDGET := 7000       # triangles in one car's name (a long name in a serif face with a chamfer runs to 6,000)
@@ -28,6 +29,7 @@ func _check(ok: bool, what: String) -> void:
 
 func _ready() -> void:
 	_designs()
+	_round_corners()
 	var names: Array = []   # [shape, text]
 	for car in Data.CARS:
 		names.append([String(car.shape), String(car.style.badge)])
@@ -77,6 +79,20 @@ func _designs() -> void:
 		for ch in String(f):
 			if ch != " ":
 				_check(font.has_char(ch.unicode_at(0)), "%s: has the character %s" % [f, ch])
+
+
+func _round_corners() -> void:
+	var d := 0.0035
+	var sq := PackedVector2Array([Vector2(0, 0), Vector2(0.01, 0), Vector2(0.01, 0.01), Vector2(0, 0.01)])
+	var g: Array = Lettering._grow(sq, d)
+	var pts: PackedVector2Array = g[0] if g.size() == 1 else PackedVector2Array()
+	var worst := 0.0   # how far the outline strays from d out from the square, m: at its points and between them
+	for i in pts.size():
+		for p in [pts[i], (pts[i] + pts[(i + 1) % pts.size()]) * 0.5]:
+			var q: Vector2 = ((p as Vector2) - Vector2(0.005, 0.005)).abs() - Vector2(0.005, 0.005)
+			worst = maxf(worst, absf(q.max(Vector2.ZERO).length() + minf(maxf(q.x, q.y), 0.0) - d))
+	_check(pts.size() >= 40 and pts.size() <= 240 and worst < d * 0.01,
+		"the groove's corners are round: a square grown by %.1f mm has %d points, %.3f mm off at worst" % [d * 1000.0, pts.size(), worst * 1000.0])
 
 
 func _sound(m: ArrayMesh, what: String) -> int:

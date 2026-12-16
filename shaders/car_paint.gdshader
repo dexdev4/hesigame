@@ -1,14 +1,17 @@
 shader_type spatial;
 // Car paint, gloss-black trim, chrome and alloy rims in one shader.
-// Built-in lighting does the sun and soft sky light (with a clear coat for a
-// tight highlight); on top, a sharp reflection of the surroundings
+// The sun and the lamps light it as Godot 4.3 lit it (light() at the end: see
+// light_43.gdshaderinc), with a clear coat for a tight highlight; the soft sky
+// light and its reflection are the engine's own. On top, a sharp reflection of the surroundings
 // (car_env.gdshaderinc) is added with Fresnel, so panels show the horizon
 // line, sky and road the way real car paint does. Metallic flake glints in
 // the sun up close. Vertex colour carries the baked ambient occlusion.
 
 #include "res://shaders/car_env.gdshaderinc"
+#include "res://shaders/light_43.gdshaderinc"
 
-uniform vec4 base_color : source_color = vec4(0.7, 0.1, 0.1, 1.0);
+// (Colour defaults are sRGB: Godot 4.4 and newer turn them into linear, as they do a colour set from a script. Godot 4.3, which these were set on, used them as written, so they are the sRGB forms of the numbers set then.)
+uniform vec4 base_color : source_color = vec4(0.8543, 0.3492, 0.3492, 1.0);
 uniform float metallic : hint_range(0.0, 1.0) = 0.3;
 uniform float roughness : hint_range(0.0, 1.0) = 0.38;
 uniform float coat : hint_range(0.0, 1.0) = 0.6;
@@ -65,6 +68,13 @@ const float GAP_LIP = 0.0045;    // and the panel's edge rolls into it over 4.5 
 varying vec3 obj_p;
 varying vec3 obj_n;
 varying float world_y;
+// for light(): SPECULAR, CLEARCOAT and CLEARCOAT_ROUGHNESS as the paint has them (the engine is given others for the
+// sky's reflection: see the end of fragment()), and the surface's own normal, which the coat's highlight follows
+varying float lit_spec;
+varying float lit_coat;
+varying float lit_coat_r;
+varying vec3 lit_coat_n;
+varying float lit_keep;   // how much fragment() scaled the albedo by for the sky's light, which light() takes back off
 
 float hash13(vec3 p) {
 	p = fract(p * 0.1031);
@@ -100,7 +110,7 @@ vec2 _pattern_uv(vec3 p, vec3 n) {
 // livery_roof.z); the rest is livery_color (by default a real black paint, the game's #16181c: a blacker black has no
 // form left in it). The edge is a pixel soft, so it never crawls.
 uniform int livery = 0;
-uniform vec4 livery_color : source_color = vec4(0.086, 0.094, 0.11, 1.0);
+uniform vec4 livery_color : source_color = vec4(0.3246, 0.3389, 0.3656, 1.0);
 uniform vec4 livery_door = vec4(0.0);
 uniform vec3 livery_roof = vec3(0.0);
 
@@ -204,8 +214,39 @@ void _trailer(vec3 p, vec3 n, float px, inout vec3 albedo, inout float rough, in
 }
 // ---------------------------------------------------------------- end of the trailer
 
+// The SPECULAR for which the engine's reflectance of the paint (its green) comes out at f, under a clear coat c, for a
+// METALLIC m and the albedo's green a. Since Godot 4.7 the engine takes paint under a coat to meet the lacquer rather
+// than the air and turns its reflectance x down to match: mix(x, max(x (x (0.941892 - 0.263008 x) + 0.346479)
+// - 0.0285998, 0), c), which takes 0.04 (a SPECULAR of 0.5) to nothing under a full coat. That is solved for x by
+// Newton's method from above (six steps: as near as a float gets), and SPECULAR is what gives x (0.16 SPECULAR² for the
+// part that is not metal; one number cannot match a coloured metal in all three colours, so its green is matched).
+float specular_for(float f, float c, float m, float a) {
+	if (m > 0.99) {
+		return 0.5;
+	}
+	float x = f;
+	if (c > 0.0) {
+		x = 1.0;
+		for (int i = 0; i < 6; i++) {
+			float k = x * (x * (0.941892 - 0.263008 * x) + 0.346479) - 0.0285998;
+			float got = mix(x, max(k, 0.0), c);
+			float slope = mix(1.0, k > 0.0 ? 0.346479 + x * (1.883784 - 0.789024 * x) : 0.0, c);
+			x -= (got - f) / max(slope, 1.0e-4);
+		}
+	}
+	float y = (x - m * a) / (1.0 - m);
+	return sqrt(clamp(y, 0.0, 1.0) / 0.16);
+}
+
 void fragment() {
+	// The coat follows the surface's own normal as it is interpolated, made unit length (as 4.3 did before fragment(): 4.8
+	// hands it over as interpolated), and on a two-sided surface's back without the engine's turning it towards the eye
+	// (4.8 turns NORMAL before fragment(); 4.3 turned only its own copy, so a back face's coat faced away and drew no glint)
+	lit_coat_n = normalize(NORMAL);
 #ifdef TWO_SIDED
+	if (!FRONT_FACING) {
+		lit_coat_n = -lit_coat_n;
+	}
 	// A mirrored instance (a negative scale: the workshop wheels on the right of the car) has its winding reversed, so
 	// the engine takes the outside of a two-sided surface for its back and turns the normal inwards: turn it back.
 	if (determinant(mat3(MODEL_MATRIX)) < 0.0) {
@@ -416,7 +457,6 @@ void fragment() {
 	METALLIC = metal_p;
 	ROUGHNESS = rough_p;
 	CLEARCOAT = coat_p;
-	CLEARCOAT_ROUGHNESS = coat_roughness;
 	SPECULAR = 0.5;
 	if (COLOR.a < 0.75) {
 		// a model's body (CarModel._mesh_kit): its vertex colour is the shade of what faces the road, out of the sky and
@@ -498,4 +538,72 @@ void fragment() {
 		SPECULAR = 0.3;
 		EMISSION = vec3(0.0);
 	}
+	lit_spec = SPECULAR;
+	lit_coat = CLEARCOAT;
+	lit_coat_r = coat_roughness;
+	lit_keep = 1.0;
+	// The normal as the engine has it for the sky's light (unit length, with the shut lines' lips turned), and the
+	// roughness it uses for the sky's reflection: Godot (4.3 and 4.8) roughens a surface where its normal turns
+	// quickly across the screen (the screen-space roughness limiter, at its defaults of 0.25 and 0.18). (Worked out
+	// here, outside the branch below, as a change across the screen can only be taken where every pixel takes it.)
+	vec3 n_now = normalize(NORMAL);
+	vec3 dn_x = dFdx(n_now);
+	vec3 dn_y = dFdy(n_now);
+	float r_now = sqrt(min(1.0, ROUGHNESS * ROUGHNESS + min(0.5 * (dot(dn_x, dn_x) + dot(dn_y, dn_y)), 0.18)));
+	if (env_studio > 0.5) {
+		// the garage, which has no sky: Godot 4.3 left the coat out of the light of the room altogether (it worked the
+		// coat into the sky's light only), where 4.8 dims the paint under it all the same. The coat's highlight from
+		// the lamps is light()'s (lit_coat).
+		CLEARCOAT = 0.0;
+	}
+	if (CLEARCOAT > 0.0) {
+		// The light of the sky, which the engine works out, as Godot 4.3 had it under a clear coat. The paint's own
+		// reflection of the sky is scaled by its reflectance for it (the engine's approximation: env.x f0 + env.y f90,
+		// below), and the sky's light and its reflection reach the paint less by what the coat reflects (fv). Godot 4.3
+		// added the coat's reflection of the sky before that scaling, so it was scaled too: 4.8 adds it after, which made
+		// it up to several times as strong (a dark car's tail came out half as light again). So the engine is given the
+		// coat times that scale, which gives its reflection as it was, and the albedo and the reflectance are set back for
+		// the smaller dimming that comes with it (light() takes the albedo's share back off the sun's and the lamps').
+		// What is left: one coat and one reflectance serve all three colours, so they are matched on green (a strongly
+		// coloured paint's coat reflection is a little less tinted than on 4.3), and at a glancing angle a metallic
+		// paint's own reflection cannot be taken down to 4.3's (its metal part alone is more): its rim comes out up to a
+		// fifth brighter. On the Compatibility renderer, which has no sky light for a coat, this still dims the paint at
+		// a glancing angle, which is nearer what 4.3's Mobile renderer showed than nothing.
+		float c = CLEARCOAT;
+		float m = METALLIC;
+		// (fv: how much the coat reflects as 4.3 had it, by the normal before the lips are turned; fv_now: as 4.8 has it)
+		float fv = mix(0.04, 1.0, pow(1.0 - clamp(dot(lit_coat_n, VIEW), 0.0001, 1.0), 5.0));
+		float fv_now = mix(0.04, 1.0, pow(1.0 - clamp(dot(n_now, VIEW), 0.0001, 1.0), 5.0));
+		vec4 rr = r_now * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+		float a004 = min(rr.x * rr.x, exp2(-9.28 * clamp(dot(n_now, VIEW), 0.0, 1.0))) * rr.x + rr.y;
+		vec2 env = vec2(-1.04, 1.04) * a004 + rr.zw;
+		float f0 = mix(0.16 * SPECULAR * SPECULAR, ALBEDO.g, m);
+		float scale = env.x * f0 + env.y * clamp(50.0 * f0, m, 1.0);
+		float c_now = min(c * scale * fv / fv_now, 1.0);
+		lit_keep = max((1.0 - c * fv) / (1.0 - c_now * fv_now), 0.01);
+		ALBEDO *= lit_keep;
+		// the reflectance that gives the paint's reflection as it was: env.x f + env.y clamp(50 f, m, 1) = scale lit_keep
+		float want = scale * lit_keep;
+		float ex = max(env.x, 1.0e-3);
+		float f = (want - env.y) / ex;                         // (where the engine's f90 is 1)
+		if (f < 0.02) {
+			f = want / (ex + 50.0 * env.y);
+			if (50.0 * f < m) {
+				f = (want - env.y * m) / ex;
+			}
+		}
+		CLEARCOAT = c_now;
+		SPECULAR = specular_for(clamp(f, 0.0, 1.0), c_now, m, ALBEDO.g);
+	}
+	// The coat's reflection of the sky as sharp as it was: Godot 4.3 blurred it to a level of mix(0.001, 0.1, sqrt(r)),
+	// 4.8 sqrt(mix(0.001, 0.1, r)), which can come no nearer than r = 0 for the glossy coats.
+	float coat_blur = mix(0.001, 0.1, sqrt(coat_roughness));
+	CLEARCOAT_ROUGHNESS = max((coat_blur * coat_blur - 0.001) / 0.099, 0.0);
+}
+
+void light() {
+	DIFFUSE_LIGHT += lit43_diffuse(NORMAL, LIGHT, VIEW, ROUGHNESS, METALLIC, LIGHT_COLOR * ATTENUATION) / lit_keep;
+	vec3 f0 = mix(vec3(0.16 * lit_spec * lit_spec), ALBEDO / lit_keep, METALLIC);
+	SPECULAR_LIGHT += lit43_specular(NORMAL, LIGHT, VIEW, ROUGHNESS, METALLIC, f0, lit_coat, lit_coat_r, lit_coat_n,
+			LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT);
 }

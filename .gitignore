@@ -1,2 +1,9 @@
-node_modules/
-android/android/
+# Godot
+.godot/
+*.apk
+*.aab
+build/
+__pycache__/
+*.pyc
+android/
+tools/nofp16/libnofp16.so

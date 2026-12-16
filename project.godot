@@ -14,6 +14,7 @@ boot_splash/bg_color=Color(0.043, 0.059, 0.078, 1)
 boot_splash/image="res://assets/brand/splash.png"
 boot_splash/fullsize=false
 boot_splash/use_filter=true
+config/quit_on_go_back=false
 
 [autoload]
 

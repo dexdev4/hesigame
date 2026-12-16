@@ -323,6 +323,7 @@ func _ready() -> void:
 	RenderingServer.global_shader_parameter_set("lit_lambert", 1.0 if ProjectSettings.get_setting_with_override(
 			"rendering/shading/overrides/force_lambert_over_burley") else 0.0)
 	_deal_rng.randomize()
+	get_tree().quit_on_go_back = false  # Back never closes the game (application/config/quit_on_go_back is off too): see _go_back
 	Input.use_accumulated_input = false  # touches reach the steering as they happen, not once a frame
 	autotest = args.has("--autotest")
 	if args.has("--fast"):
@@ -6150,12 +6151,18 @@ const EDGE := 36.0        # a swipe that starts this close to a screen edge goes
 const EDGE_PULL := 110.0  # and has to travel this far inwards
 
 
-## Swipe in from the left or right edge of the screen to go back.
+## Swipe in from the left or right edge of the screen to go back (_go_back), in the menus. Mid-drive it is off: a swipe
+## from the side is steering like any other, and the pedals and the wheel stay held. (Android can still take one for its
+## own back gesture while its bars show and no other finger is down: it then cancels that finger, which stops steering,
+## and the Back it sends is ignored mid-drive.)
 func _edge_swipe(event: InputEvent) -> bool:
+	if state == S.PLAY:
+		_edge = {}
+		return false
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
 		var w := get_viewport().get_visible_rect().size.x
-		if e.pressed and (e.position.x < EDGE or e.position.x > w - EDGE) and not hud.over_slider(e.position):  # (a slider's knob at the end of its track is not a swipe)
+		if e.pressed and (e.position.x < EDGE or e.position.x > w - EDGE) and not hud.blocks_edge(e.position):  # (a drag of a slider or the replay's timeline from its end is not one)
 			_edge = {"i": e.index, "x0": e.position.x, "dir": 1.0 if e.position.x < EDGE else -1.0}
 		elif not e.pressed and not _edge.is_empty() and e.index == _edge.i:
 			_edge = {}
@@ -6165,14 +6172,61 @@ func _edge_swipe(event: InputEvent) -> bool:
 			_edge = {}
 			touches.clear()
 			_refresh_inputs()
-			if state != S.PLAY:  # mid-drive it must not pause by accident
+			if _back_once("swipe"):
 				_go_back()
-				get_viewport().set_input_as_handled()
+			get_viewport().set_input_as_handled()
 			return true
 	return not _edge.is_empty()
 
 
 var _edge := {}
+
+## One press of the Back key can reach the game as several back requests: one as it goes down, one for each repeat while
+## it is held and, on Android 16 for a game that targets API level 36, possibly one more as it comes up (Android 16 hands
+## the key's release to the app's back callback, which Godot turns into a second request: Godot issue #123454, still open).
+## A swipe in from the side is one, but the system and the game's own edge swipe could both take it for Back. Each press
+## of the key and each swipe goes back once.
+const BACK_GAP_MS := 400
+var _back_key_down := false    # the Back key is held
+var _back_key_ms := -100000    # when it last went down, repeated or came up
+var _back_key_used := false    # this press of it has gone back already
+var _back_ms := -100000        # when a back last went back
+var _back_by := ""             # and what it was: "key", "system" (a back with no key: Android 16's back swipe) or "swipe" (the game's own)
+
+
+func _back_key_event(k: InputEventKey) -> void:
+	if k.pressed and not k.echo:
+		_back_key_used = false
+	_back_key_down = k.pressed
+	_back_key_ms = Time.get_ticks_msec()
+
+
+## A back request from the system: the Back key, or a swipe in from the side of the screen that Android takes for Back.
+func _system_back() -> void:
+	var now := Time.get_ticks_msec()
+	var by := "system"
+	# (a key held down repeats every 50 ms or so after the first half second: one that has said nothing for 2 s was let
+	# go of where the game could not see it)
+	if now - _back_key_ms < BACK_GAP_MS or (_back_key_down and now - _back_key_ms < 2000):
+		if _back_key_used:
+			return  # the same press of the key again
+		_back_key_used = true
+		by = "key"
+	if _back_once(by):
+		_go_back()
+
+
+## False for a back that is the one just before it again: one swipe that both the system and the game's own edge swipe
+## took for Back, or the system asking twice. Two presses of the Back key, or two of the game's own swipes, are two backs
+## however quick they are; two requests with no key (Android 16's back swipe comes with none) less than BACK_GAP_MS apart
+## are one, as the game cannot tell two quick swipes from the system asking twice for one.
+func _back_once(by: String) -> bool:
+	var now := Time.get_ticks_msec()
+	if now - _back_ms < BACK_GAP_MS and (by != _back_by or by == "system"):
+		return false
+	_back_ms = now
+	_back_by = by
+	return true
 
 
 ## Test aid (--crash-swipe=SEC:DX:DY[:FLICK[:PINCH]]): a finger lands in the middle of the screen and drags DX, DY (as a
@@ -6288,7 +6342,9 @@ func _crash_cam_input(event: InputEvent) -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch or event is InputEventScreenDrag or event is InputEventMouseButton or event is InputEventMouseMotion or event is InputEventKey:
 		_last_touch_ms = Time.get_ticks_msec()
-	if _edge_swipe(event) and state != S.PLAY:
+	if event is InputEventKey and KEY_BACK in [(event as InputEventKey).keycode, (event as InputEventKey).physical_keycode]:
+		_back_key_event(event as InputEventKey)  # (Android's Back key: see _system_back)
+	if _edge_swipe(event):
 		return  # an edge swipe is not a tap on whatever is underneath
 	if state == S.REPLAY:
 		_replay_input(event)
@@ -6370,12 +6426,13 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
 			_flush_damage()  # (the system may close an app that is in the background without a word)
+			_back_key_down = false  # (its release may not come)
 			if state == S.PLAY and not autotest:
 				_pause()
 		NOTIFICATION_WM_CLOSE_REQUEST:
 			_flush_damage()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
-			_go_back()
+			_system_back()
 
 
 func _exit_tree() -> void:
@@ -6387,28 +6444,48 @@ func _exit_tree() -> void:
 	CarDamage.finish_all()  # (no batch of dents is left on the worker threads when the game closes)
 
 
-## The back button, or a swipe in from the edge of the screen.
+## Back: the system's (the Back key, or a swipe in from the side of the screen that Android takes for Back) or the game's
+## own edge swipe (_edge_swipe). It goes back one level by pressing the screen's own back, close or DONE button, so it does
+## exactly what that button does. It never takes the player out of the game: application/config/quit_on_go_back is off in
+## project.godot, so Godot does not quit on Back, and Godot's Android side always takes Back for the game, so Android
+## never closes it or sends it home. Where there is no way back, or going back would throw away a choice or the run, it
+## does nothing: on the main menu, mid-drive (a swipe in from the side is steering; the pause button pauses, and so does
+## leaving the game), at the fuel stop (PAY & GO pays the bill and drives off), at the upgrade pick (a card must be
+## chosen), on the first page of the tutorial's settings tour and while the screen dips to black between places.
 func _go_back() -> void:
+	if state == S.PLAY or state == S.REFUEL or state == S.PICK or hud.curtain_busy():
+		return
 	if state == S.REPLAY:
-		_close_replay()
-	elif state == S.REFUEL:
-		_pay_and_go()
+		_back_press("rp", "done")
+	elif hud.tut_welcome_up():
+		_back_press("tut_decline")  # SKIP (the tutorial stays on the main menu)
 	elif hud.screens.pedals.visible:
-		_on_act("pedal_done", "")
+		_back_press("pedal_done")
 	elif hud.screens.has("tutset") and hud.screens.tutset.visible:
-		_on_act("tut", "prev")
+		_back_press("tut", "prev")  # ← BACK (on the first page there is none)
 	elif hud.screens.camadj.visible:
-		_on_act("cam_done", "")
+		_back_press("cam_done")
 	elif hud.screens.settings.visible:
-		_on_act("settings_back", "")
-	elif hud.screens.help.visible or hud.screens.map.visible:
-		_on_act("menu", "")
-	elif state == S.PLAY:
-		_pause()
+		if Time.get_ticks_msec() < _reset_armed:
+			_reset_armed = 0  # RESET PROGRESS was tapped once: Back calls it off, as it would close a dialog asking
+			hud.dev_note("Reset called off: nothing was wiped.")
+		else:
+			_back_press("settings_back")
+	elif hud.screens.help.visible or hud.screens.map.visible or state == S.GARAGE or state == S.OVER:
+		_back_press("menu")  # BACK, BACK TO GARAGE, DONE, MAIN MENU
 	elif state == S.PAUSED:
-		_resume()
-	elif state == S.GARAGE or state == S.OVER:
-		_go_menu()
+		_back_press("resume")
+
+
+var _backing := false  # Back is pressing a button (see _back_press)
+
+
+## Press a screen's button for Back: the same as a tap on it, even just after a menu was scrolled (hud.clicks_blocked
+## holds a tap back for a moment then, so that the end of a scroll does not press the button under the finger).
+func _back_press(action: String, arg := "") -> void:
+	_backing = true
+	_on_act(action, arg)
+	_backing = false
 
 
 # ---------------------------------------------------------------- screens
@@ -6535,7 +6612,7 @@ func _wrecked_block() -> bool:
 
 func _on_act(action: String, arg: String) -> void:
 	# a drag that scrolled a menu must not also press the button it started on
-	if hud and hud.clicks_blocked() and not action in ["cam_set", "set", "cam_save", "save", "pause", "cam_cycle", "rp", "rp_scrub", "pump", "fill", "pay"]:
+	if hud and hud.clicks_blocked() and not _backing and not action in ["cam_set", "set", "cam_save", "save", "pause", "cam_cycle", "rp", "rp_scrub", "pump", "fill", "pay"]:
 		return
 	match action:
 		"start":
@@ -6700,6 +6777,9 @@ func _on_act(action: String, arg: String) -> void:
 			hud.show_screen("settings")
 		"settings_back":
 			Save.persist()
+			if _reset_armed > 0:
+				_reset_armed = 0  # (a RESET PROGRESS tapped once is called off)
+				hud.dev_note("")
 			if state == S.PAUSED:
 				hud.show_screen("pause")
 			else:

@@ -3977,10 +3977,17 @@ func _scroll_at(pos: Vector2) -> ScrollContainer:
 	return null
 
 
-## True when a touch at pos is on a menu slider (the game uses it so that a drag of a slider that starts at the very edge of
-## the screen is not taken for the swipe that goes back).
-func over_slider(pos: Vector2) -> bool:
-	return _over_slider(pos)
+## True when a touch at pos must not start the swipe in from the edge that goes back (the game asks before it takes a
+## touch near the left or right edge for one): a menu slider, whose knob can sit at the very edge of the screen, or the
+## replay's timeline, which runs to within 20 px of both edges and is scrubbed from its ends (its whole row, margins too).
+func blocks_edge(pos: Vector2) -> bool:
+	if _over_slider(pos):
+		return true
+	if replay_ui and replay_ui.visible and _rp.has("bar"):
+		var bar := _rp.bar as Control
+		var r := bar.get_global_rect().grow_individual(0, 10, 0, 10)
+		return bar.is_visible_in_tree() and pos.y >= r.position.y and pos.y <= r.end.y
+	return false
 
 
 func _over_slider(pos: Vector2) -> bool:
@@ -4110,6 +4117,10 @@ func tut_welcome() -> void:
 func tut_welcome_hide() -> void:
 	if _tw_card:
 		_tw_card.visible = false
+
+
+func tut_welcome_up() -> bool:
+	return _tw_card != null and _tw_card.visible
 
 
 func _build_tut_card() -> void:

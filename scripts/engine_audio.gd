@@ -413,10 +413,7 @@ func _loop_sine(hz: float) -> AudioStreamWAV:
 	var f := 40.0 / n
 	for i in n:
 		buf[i] = sin(TAU * f * i) * 0.5
-	var w := _wav(buf)
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = n
-	return w
+	return _wav(buf, RATE, true)
 
 
 ## A second of tones, each a whole number of Hz (so it loops without a click), the first at full strength and the
@@ -435,10 +432,7 @@ func _loop_tones(hz: Array) -> AudioStreamWAV:
 	var g := 0.5 * sqrt(0.5) / sqrt(e / n)
 	for i in n:
 		buf[i] *= g
-	var w := _wav(buf)
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = n
-	return w
+	return _wav(buf, RATE, true)
 
 
 ## `secs` of noise between one-pole filters (poles low-passes of k_lo, then a high-pass of k_hi), its ends blended so
@@ -469,10 +463,7 @@ func _loop_noise(rng: RandomNumberGenerator, k_lo: float, k_hi: float, poles: in
 	buf.resize(n)
 	for i in n:
 		buf[i] *= 0.5 / pk
-	var w := _wav(buf)
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = n
-	return w
+	return _wav(buf, RATE, true)
 
 
 ## The car's voice: its engine dict with every default filled in.
@@ -1368,15 +1359,28 @@ func play(name: String, pitch := 1.0, vol_db := 0.0) -> void:
 			return
 
 
-func _wav(samples: PackedFloat32Array, rate := RATE) -> AudioStreamWAV:
+## 16-bit mono at `rate`. With `loop`, the whole of `samples` loops (forward, from its first frame to its last), and one
+## frame more is stored after the last, the first again: Godot's mixer (since 4.5) reads the frame AT loop_end as the
+## one after the loop's last and pads nothing after the data, so a loop whose loop_end was the end of its data had it read
+## 2 bytes past the end of the block on every wrap. That was a click of whatever lay there, and on Android, whose
+## allocator puts a block over 64 KiB whose size is a multiple of 16 right against a guard page, a crash: the tyre
+## squeal (108,800 bytes) and scrub (176,400) killed the game a second or two into the first drift. With the frame
+## stored, what plays is the loop, exactly, over and over.
+func _wav(samples: PackedFloat32Array, rate := RATE, loop := false) -> AudioStreamWAV:
+	var n := samples.size()
 	var bytes := PackedByteArray()
-	bytes.resize(samples.size() * 2)
-	for i in samples.size():
+	bytes.resize((n + (1 if loop else 0)) * 2)
+	for i in n:
 		bytes.encode_s16(i * 2, int(clampf(samples[i], -1.0, 1.0) * 30000.0))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
 	w.mix_rate = int(rate)
 	w.stereo = false
+	if loop:
+		bytes.encode_s16(n * 2, bytes.decode_s16(0))
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		w.loop_end = n
 	w.data = bytes
 	return w
 
@@ -1517,11 +1521,7 @@ func _make_squeal() -> AudioStreamWAV:
 	var g := 0.85 / maxf(peak, 0.0001)
 	for i in n:
 		out[i] = clampf(out[i] * g, -1.0, 1.0)
-	var w := _wav(out, rate)
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_begin = 0
-	w.loop_end = n
-	return w
+	return _wav(out, rate, true)
 
 
 ## The scrub: a tyre dragged sideways over the road, or spinning, roars more than it screeches: a broad rumble of
@@ -1559,11 +1559,7 @@ func _make_scrub() -> AudioStreamWAV:
 	var g := 0.8 / maxf(peak, 0.0001)
 	for i in n:
 		out[i] = clampf(out[i] * g, -1.0, 1.0)
-	var w := _wav(out, rate)
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_begin = 0
-	w.loop_end = n
-	return w
+	return _wav(out, rate, true)
 
 
 ## Impact: low body thump, inharmonic metal ring and a little glass.

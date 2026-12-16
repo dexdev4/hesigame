@@ -98,6 +98,7 @@ func _run() -> void:
 	_drift_limiter(e)
 	print("== the loops")
 	_turbo_loops(e)
+	_loop_tails(e)
 	print("== every car apart from the others")
 	_apart(feats)
 	print("== what it costs")
@@ -722,10 +723,33 @@ func _noise_seams(e: EngineAudio) -> void:
 				% [p[0], off, sqrt(bb / (n - n / 2))])
 
 
-## A looping sound's samples (16-bit mono, as EngineAudio makes them).
+## Every forward loop stores one frame after its last (its first again), and that is all its data: Godot's mixer
+## (4.5 on) reads the frame AT loop_end as the one after the loop's last and pads nothing, so with loop_end at the
+## data's end it read 2 bytes past it, which on Android's allocator lands on a guard page for a block over 64 KiB
+## whose size is a multiple of 16 (the tyre squeal's 108,800 bytes, the scrub's 176,400) and kills the game in the
+## first drift.
+func _loop_tails(e: EngineAudio) -> void:
+	var ws := {"squeal": e._squeal.stream, "scrub": e._scrub.stream}
+	for k in EngineAudio._loops:
+		ws[k] = EngineAudio._loops[k]
+	var bad := []
+	for k in ws:
+		var w := ws[k] as AudioStreamWAV
+		if w == null or w.loop_mode != AudioStreamWAV.LOOP_FORWARD:
+			bad.append("%s (not a forward loop)" % k)
+			continue
+		var frames := w.data.size() / 2
+		if w.format != AudioStreamWAV.FORMAT_16_BITS or w.stereo or w.loop_begin != 0 or frames != w.loop_end + 1 \
+				or w.data.decode_s16(w.loop_end * 2) != w.data.decode_s16(0):
+			bad.append("%s (%d frames, loop %d..%d)" % [k, frames, w.loop_begin, w.loop_end])
+	check(ws.size() == 9 and bad.is_empty(), "the %d loops each hold the frame the mixer reads at loop_end, their first again (wrong: %s)" % [ws.size(), bad])
+
+
+## A looping sound's samples (16-bit mono, as EngineAudio makes them): the loop's own, without the frame stored
+## after it for the mixer (see _loop_tails).
 func _pcm(w: AudioStreamWAV) -> PackedFloat32Array:
 	var x := PackedFloat32Array()
-	x.resize(w.data.size() / 2)
+	x.resize(w.loop_end if w.loop_mode != AudioStreamWAV.LOOP_DISABLED else w.data.size() / 2)
 	for i in x.size():
 		x[i] = w.data.decode_s16(i * 2) / 30000.0
 	return x

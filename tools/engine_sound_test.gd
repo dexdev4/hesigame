@@ -20,6 +20,8 @@ extends SceneTree
 ##  - a turbo's whistle is heard on boost at its pitch, rising with the boost; a car without a turbo has none;
 ##  - every loop (whistles, turbo air, wind, road) loops without a step or a kink, the noise ones seconds long, their
 ##    ends blended (a loop's first sample is the one its noise would have gone on to after its last);
+##  - every loop, the tyres' too, stores the frame Godot's mixer plays at its end (its first again), and what the mixer
+##    plays across its wrap is, to the sample, its frames laid end to end; no one-shot loops;
 ##  - the electric car has no firings; its motor's whine is heard, locked to its speed, and after a switch from another
 ##    car starts at its own revs.
 ## Then what it costs: synth's time per second of sound, drive() and _apply() per frame, set_car's time, against the
@@ -99,6 +101,7 @@ func _run() -> void:
 	print("== the loops")
 	_turbo_loops(e)
 	_loop_tails(e)
+	_loop_wraps(e)
 	print("== every car apart from the others")
 	_apart(feats)
 	print("== what it costs")
@@ -723,15 +726,22 @@ func _noise_seams(e: EngineAudio) -> void:
 				% [p[0], off, sqrt(bb / (n - n / 2))])
 
 
-## Every forward loop stores one frame after its last (its first again), and that is all its data: Godot's mixer
-## (4.5 on) reads the frame AT loop_end as the one after the loop's last and pads nothing, so with loop_end at the
-## data's end it read 2 bytes past it, which on Android's allocator lands on a guard page for a block over 64 KiB
-## whose size is a multiple of 16 (the tyre squeal's 108,800 bytes, the scrub's 176,400) and kills the game in the
-## first drift.
-func _loop_tails(e: EngineAudio) -> void:
+## Every looping sound: the tyres' two and the shared loops (whistles, turbo air, wind, road, inverter hiss).
+func _all_loops(e: EngineAudio) -> Dictionary:
 	var ws := {"squeal": e._squeal.stream, "scrub": e._scrub.stream}
 	for k in EngineAudio._loops:
 		ws[k] = EngineAudio._loops[k]
+	return ws
+
+
+## Every forward loop stores one frame after its last (its first again), and that is all its data: Godot's mixer plays
+## the frame AT loop_end as the one after the loop's last, and since 4.5 it keeps nothing after the data (4.3 kept
+## zeros there: a one-sample dip at each wrap), so with loop_end at the data's end every wrap read 2 bytes past the
+## block: a click, and on Android, for the tyre squeal's 108,800 bytes and the scrub's 176,400, a guard page that closed
+## the game in the first drift (see EngineAudio._wav). And no one-shot loops: a loop made without _wav's `loop` would
+## not hold that frame.
+func _loop_tails(e: EngineAudio) -> void:
+	var ws := _all_loops(e)
 	var bad := []
 	for k in ws:
 		var w := ws[k] as AudioStreamWAV
@@ -742,7 +752,57 @@ func _loop_tails(e: EngineAudio) -> void:
 		if w.format != AudioStreamWAV.FORMAT_16_BITS or w.stereo or w.loop_begin != 0 or frames != w.loop_end + 1 \
 				or w.data.decode_s16(w.loop_end * 2) != w.data.decode_s16(0):
 			bad.append("%s (%d frames, loop %d..%d)" % [k, frames, w.loop_begin, w.loop_end])
-	check(ws.size() == 9 and bad.is_empty(), "the %d loops each hold the frame the mixer reads at loop_end, their first again (wrong: %s)" % [ws.size(), bad])
+	check(ws.size() >= 9 and bad.is_empty(), "the %d loops each hold the frame the mixer reads at loop_end, their first again (wrong: %s)" % [ws.size(), bad])
+	var loops := []
+	for k in e._sfx:
+		var w := e._sfx[k] as AudioStreamWAV
+		if w == null or w.loop_mode != AudioStreamWAV.LOOP_DISABLED:
+			loops.append(k)
+	check(e._sfx.size() >= 10 and loops.is_empty(), "the %d one-shots do not loop (looping: %s)" % [e._sfx.size(), loops])
+
+
+## What Godot's own mixer plays across each loop's wrap (AudioStreamPlayback.mix_audio at pitch 1.13, from 0.05 s before
+## the loop's end, or from its start if it is shorter), against the same stretch of the loop's frames laid end to end in
+## a stream that does not loop: the same, to the sample. _loop_tails checks what the loops hold; this checks what the
+## engine makes of it, so a Godot that plays a wrap any other way (a frame doubled, skipped or stray) fails here.
+func _loop_wraps(e: EngineAudio) -> void:
+	const PITCH := 1.13
+	const CHUNKS := 16
+	const CHUNK := 512
+	var ws := _all_loops(e)
+	var bad := []
+	for k in ws:
+		var w := ws[k] as AudioStreamWAV
+		var n := w.loop_end
+		var a0 := maxi(0, n - int(0.05 * w.mix_rate))   # the first frame played
+		var read := CHUNKS * CHUNK * PITCH * w.mix_rate / AudioServer.get_mix_rate()   # (the frames the mix reads...)
+		var span := int(read) + CHUNK   # (...and the resampler's own few, and a margin: the copy must not run out)
+		var b := PackedByteArray()
+		b.resize(span * 2)
+		for j in span:
+			b.encode_s16(j * 2, w.data.decode_s16(((a0 + j) % n) * 2))
+		var t := AudioStreamWAV.new()
+		t.format = AudioStreamWAV.FORMAT_16_BITS
+		t.mix_rate = w.mix_rate
+		t.stereo = false
+		t.data = b
+		var pa := w.instantiate_playback()
+		var pt := t.instantiate_playback()
+		pa.start((a0 + 0.5) / w.mix_rate)   # (the half frame: the start lands on frame a0, whatever the rounding)
+		pt.start(0.5 / w.mix_rate)
+		var d := 0.0
+		for c in CHUNKS:
+			var x := pa.mix_audio(PITCH, CHUNK)
+			var y := pt.mix_audio(PITCH, CHUNK)
+			if x.size() != CHUNK or y.size() != CHUNK:
+				d = INF
+				break
+			for i in CHUNK:
+				d = maxf(d, absf(x[i].x - y[i].x))
+		var wraps := int((a0 + read) / n)
+		if d > 0.0 or wraps < 1 or not pt.is_playing():
+			bad.append("%s (off by %.4f, %d wraps)" % [k, d, wraps])
+	check(ws.size() >= 9 and bad.is_empty(), "the %d loops wrap through the mixer exactly as their frames laid end to end, at pitch 1.13 (wrong: %s)" % [ws.size(), bad])
 
 
 ## A looping sound's samples (16-bit mono, as EngineAudio makes them): the loop's own, without the frame stored

@@ -1360,12 +1360,14 @@ func play(name: String, pitch := 1.0, vol_db := 0.0) -> void:
 
 
 ## 16-bit mono at `rate`. With `loop`, the whole of `samples` loops (forward, from its first frame to its last), and one
-## frame more is stored after the last, the first again: Godot's mixer (since 4.5) reads the frame AT loop_end as the
-## one after the loop's last and pads nothing after the data, so a loop whose loop_end was the end of its data had it read
-## 2 bytes past the end of the block on every wrap. That was a click of whatever lay there, and on Android, whose
-## allocator puts a block over 64 KiB whose size is a multiple of 16 right against a guard page, a crash: the tyre
-## squeal (108,800 bytes) and scrub (176,400) killed the game a second or two into the first drift. With the frame
-## stored, what plays is the loop, exactly, over and over.
+## frame more is stored after the last, the first again: Godot's mixer plays the frame AT loop_end as the one after the
+## loop's last. Godot 4.3 kept zeros after a WAV's data, so a loop whose loop_end was the end of its data dipped toward
+## zero for a sample at every wrap; since 4.5 nothing is kept after it, so every wrap read 2 bytes past the end of the
+## block. That was a click of whatever lay there, and on Android, whose allocator puts a block over 64 KiB whose size is
+## a multiple of 16 right against a guard page, a crash: the drift tune's tyre squeal (108,800 bytes) and scrub
+## (176,400) are such blocks, and the game closed a second or two into the first drift (reproduced on a computer with an
+## allocator that places large blocks the same way). With the frame stored, what plays is the loop, exactly, over and
+## over.
 func _wav(samples: PackedFloat32Array, rate := RATE, loop := false) -> AudioStreamWAV:
 	var n := samples.size()
 	var bytes := PackedByteArray()
@@ -1445,7 +1447,7 @@ static func ping_pitch(n: int) -> float:
 
 
 ## Tyres sliding on tarmac: a cluster of close, wavering tones (the rubber's stick-slip) over a rough hiss, a loop of
-## 1.2 s whose tones each fit a whole number of cycles into it, so it repeats without a click.
+## 1.7 s whose ends are blended, so it repeats without a click.
 func _make_squeal() -> AudioStreamWAV:
 	# A tyre's screech is the tread sticking and slipping against the road, a self-excited judder of the tread blocks:
 	# nearly regular (so it has a pitch, about 0.85 to 1.1 kHz, with its overtones), but never quite, so the pitch warbles

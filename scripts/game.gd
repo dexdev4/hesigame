@@ -530,8 +530,13 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(_save_sfx_dir)
 		for k in sound._sfx:
 			(sound._sfx[k] as AudioStreamWAV).save_to_wav("%s/%s.wav" % [_save_sfx_dir, k])
-		for pl in [sound._squeal, sound._scrub]:   # (the tyres' loops too)
-			(pl.stream as AudioStreamWAV).save_to_wav("%s/%s.wav" % [_save_sfx_dir, "tyre_screech" if pl == sound._squeal else "tyre_scrub"])
+		# (the tyres' loops too: each loop's own frames, without the one EngineAudio._wav stores after them for the
+		# mixer, so the file played end to end is the loop)
+		for pl in [sound._squeal, sound._scrub]:
+			var w := (pl.stream as AudioStreamWAV).duplicate() as AudioStreamWAV
+			w.data = w.data.slice(0, w.loop_end * 2)
+			w.loop_mode = AudioStreamWAV.LOOP_DISABLED
+			w.save_to_wav("%s/%s.wav" % [_save_sfx_dir, "tyre_screech" if pl == sound._squeal else "tyre_scrub"])
 	music = BossMusic.new()
 	music.enabled = Save.data.sound
 	music.forced = _forced_song
